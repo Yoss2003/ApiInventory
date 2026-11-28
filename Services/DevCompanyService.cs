@@ -212,40 +212,6 @@ public sealed class DevCompanyService(
         return ServiceResult.NoContent();
     }
 
-    public async Task<ServiceResult> RenewLicenseAsync(int id, RenewLicenseInput input)
-    {
-        if (!TryResolvePlan(input.Plan, out var plan, out var months, out var maxUsers))
-            return ServiceResult.BadRequest("Selecciona un plan Básico, Pro, Plus o Max.");
-
-        var company = await db.Companies.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id);
-        if (company is null) return ServiceResult.NotFound();
-        if (!company.IsActive)
-            return ServiceResult.Conflict("No se puede renovar una empresa inactiva.");
-        if (await HasDeveloperUserAsync(id))
-            return ServiceResult.Conflict("La licencia de Administración Central no se modifica desde esta operación.");
-
-        var now = DateTime.UtcNow;
-        var current = await db.CompanyLicenses.SingleOrDefaultAsync(l => l.CompanyId == id);
-        var activeUsers = await db.Users.CountAsync(u => u.CompanyId == id && u.IsActive);
-        if (maxUsers > 0 && maxUsers < activeUsers)
-            return ServiceResult.Conflict($"El plan {plan} admite hasta {maxUsers} usuarios; la empresa tiene {activeUsers} activos.");
-
-        var baseDate = current is not null && current.ExpiresAt > now ? current.ExpiresAt : now;
-        if (current is null)
-        {
-            current = new CompanyLicense { CompanyId = id, StartsAt = now };
-            db.CompanyLicenses.Add(current);
-        }
-        current.StartsAt ??= now;
-        current.Plan = plan;
-        current.MaxUsers = maxUsers;
-        current.ExpiresAt = baseDate.AddMonths(months);
-        current.IsEnabled = true;
-        current.UpdatedAt = now;
-        await db.SaveChangesAsync();
-        return ServiceResult.Ok(new { current.Plan, current.MaxUsers, current.StartsAt, current.ExpiresAt, current.IsEnabled });
-    }
-
     public async Task<ServiceResult> ReactivateCompanyAsync(int id)
     {
         var company = await db.Companies.FindAsync(id);
