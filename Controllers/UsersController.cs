@@ -136,6 +136,9 @@ namespace InventoryAPI.Controllers
             return success ? NoContent() : NotFound();
         }
 
+        [HttpPost("KeepAlive")]
+        public IActionResult KeepAlive() => NoContent();
+
         [EnableRateLimiting("auth")]
         [HttpPost("Login")]
         [AllowAnonymous]
@@ -165,6 +168,7 @@ namespace InventoryAPI.Controllers
                 TokenHash = HashToken(refreshToken),
                 CreatedAt = now,
                 ExpiresAt = expiresAt,
+                LastUsedAt = now,
                 RememberMe = request.RememberMe
             };
             db.RefreshSessions.Add(session);
@@ -192,6 +196,15 @@ namespace InventoryAPI.Controllers
             {
                 ClearRefreshCookie();
                 return Unauthorized();
+            }
+
+            var lastActivity = session.LastUsedAt ?? session.CreatedAt;
+            if (lastActivity <= now.AddMinutes(-5))
+            {
+                session.RevokedAt = now;
+                await db.SaveChangesAsync();
+                ClearRefreshCookie();
+                return Unauthorized(new { error = "La sesión expiró por cinco minutos de inactividad." });
             }
 
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == session.UserId);
@@ -229,6 +242,9 @@ namespace InventoryAPI.Controllers
             var nextRefreshToken = CreateOpaqueToken();
             session.TokenHash = HashToken(nextRefreshToken);
             session.LastUsedAt = now;
+            session.ExpiresAt = now.Add(session.RememberMe
+                ? TimeSpan.FromDays(30)
+                : TimeSpan.FromHours(8));
             await db.SaveChangesAsync();
             WriteRefreshCookie(nextRefreshToken, session, now);
             Response.Headers.CacheControl = "no-store";
