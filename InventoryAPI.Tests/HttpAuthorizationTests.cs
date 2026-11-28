@@ -176,6 +176,108 @@ public sealed class HttpAuthorizationTests : IClassFixture<HttpAuthorizationTest
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
+    [Fact]
+    public async Task ProtectedEndpoint_WhenSessionHasBeenIdleForFiveMinutes_RevokesAndReturns401()
+    {
+        var sessionId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.RefreshSessions.Add(new RefreshSession
+            {
+                Id = sessionId,
+                UserId = 51,
+                CompanyId = 1,
+                TokenHash = new string('B', 64),
+                CreatedAt = now.AddMinutes(-10),
+                LastUsedAt = now.AddMinutes(-6),
+                ExpiresAt = now.AddHours(1),
+                RememberMe = false
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using var client = _factory.CreateClient();
+        var token = BuildJwt(userId: 51, companyId: 1, roleId: 5,
+            expiresUtc: DateTime.UtcNow.AddHours(1), sessionId: sessionId);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        var response = await client.GetAsync("/api/Customers");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        using var verifyScope = _factory.Services.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var revoked = await verifyDb.RefreshSessions.SingleAsync(s => s.Id == sessionId);
+        Assert.NotNull(revoked.RevokedAt);
+    }
+
+    [Fact]
+    public async Task KeepAlive_WithRecentUserActivity_UpdatesLastUsedAtAndSlidingExpiry()
+    {
+        var sessionId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        var oldLastUsedAt = now.AddMinutes(-1);
+        var oldExpiry = now.AddHours(1);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            if (!await db.Companies.AnyAsync(c => c.Id == 1))
+            {
+                db.Companies.Add(new Company
+                {
+                    Id = 1,
+                    BusinessName = "Empresa Test",
+                    Ruc = "20123456789",
+                    IsActive = true,
+                    RegistrationDate = now
+                });
+            }
+            if (!await db.Roles.AnyAsync(r => r.Id == 5))
+                db.Roles.Add(new Role { Id = 5, Name = "SinPermisos" });
+            if (!await db.Users.AnyAsync(u => u.Id == 52))
+            {
+                db.Users.Add(new User
+                {
+                    Id = 52,
+                    Username = "keepalive_test",
+                    Email = "keepalive@test.com",
+                    RoleId = 5,
+                    CompanyId = 1,
+                    IsActive = true,
+                    StatusId = 1
+                });
+            }
+            db.RefreshSessions.Add(new RefreshSession
+            {
+                Id = sessionId,
+                UserId = 52,
+                CompanyId = 1,
+                TokenHash = new string('C', 64),
+                CreatedAt = now.AddHours(-1),
+                LastUsedAt = oldLastUsedAt,
+                ExpiresAt = oldExpiry,
+                RememberMe = false
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using var client = _factory.CreateClient();
+        var token = BuildJwt(userId: 52, companyId: 1, roleId: 5,
+            expiresUtc: DateTime.UtcNow.AddHours(1), sessionId: sessionId);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        var response = await client.PostAsync("/api/Users/KeepAlive", new StringContent(string.Empty));
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        using var verifyScope = _factory.Services.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var updated = await verifyDb.RefreshSessions.SingleAsync(s => s.Id == sessionId);
+        Assert.True(updated.LastUsedAt > oldLastUsedAt);
+        Assert.True(updated.ExpiresAt > oldExpiry);
+    }
+
     public sealed class TestApiFactory : WebApplicationFactory<Program>
     {
         private readonly string _dbName = $"HttpAuthTests_{Guid.NewGuid()}";
