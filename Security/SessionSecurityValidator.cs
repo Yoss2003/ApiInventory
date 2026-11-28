@@ -26,7 +26,7 @@ public static class SessionSecurityValidator
         { context.Fail("La sesión expiró o fue revocada."); return; }
 
         var lastActivity = activeSession.LastUsedAt ?? activeSession.CreatedAt;
-        if (lastActivity <= now.AddMinutes(-5))
+        if (lastActivity <= now.AddMinutes(-5).AddSeconds(-10))
         {
             activeSession.RevokedAt = now;
             await db.SaveChangesAsync();
