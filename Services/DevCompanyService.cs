@@ -179,8 +179,18 @@ public sealed class DevCompanyService(
             }
             else
             {
-                if (!string.Equals(input.Plan?.Trim(), license.Plan, StringComparison.OrdinalIgnoreCase))
-                    return ServiceResult.Conflict("Para cambiar de plan, utiliza la renovación de licencia.");
+                // El selector permite cambiar de plan y cupo, pero nunca extiende ExpiresAt.
+                // La renovación de vigencia requiere una confirmación de pago del proveedor correspondiente.
+                if (TryResolvePlan(input.Plan, out var selectedPlan, out _, out var selectedMaxUsers))
+                {
+                    license.Plan = selectedPlan;
+                    license.MaxUsers = selectedMaxUsers;
+                }
+                else if (!string.Equals(input.Plan?.Trim(), license.Plan, StringComparison.OrdinalIgnoreCase))
+                {
+                    return ServiceResult.BadRequest("Selecciona un plan Básico, Pro, Plus o Max.");
+                }
+
                 license.IsEnabled = input.LicenseEnabled;
                 license.UpdatedAt = DateTime.UtcNow;
             }
