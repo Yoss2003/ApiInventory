@@ -199,7 +199,7 @@ namespace InventoryAPI.Controllers
             }
 
             var lastActivity = session.LastUsedAt ?? session.CreatedAt;
-            if (lastActivity <= now.AddMinutes(-5))
+            if (lastActivity <= now.AddMinutes(-5).AddSeconds(-10))
             {
                 session.RevokedAt = now;
                 await db.SaveChangesAsync();
