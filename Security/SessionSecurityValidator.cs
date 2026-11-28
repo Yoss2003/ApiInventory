@@ -19,11 +19,20 @@ public static class SessionSecurityValidator
         if (!Guid.TryParse(claims.FindFirst("sid")?.Value, out var sessionId))
         { context.Fail("Sesión sin identificador válido."); return; }
         var now = DateTime.UtcNow;
-        var activeSession = await db.RefreshSessions.AsNoTracking().FirstOrDefaultAsync(s =>
+        var activeSession = await db.RefreshSessions.FirstOrDefaultAsync(s =>
             s.Id == sessionId && s.UserId == uid && s.CompanyId == cid &&
             s.RevokedAt == null && s.ExpiresAt > now);
         if (activeSession is null)
         { context.Fail("La sesión expiró o fue revocada."); return; }
+
+        var lastActivity = activeSession.LastUsedAt ?? activeSession.CreatedAt;
+        if (lastActivity <= now.AddMinutes(-5))
+        {
+            activeSession.RevokedAt = now;
+            await db.SaveChangesAsync();
+            context.Fail("La sesión expiró por cinco minutos de inactividad.");
+            return;
+        }
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == uid);
         if (user is null || !user.IsActive || user.StatusId != 1 || user.RoleId != role ||
             (role != 1 && user.CompanyId != cid))
@@ -45,7 +54,21 @@ public static class SessionSecurityValidator
         {
             if (!long.TryParse(claims.FindFirst("iat")?.Value, out var issuedAt) ||
                 DateTimeOffset.FromUnixTimeSeconds(issuedAt).UtcDateTime.AddSeconds(1) < lastReset.Value)
+            {
                 context.Fail("La contraseña cambió. Vuelve a iniciar sesión.");
+                return;
+            }
+        }
+
+        // Vigencia deslizante: la sesión no caduca por horas mientras exista actividad real.
+        // El heartbeat del cliente solo se envía si hubo interacción del usuario.
+        if (activeSession.LastUsedAt is null || activeSession.LastUsedAt < now.AddSeconds(-30))
+        {
+            activeSession.LastUsedAt = now;
+            activeSession.ExpiresAt = now.Add(activeSession.RememberMe
+                ? TimeSpan.FromDays(30)
+                : TimeSpan.FromHours(8));
+            await db.SaveChangesAsync();
         }
     }
 }
