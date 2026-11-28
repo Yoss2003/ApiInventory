@@ -29,13 +29,6 @@ public sealed class DevManagementController(IDevCompanyService devCompanyService
         return FromServiceResult(await devCompanyService.UpdateCompanyAsync(id, input));
     }
 
-    [HttpPost("companies/{id:int}/renew-license")]
-    public async Task<IActionResult> RenewLicense(int id, [FromBody] RenewLicenseInput input)
-    {
-        if (!IsValidDeveloper) return Forbid();
-        return FromServiceResult(await devCompanyService.RenewLicenseAsync(id, input));
-    }
-
     [HttpPost("companies/{id:int}/reactivate")]
     public async Task<IActionResult> Reactivate(int id)
     {
