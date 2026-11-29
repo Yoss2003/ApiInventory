@@ -1,17 +1,10 @@
 using InventoryAPI.Models;
-using InventoryAPI.Data;
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
-using System.Security.Cryptography;
-using System.Text;
-using Microsoft.IdentityModel.Tokens;
 using InventoryAPI.Models.DTO;
 using InventoryAPI.Security;
 using InventoryAPI.Services.IServices;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.EntityFrameworkCore;
 
 namespace InventoryAPI.Controllers
 {
@@ -144,39 +137,28 @@ namespace InventoryAPI.Controllers
         [AllowAnonymous]
         public async Task<IActionResult> Login([FromBody] LoginRequestDTO request)
         {
-            var result = await userService.LoginAsync(request);
-            if (!result.Success)
+            var result = await sessionService.LoginAsync(request, HttpContext.RequestAborted);
+
+            if (result.Status == UserSessionStatus.Unauthorized)
+                return Unauthorized(result.Payload);
+
+            if (result.Status == UserSessionStatus.PasswordChangeRequired)
+                return Ok(result.Payload);
+
+            if (result.Status != UserSessionStatus.Success ||
+                string.IsNullOrWhiteSpace(result.RefreshToken) ||
+                !result.RefreshExpiresAt.HasValue)
             {
-                if (result.Requires2FA) return Unauthorized(new { requires2FA = true, mensaje = result.Message });
-                if (result.AccountPending) return Unauthorized(new { accountPending = true, mensaje = result.Message });
-                return Unauthorized(new { mensaje = result.Message });
+                return StatusCode(500, new { error = "No fue posible iniciar la sesión." });
             }
-            if (result.RequirePasswordChange)
-            {
-                var token = await userService.CreateForcedPasswordResetTokenAsync(result.User!.Id, request.CompanyId);
-                return Ok(new { requirePasswordChange = true, passwordResetToken = token, expiresInMinutes = 15 });
-            }
-            var u = result.User!;
-            var now = DateTime.UtcNow;
-            var expiresAt = now.Add(request.RememberMe ? TimeSpan.FromDays(30) : TimeSpan.FromHours(8));
-            var refreshToken = CreateOpaqueToken();
-            var session = new RefreshSession
-            {
-                Id = Guid.NewGuid(),
-                UserId = u.Id,
-                CompanyId = request.CompanyId,
-                TokenHash = HashToken(refreshToken),
-                CreatedAt = now,
-                ExpiresAt = expiresAt,
-                LastUsedAt = now,
-                RememberMe = request.RememberMe
-            };
-            db.RefreshSessions.Add(session);
-            await db.SaveChangesAsync();
-            WriteRefreshCookie(refreshToken, session, now);
+
+            WriteRefreshCookie(
+                result.RefreshToken,
+                result.RefreshExpiresAt.Value,
+                result.RememberMe,
+                DateTime.UtcNow);
             Response.Headers.CacheControl = "no-store";
-            var accessToken = CreateAccessToken(u, request.CompanyId, session.Id, now);
-            return Ok(new { u.Id, u.Username, u.Email, u.RoleId, companyId = request.CompanyId, token = accessToken });
+            return Ok(result.Payload);
         }
 
         [EnableRateLimiting("auth")]
@@ -185,80 +167,34 @@ namespace InventoryAPI.Controllers
         public async Task<IActionResult> RefreshSession()
         {
             if (!IsTrustedSessionRequest()) return Forbid();
-            var currentToken = Request.Cookies[RefreshCookieName];
-            if (string.IsNullOrWhiteSpace(currentToken)) return Unauthorized();
 
-            var tokenHash = HashToken(currentToken);
-            var now = DateTime.UtcNow;
-            var session = await db.RefreshSessions.FirstOrDefaultAsync(x =>
-                x.TokenHash == tokenHash && x.RevokedAt == null && x.ExpiresAt > now);
-            if (session is null)
+            var result = await sessionService.RefreshAsync(
+                Request.Cookies[RefreshCookieName],
+                HttpContext.RequestAborted);
+
+            if (result.Status != UserSessionStatus.Success)
             {
-                ClearRefreshCookie();
-                return Unauthorized();
+                if (result.ClearRefreshCookie)
+                    ClearRefreshCookie();
+
+                return result.Payload is null
+                    ? Unauthorized()
+                    : Unauthorized(result.Payload);
             }
 
-            var lastActivity = session.LastUsedAt ?? session.CreatedAt;
-            if (lastActivity <= now.AddMinutes(-5).AddSeconds(-10))
+            if (string.IsNullOrWhiteSpace(result.RefreshToken) ||
+                !result.RefreshExpiresAt.HasValue)
             {
-                session.RevokedAt = now;
-                await db.SaveChangesAsync();
-                ClearRefreshCookie();
-                return Unauthorized(new { error = "La sesión expiró por cinco minutos de inactividad." });
+                return StatusCode(500, new { error = "No fue posible renovar la sesión." });
             }
 
-            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == session.UserId);
-            var company = await db.Companies.AsNoTracking().FirstOrDefaultAsync(x => x.Id == session.CompanyId);
-            var valid = user is not null && company is not null &&
-                user.IsActive && user.StatusId == 1 &&
-                (user.RoleId == 1 || user.CompanyId == session.CompanyId) &&
-                company.IsActive;
-
-            if (valid && user!.RoleId != 1)
-            {
-                var license = await db.CompanyLicenses.AsNoTracking()
-                    .FirstOrDefaultAsync(x => x.CompanyId == session.CompanyId);
-                valid = license is null || (license.IsEnabled && license.ExpiresAt > now);
-            }
-
-            if (valid)
-            {
-                var lastPasswordRecovery = await db.PasswordRecoveryRequests.AsNoTracking()
-                    .Where(x => x.UserId == session.UserId && x.CompletedAt != null)
-                    .MaxAsync(x => (DateTime?)x.CompletedAt);
-                if (lastPasswordRecovery.HasValue && lastPasswordRecovery.Value >= session.CreatedAt)
-                    valid = false;
-            }
-
-            if (!valid)
-            {
-                session.RevokedAt = now;
-                await db.SaveChangesAsync();
-                ClearRefreshCookie();
-                return Unauthorized();
-            }
-
-            // Rotación: el refresh anterior deja de ser válido en cuanto se emite el nuevo.
-            var nextRefreshToken = CreateOpaqueToken();
-            session.TokenHash = HashToken(nextRefreshToken);
-            session.LastUsedAt = now;
-            session.ExpiresAt = now.Add(session.RememberMe
-                ? TimeSpan.FromDays(30)
-                : TimeSpan.FromHours(8));
-            await db.SaveChangesAsync();
-            WriteRefreshCookie(nextRefreshToken, session, now);
+            WriteRefreshCookie(
+                result.RefreshToken,
+                result.RefreshExpiresAt.Value,
+                result.RememberMe,
+                DateTime.UtcNow);
             Response.Headers.CacheControl = "no-store";
-
-            var accessToken = CreateAccessToken(user!, session.CompanyId, session.Id, now);
-            return Ok(new
-            {
-                id = user!.Id,
-                username = user.Username,
-                email = user.Email,
-                roleId = user.RoleId,
-                companyId = session.CompanyId,
-                token = accessToken
-            });
+            return Ok(result.Payload);
         }
 
         [EnableRateLimiting("auth")]
@@ -267,18 +203,11 @@ namespace InventoryAPI.Controllers
         public async Task<IActionResult> Logout()
         {
             if (!IsTrustedSessionRequest()) return Forbid();
-            var currentToken = Request.Cookies[RefreshCookieName];
-            if (!string.IsNullOrWhiteSpace(currentToken))
-            {
-                var tokenHash = HashToken(currentToken);
-                var session = await db.RefreshSessions.FirstOrDefaultAsync(x =>
-                    x.TokenHash == tokenHash && x.RevokedAt == null);
-                if (session is not null)
-                {
-                    session.RevokedAt = DateTime.UtcNow;
-                    await db.SaveChangesAsync();
-                }
-            }
+
+            await sessionService.LogoutAsync(
+                Request.Cookies[RefreshCookieName],
+                HttpContext.RequestAborted);
+
             ClearRefreshCookie();
             Response.Headers.CacheControl = "no-store";
             return NoContent();
@@ -290,48 +219,18 @@ namespace InventoryAPI.Controllers
         {
             if (!string.Equals(Request.Headers["X-OmniStock-Request"].ToString(), "1", StringComparison.Ordinal))
                 return false;
+
             var origin = Request.Headers["Origin"].ToString();
             if (string.IsNullOrWhiteSpace(origin)) return false;
+
             var allowed = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
-            if (allowed.Length == 0 && env.IsDevelopment()) allowed = ["http://localhost:4200"];
+            if (allowed.Length == 0 && env.IsDevelopment())
+                allowed = ["http://localhost:4200"];
+
             return allowed.Contains(origin, StringComparer.OrdinalIgnoreCase);
         }
 
-        private static string CreateOpaqueToken()
-        {
-            return Convert.ToBase64String(RandomNumberGenerator.GetBytes(64))
-                .TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        }
-
-        private static string HashToken(string token)
-        {
-            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
-        }
-
-        private string CreateAccessToken(User user, int companyId, Guid sessionId, DateTime now)
-        {
-            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(configuration["Jwt:Key"]!));
-            var signing = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-            var claims = new[]
-            {
-                new Claim(JwtRegisteredClaimNames.Sub, user.Username ?? string.Empty),
-                new Claim("UserId", user.Id.ToString()),
-                new Claim("CompanyId", companyId.ToString()),
-                new Claim("RoleId", user.RoleId.ToString()),
-                new Claim("sid", sessionId.ToString("D")),
-                new Claim(JwtRegisteredClaimNames.Iat, new DateTimeOffset(now).ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64)
-            };
-            var token = new JwtSecurityToken(
-                issuer: configuration["Jwt:Issuer"],
-                audience: configuration["Jwt:Audience"],
-                claims: claims,
-                notBefore: now,
-                expires: now.AddMinutes(15),
-                signingCredentials: signing);
-            return new JwtSecurityTokenHandler().WriteToken(token);
-        }
-
-        private void WriteRefreshCookie(string token, RefreshSession session, DateTime now)
+        private void WriteRefreshCookie(string token, DateTime expiresAt, bool rememberMe, DateTime now)
         {
             var options = new CookieOptions
             {
@@ -341,11 +240,13 @@ namespace InventoryAPI.Controllers
                 IsEssential = true,
                 Path = "/api/Users"
             };
-            if (session.RememberMe)
+
+            if (rememberMe)
             {
-                options.Expires = new DateTimeOffset(DateTime.SpecifyKind(session.ExpiresAt, DateTimeKind.Utc));
-                options.MaxAge = session.ExpiresAt - now;
+                options.Expires = new DateTimeOffset(DateTime.SpecifyKind(expiresAt, DateTimeKind.Utc));
+                options.MaxAge = expiresAt - now;
             }
+
             Response.Cookies.Append(RefreshCookieName, token, options);
         }
 
