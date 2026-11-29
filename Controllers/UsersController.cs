@@ -14,7 +14,7 @@ namespace InventoryAPI.Controllers
         IFcmNotificationService fcmNotificationService,
         ICompanyLicenseService licenseService,
         InventoryAccessPolicy access,
-        AppDbContext db,
+        IUserSessionService sessionService,
         IConfiguration configuration) : BaseApiController
     {
         [HttpGet]
