@@ -39,7 +39,7 @@ namespace InventoryAPI.Repositories
             if (entity is InventoryAPI.Models.Interfaces.ISoftDelete softDeleteEntity)
             {
                 softDeleteEntity.IsActive = false;
-                softDeleteEntity.DeletionDate = DateTime.Now;
+                softDeleteEntity.DeletionDate = DateTime.UtcNow;
                 softDeleteEntity.DeletionUser = deletedBy;
 
                 _workFlow.Repository<T>().Update(entity);
