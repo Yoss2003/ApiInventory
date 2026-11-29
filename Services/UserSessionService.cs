@@ -30,11 +30,13 @@ public sealed class UserSessionService(
         var result = await userService.LoginAsync(request);
         if (!result.Success)
         {
-            object payload = result.Requires2FA
-                ? new { requires2FA = true, mensaje = result.Message }
-                : result.AccountPending
-                    ? new { accountPending = true, mensaje = result.Message }
-                    : new { mensaje = result.Message };
+            object payload;
+            if (result.Requires2FA)
+                payload = new { requires2FA = true, mensaje = result.Message };
+            else if (result.AccountPending)
+                payload = new { accountPending = true, mensaje = result.Message };
+            else
+                payload = new { mensaje = result.Message };
 
             return new UserSessionResult(UserSessionStatus.Unauthorized, payload);
         }
