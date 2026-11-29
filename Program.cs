@@ -2,15 +2,11 @@ using FirebaseAdmin;
 using Google.Apis.Auth.OAuth2;
 using InventoryAPI.Data;
 using InventoryAPI.Models;
-using InventoryAPI.Repositories;
-using InventoryAPI.Repositories.IRepositories;
+using InventoryAPI.DependencyInjection;
 using InventoryAPI.Security;
 using InventoryAPI.Services;
 using InventoryAPI.Services.IServices;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
-using System.Text;
 using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -46,121 +42,9 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles;
     });
 
-builder.Services.AddHostedService<ApprovalCleanupService>();
-builder.Services.AddHttpClient();
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
-
-builder.Services.AddDbContext<AppDbContext>(options => {
-    if (!builder.Environment.IsEnvironment("Testing"))
-        options.UseNpgsql(connectionString);
-});
-
-builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
-builder.Services.AddProblemDetails();
-
-builder.Services.AddRateLimiter(options =>
-{
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-
-    options.AddPolicy("auth", context =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            factory: _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 10,
-                Window = TimeSpan.FromMinutes(1),
-                QueueLimit = 0
-            }));
-
-    options.AddPolicy("external", context =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            factory: _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 20,
-                Window = TimeSpan.FromMinutes(1),
-                QueueLimit = 0
-            }));
-});
-
-builder.Services.AddSingleton<ISecretProtector>(new AesGcmSecretProtector(encryptionKey));
-builder.Services.AddScoped<IDecolectaTokenProvider, DecolectaTokenProvider>();
-builder.Services.AddScoped<IWorkFlow, WorkFlow>();
-builder.Services.AddScoped<IPessimisticLockRepository, PessimisticLockRepository>();
-builder.Services.AddScoped<IAccountReceivableService, AccountReceivableService>();
-builder.Services.AddScoped<IActionItemService, ActionItemService>();
-builder.Services.AddScoped<IArticleService, ArticleService>();
-builder.Services.AddScoped<IBrandService, BrandService>();
-builder.Services.AddScoped<ICategoryService, CategoryService>();
-builder.Services.AddScoped<ICurrencyService, CurrencyService>();
-builder.Services.AddHttpClient<ICustomerService, CustomerService>(client => client.Timeout = TimeSpan.FromSeconds(20));
-builder.Services.AddScoped<IDateFormatService, DateFormatService>();
-builder.Services.AddScoped<IEmployeeService, EmployeeService>();
-builder.Services.AddScoped<IExportRouteService, ExportRouteService>();
-builder.Services.AddHttpClient<IExchangeRateService, ExchangeRateService>();
-builder.Services.AddHttpClient<ISupplierService, SupplierService>();
-builder.Services.AddScoped<IHistoryLogService, HistoryLogService>();
-builder.Services.AddScoped<IInstallmentPaymentService, InstallmentPaymentService>();
-builder.Services.AddScoped<IInventoryService, InventoryService>();
-builder.Services.AddScoped<ILanguageService, LanguageService>();
-builder.Services.AddScoped<IMeasurementUnitService, MeasurementUnitService>();
-builder.Services.AddScoped<IMovementService, MovementService>();
-builder.Services.AddScoped<INotificationService, NotificationService>();
-builder.Services.AddScoped<IParametersService, ParametersService>();
-builder.Services.AddScoped<IPermissionService, PermissionService>();
-builder.Services.AddScoped<IProfileService, ProfileService>();
-builder.Services.AddScoped<IRecoveryAttemptService, RecoveryAttemptService>();
-builder.Services.AddScoped<IRoleService, RoleService>();
-builder.Services.AddScoped<ISaleService, SaleService>();
-builder.Services.AddScoped<ISalesModeService, SalesModeService>();
-builder.Services.AddScoped<ISecurityQuestionService, SecurityQuestionService>();
-builder.Services.AddScoped<IThemeService, ThemeService>();
-builder.Services.AddScoped<ITimeZoneItemService, TimeZoneItemService>();
-builder.Services.AddScoped<IUserService, UserService>();
-builder.Services.AddScoped<ICompanyLicenseService, CompanyLicenseService>();
-builder.Services.AddScoped<InventoryAccessPolicy>();
-builder.Services.AddScoped<IRolePermissionService, RolePermissionService>();
-builder.Services.AddScoped<ICategoryMeasurementUnitService, CategoryMeasurementUnitService>();
-builder.Services.AddScoped<ISharedInventoryService, SharedInventoryService>();
-builder.Services.AddScoped<ISaleDetailService, SaleDetailService>();
-builder.Services.AddScoped<ICompanyService, CompanyService>();
-builder.Services.AddScoped<IEmployeePermissionService, EmployeePermissionService>();
-builder.Services.AddScoped<IFcmNotificationService, FcmNotificationService>();
-builder.Services.AddScoped<IInventoryScopeService, InventoryScopeService>();
-builder.Services.AddScoped<IManagedUserRegistration, ManagedUserRegistration>();
-builder.Services.AddScoped<IUserCredentialMailer, UserCredentialMailer>();
-builder.Services.AddScoped<ILegacyMediaMigrator, LegacyMediaMigrator>();
-builder.Services.AddScoped<IUserManagementService, UserManagementService>();
-builder.Services.AddScoped<IDevCompanyService, DevCompanyService>();
-builder.Services.AddScoped<IPasswordRecoveryService, PasswordRecoveryService>();
-builder.Services.AddScoped<ICompanyLogoService, CompanyLogoService>();
-builder.Services.AddScoped<IArticleMediaService, ArticleMediaService>();
-builder.Services.AddScoped<IAssignmentService, AssignmentService>();
-builder.Services.AddScoped<ISerialUnitService, SerialUnitService>();
-builder.Services.AddHttpClient<IPrivateMediaStorage, PrivateMediaStorage>(client =>
-{
-    client.Timeout = TimeSpan.FromSeconds(45);
-});
-
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer = true,
-            ValidateAudience = true,
-            ValidateLifetime = true,
-            ValidateIssuerSigningKey = true,
-            ValidIssuer = builder.Configuration["Jwt:Issuer"],
-            ValidAudience = builder.Configuration["Jwt:Audience"],
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
-        };
-        options.Events = new JwtBearerEvents
-        {
-            OnTokenValidated = SessionSecurityValidator.ValidateAsync
-        };
-    });
+builder.Services.AddInventoryDataAccess(connectionString, builder.Environment);
+builder.Services.AddInventoryApplicationServices(encryptionKey);
+builder.Services.AddInventoryAuthentication(builder.Configuration, jwtKey);
 
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 if (allowedOrigins.Length == 0 && builder.Environment.IsDevelopment())
@@ -250,7 +134,7 @@ if (!app.Environment.IsEnvironment("Testing"))
                     LogoUrl = "dotnet_bot.png",
                     PrimaryColorHex = "#8A2BE2",
                     IsActive = true,
-                    RegistrationDate = DateTime.Now
+                    RegistrationDate = DateTime.UtcNow
                 };
 
                 context.Companies.Add(defaultCompany);
