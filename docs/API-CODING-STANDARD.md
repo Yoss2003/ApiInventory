@@ -4,7 +4,7 @@
 **Arquitectura:** monolito modular con arquitectura en capas  
 **Plataforma:** ASP.NET Core Web API, C#, Entity Framework Core y PostgreSQL
 
-Este documento define cómo debe organizarse, escribirse, probarse y mantenerse el código de ApiInventory. Su objetivo es consolidar la arquitectura existente sin reemplazarla ni modificar innebidamente los contratos HTTP utilizados por WebInventory.
+Este documento define cómo debe organizarse, escribirse, probarse y mantenerse el código de ApiInventory. Su objetivo es consolidar la arquitectura existente sin reemplazarla ni modificar innecesariamente los contratos HTTP utilizados por WebInventory.
 
 ## 1. Arquitectura oficial
 
