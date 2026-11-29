@@ -149,7 +149,7 @@ if (!app.Environment.IsEnvironment("Testing"))
                 {
                     admin.CompanyId = defaultCompany.Id;
                 }
-                context.SaveChanges();
+                await context.SaveChangesAsync();
             }
 
             await InventoryProvisioner.EnsureExistingAsync(context);
@@ -184,7 +184,7 @@ if (!app.Environment.IsEnvironment("Testing"))
                     if (registeredCodes.Add(code))
                         context.Permissions.Add(new Permission { SystemCode = code, Name = label });
                 }
-                context.SaveChanges();
+                await context.SaveChangesAsync();
 
                 if (initialViewUsersSeed && await context.Roles.AnyAsync(r => r.Id == 2))
                 {
@@ -196,7 +196,7 @@ if (!app.Environment.IsEnvironment("Testing"))
                     foreach (var id in ids)
                         if (!existingIds.Contains(id))
                             context.RolePermissions.Add(new RolePermission { RoleId = 2, PermissionId = id });
-                    context.SaveChanges();
+                    await context.SaveChangesAsync();
                 }
                 await permissionsTx.CommitAsync();
             }
