@@ -54,7 +54,7 @@ builder.Services.AddRateLimiter(options =>
 
     options.AddPolicy("auth", context =>
         RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey = context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             factory: _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = 10,
@@ -64,7 +64,7 @@ builder.Services.AddRateLimiter(options =>
 
     options.AddPolicy("external", context =>
         RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey = context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             factory: _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = 20,
