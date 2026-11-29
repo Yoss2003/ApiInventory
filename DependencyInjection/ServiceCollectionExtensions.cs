@@ -1,3 +1,4 @@
+using System.Text;
 using InventoryAPI.Data;
 using InventoryAPI.Repositories;
 using InventoryAPI.Repositories.IRepositories;
@@ -7,8 +8,6 @@ using InventoryAPI.Services.IServices;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using System.Text;
-
 namespace InventoryAPI.DependencyInjection;
 
 public static class ServiceCollectionExtensions
