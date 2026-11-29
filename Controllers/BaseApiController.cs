@@ -49,7 +49,7 @@ namespace InventoryAPI.Controllers
             ServiceStatus.ServiceUnavailable => StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = result.Error }),
             ServiceStatus.BadGateway => StatusCode(StatusCodes.Status502BadGateway, new { error = result.Error }),
             ServiceStatus.GatewayTimeout => StatusCode(StatusCodes.Status504GatewayTimeout, new { error = result.Error }),
-            _ => Ok(result.Payload)
+            _ => StatusCode(StatusCodes.Status500InternalServerError, new { error = "El servicio devolvió un estado no reconocido." })
         };
     }
 }
