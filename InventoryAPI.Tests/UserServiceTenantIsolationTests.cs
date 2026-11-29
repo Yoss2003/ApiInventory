@@ -5,6 +5,7 @@ using InventoryAPI.Security;
 using InventoryAPI.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace InventoryAPI.Tests;
 
@@ -24,7 +25,8 @@ public sealed class UserServiceTenantIsolationTests
         return new UserService(
             new WorkFlow(db),
             new ConfigurationBuilder().Build(),
-            protector ?? new AesGcmSecretProtector("UserServiceTenantTestEncryptionKey_32Chars!"));
+            protector ?? new AesGcmSecretProtector("UserServiceTenantTestEncryptionKey_32Chars!"),
+            NullLogger<UserService>.Instance);
     }
 
     [Fact]
