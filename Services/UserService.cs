@@ -20,7 +20,8 @@ namespace InventoryAPI.Services
     public class UserService(
         IWorkFlow workFlow,
         IConfiguration configuration,
-        ISecretProtector secretProtector) : WorkContainer<User>(workFlow), IUserService
+        ISecretProtector secretProtector,
+        ILogger<UserService> logger) : WorkContainer<User>(workFlow), IUserService
     {
         public async Task<IEnumerable<UserDTO>> GetUsersDtoByCompanyAsync(int companyId)
         {
@@ -173,6 +174,11 @@ namespace InventoryAPI.Services
                 }
                 catch (Exception ex)
                 {
+                    logger.LogWarning(
+                        ex,
+                        "No se pudo guardar la imagen de perfil del usuario {UserId} en la empresa {CompanyId}.",
+                        user.Id,
+                        companyId);
                     return (false, new { mensaje = "No fue posible guardar la imagen. Intenta nuevamente." }, "No fue posible guardar la imagen.");
                 }
             }
@@ -222,6 +228,11 @@ namespace InventoryAPI.Services
             catch (Exception ex)
             {
                 await _workFlow.RollbackTransactionAsync();
+                logger.LogError(
+                    ex,
+                    "No se pudo registrar el usuario {Username} en la empresa {CompanyId}.",
+                    user.Username,
+                    companyId);
                 return (false, new { mensaje = "No fue posible registrar el usuario. Verifica los datos e inténtalo nuevamente." }, "Error interno al registrar usuario.");
             }
         }
