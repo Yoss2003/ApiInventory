@@ -1,13 +1,13 @@
+using System.Threading.RateLimiting;
 using FirebaseAdmin;
 using Google.Apis.Auth.OAuth2;
 using InventoryAPI.Data;
-using InventoryAPI.Models;
 using InventoryAPI.DependencyInjection;
+using InventoryAPI.Models;
 using InventoryAPI.Security;
 using InventoryAPI.Services;
 using InventoryAPI.Services.IServices;
 using Microsoft.EntityFrameworkCore;
-using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -123,9 +123,9 @@ if (!app.Environment.IsEnvironment("Testing"))
         try
         {
             var context = services.GetRequiredService<AppDbContext>();
-            context.Database.Migrate();
+            await context.Database.MigrateAsync();
 
-            if (!context.Companies.Any())
+            if (!await context.Companies.AnyAsync())
             {
                 var defaultCompany = new Company
                 {
@@ -138,12 +138,12 @@ if (!app.Environment.IsEnvironment("Testing"))
                 };
 
                 context.Companies.Add(defaultCompany);
-                context.SaveChanges();
+                await context.SaveChangesAsync();
 
                 const int superAdminRoleId = 1;
-                var superAdmins = context.Users
+                var superAdmins = await context.Users
                     .Where(u => u.CompanyId == null && u.RoleId == superAdminRoleId)
-                    .ToList();
+                    .ToListAsync();
 
                 foreach (var admin in superAdmins)
                 {
@@ -152,13 +152,13 @@ if (!app.Environment.IsEnvironment("Testing"))
                 context.SaveChanges();
             }
 
-            InventoryProvisioner.EnsureExistingAsync(context).GetAwaiter().GetResult();
+            await InventoryProvisioner.EnsureExistingAsync(context);
 
-            using (var permissionsTx = context.Database.BeginTransaction())
+            await using (var permissionsTx = await context.Database.BeginTransactionAsync())
             {
-                context.Database.ExecuteSqlRaw(
+                await context.Database.ExecuteSqlRawAsync(
                     @"LOCK TABLE ""Permissions"" IN SHARE ROW EXCLUSIVE MODE;");
-                context.Database.ExecuteSqlRaw("""
+                await context.Database.ExecuteSqlRawAsync("""
                 DO $permissions_seed$
                 DECLARE identity_sequence regclass;
                 BEGIN
@@ -175,9 +175,9 @@ if (!app.Environment.IsEnvironment("Testing"))
                 $permissions_seed$;
                 """);
 
-                var registeredCodes = context.Permissions
+                var registeredCodes = await context.Permissions
                     .Select(x => x.SystemCode)
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    .ToHashSetAsync(StringComparer.OrdinalIgnoreCase);
                 var initialViewUsersSeed = !registeredCodes.Contains(InventoryPermissionCodes.ViewUsers);
                 foreach (var (code, label) in InventoryPermissionCodes.Definitions)
                 {
@@ -186,19 +186,19 @@ if (!app.Environment.IsEnvironment("Testing"))
                 }
                 context.SaveChanges();
 
-                if (initialViewUsersSeed && context.Roles.Any(r => r.Id == 2))
+                if (initialViewUsersSeed && await context.Roles.AnyAsync(r => r.Id == 2))
                 {
                     var codes = new[] { InventoryPermissionCodes.ViewUsers, InventoryPermissionCodes.ManageUsers };
-                    var ids = context.Permissions.Where(p => codes.Contains(p.SystemCode))
-                        .Select(p => p.Id).ToList();
-                    var existingIds = context.RolePermissions.Where(p => p.RoleId == 2)
-                        .Select(p => p.PermissionId).ToHashSet();
+                    var ids = await context.Permissions.Where(p => codes.Contains(p.SystemCode))
+                        .Select(p => p.Id).ToListAsync();
+                    var existingIds = await context.RolePermissions.Where(p => p.RoleId == 2)
+                        .Select(p => p.PermissionId).ToHashSetAsync();
                     foreach (var id in ids)
                         if (!existingIds.Contains(id))
                             context.RolePermissions.Add(new RolePermission { RoleId = 2, PermissionId = id });
                     context.SaveChanges();
                 }
-                permissionsTx.Commit();
+                await permissionsTx.CommitAsync();
             }
         }
         catch (Exception ex)
