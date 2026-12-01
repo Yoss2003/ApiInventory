@@ -1446,10 +1446,10 @@ public sealed class ArticleImportBatchService(
     }
 
     private static DateTime? ReadDate(
-        IXLCell cell,
-        string field,
-        int rowNumber,
-        List<ArticleImportDiagnostic> issues)
+    IXLCell cell,
+    string field,
+    int rowNumber,
+    List<ArticleImportDiagnostic> issues)
     {
         if (cell.HasFormula)
         {
@@ -1461,18 +1461,18 @@ public sealed class ArticleImportBatchService(
         if (cell.IsEmpty()) return null;
 
         if (cell.DataType == XLDataType.DateTime)
-            return cell.GetValue<DateTime>();
+            return DateTime.SpecifyKind(cell.GetValue<DateTime>(), DateTimeKind.Utc);
 
         if (cell.DataType == XLDataType.Number)
         {
-            try { return cell.GetDateTime(); }
+            try { return DateTime.SpecifyKind(cell.GetDateTime(), DateTimeKind.Utc); }
             catch { }
         }
 
         var raw = cell.GetFormattedString(CultureInfo.InvariantCulture).Trim();
         if (DateTime.TryParse(raw, SpanishPeru, DateTimeStyles.None, out var spanishDate) ||
             DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.None, out spanishDate))
-            return spanishDate.Date;
+            return DateTime.SpecifyKind(spanishDate.Date, DateTimeKind.Utc);
 
         AddIssue(issues, "error", "invalid_date", field,
             "La fecha no es válida. Utiliza el formato dd/mm/aaaa.", rowNumber);

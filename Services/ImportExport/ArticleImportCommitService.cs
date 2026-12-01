@@ -21,13 +21,7 @@ public sealed class ArticleImportCommitService(
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    public async Task<ArticleImportCommitResult?> CommitAsync(
-        Guid batchId,
-        int companyId,
-        int userId,
-        bool isDeveloper,
-        bool canManageMasterCatalog,
-        CancellationToken cancellationToken = default)
+    public async Task<ArticleImportCommitResult?> CommitAsync( Guid batchId, int companyId, int userId, bool isDeveloper, bool canManageMasterCatalog, CancellationToken cancellationToken = default)
     {
         if (batchId == Guid.Empty || companyId <= 0 || userId <= 0)
             return null;
@@ -406,8 +400,8 @@ public sealed class ArticleImportCommitService(
                     LocationId = locationId,
                     FixedAsset = row.FixedAsset,
                     UsefulLifeMonths = row.UsefulLifeMonths,
-                    WarrantyEndDate = row.WarrantyEndDate,
-                    AcquisitionDate = row.AcquisitionDate,
+                    WarrantyEndDate = ToUtc(row.WarrantyEndDate),
+                    AcquisitionDate = ToUtc(row.AcquisitionDate),
                     ActionId = 1,
                     Characteristics = SerializeAttributes(row.Attributes),
                     Observation = row.Observation,
@@ -492,11 +486,15 @@ public sealed class ArticleImportCommitService(
 
             return result;
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex)
         {
             if (transaction is not null)
                 await transaction.RollbackAsync(CancellationToken.None);
             db.ChangeTracker.Clear();
+
+            var detail = ex.InnerException?.Message ?? ex.Message;
+            Console.WriteLine($"[IMPORT COMMIT DB ERROR] {detail}");
+
             throw new ArticleImportValidationException(
                 "commit_conflict",
                 "No se pudo confirmar el lote porque alguna referencia cambió o existe un registro duplicado. Actualiza la vista previa y vuelve a intentarlo.");
@@ -509,11 +507,7 @@ public sealed class ArticleImportCommitService(
         }
     }
 
-    private async Task<ImportBatch?> LoadBatchForUpdateAsync(
-        Guid batchId,
-        int companyId,
-        int userId,
-        CancellationToken cancellationToken)
+    private async Task<ImportBatch?> LoadBatchForUpdateAsync( Guid batchId, int companyId, int userId, CancellationToken cancellationToken)
     {
         if (db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true)
         {
@@ -537,12 +531,7 @@ public sealed class ArticleImportCommitService(
             cancellationToken);
     }
 
-    private async Task<bool> CanWriteInventoryAsync(
-        int inventoryId,
-        int companyId,
-        int userId,
-        bool isDeveloper,
-        CancellationToken cancellationToken)
+    private async Task<bool> CanWriteInventoryAsync( int inventoryId, int companyId, int userId, bool isDeveloper, CancellationToken cancellationToken)
     {
         if (!await db.Inventories.AsNoTracking().AnyAsync(inventory =>
             inventory.Id == inventoryId &&
@@ -582,9 +571,7 @@ public sealed class ArticleImportCommitService(
         return result with { WasAlreadyCommitted = true };
     }
 
-    private static void ValidateReadyBatch(
-        ArticleImportWorkbookData data,
-        ArticleImportBatchSnapshot snapshot)
+    private static void ValidateReadyBatch(ArticleImportWorkbookData data, ArticleImportBatchSnapshot snapshot)
     {
         if (data.Articles.Count == 0 || data.Articles.Count != snapshot.Rows.Count ||
             snapshot.Summary.TotalArticles != data.Articles.Count ||
@@ -1204,6 +1191,16 @@ public sealed class ArticleImportCommitService(
 
         return string.IsNullOrWhiteSpace(username) ? "Usuario Desconocido" : username.Trim();
     }
+
+    private static DateTime? ToUtc(DateTime? value) =>
+    value.HasValue
+        ? value.Value.Kind switch
+        {
+            DateTimeKind.Utc => value.Value,
+            DateTimeKind.Local => value.Value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value.Value, DateTimeKind.Utc)
+        }
+        : null;
 
     private sealed class CategoryPlan(
         Category category,
