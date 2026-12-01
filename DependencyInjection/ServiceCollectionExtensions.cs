@@ -46,6 +46,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IArticleService, ArticleService>();
         services.AddScoped<IArticleExcelService, ArticleExcelService>();
         services.AddScoped<IArticleImportBatchService, ArticleImportBatchService>();
+        services.AddScoped<IArticleImportCommitService, ArticleImportCommitService>();
         services.AddScoped<IBrandService, BrandService>();
         services.AddScoped<ICategoryService, CategoryService>();
         services.AddScoped<ICurrencyService, CurrencyService>();

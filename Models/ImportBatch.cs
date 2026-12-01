@@ -51,6 +51,10 @@ public sealed class ImportBatch
     public DateTime CreatedAtUtc { get; set; }
     public DateTime ExpiresAtUtc { get; set; }
     public DateTime? CancelledAtUtc { get; set; }
+
+    public DateTime? CommittedAtUtc { get; set; }
+
+    public string? CommitResultJson { get; set; }
 }
 
 public static class ImportBatchStatuses

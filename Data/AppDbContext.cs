@@ -170,6 +170,7 @@ namespace InventoryAPI.Data
                 e.Property(x => x.Status).HasMaxLength(32).IsRequired();
                 e.Property(x => x.NormalizedDataJson).HasColumnType("jsonb").IsRequired();
                 e.Property(x => x.PreviewJson).HasColumnType("jsonb").IsRequired();
+                e.Property(x => x.CommitResultJson).HasColumnType("jsonb");
                 e.HasIndex(x => x.ExpiresAtUtc);
                 e.HasIndex(x => new { x.CompanyId, x.InventoryId, x.UserId, x.CreatedAtUtc });
                 e.HasIndex(x => new { x.CompanyId, x.InventoryId, x.UserId, x.FileHashSha256 });
