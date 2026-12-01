@@ -703,7 +703,8 @@ public sealed class ArticleImportCommitService(
             }
 
             var templateId = reference.TemplateId!.Value;
-            if (reference.Candidates?.All(candidate => candidate.Id != templateId) != false)
+            var templatePool = reference.TemplateCandidates ?? reference.Candidates;
+            if (templatePool?.All(candidate => candidate.Id != templateId) != false)
                 throw new ArticleImportValidationException(
                     "category_template_not_allowed",
                     $"La categoría modelo seleccionada para «{reference.SubmittedValue}» ya no forma parte de las opciones de este lote.");

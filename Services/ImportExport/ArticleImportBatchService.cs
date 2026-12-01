@@ -304,7 +304,8 @@ public sealed class ArticleImportBatchService(
                             "category_template_required",
                             "Selecciona una categoría existente para copiar su configuración.");
 
-                    var template = reference.Candidates?.FirstOrDefault(item => item.Id == selection.TemplateId.Value);
+                    var templatePool = reference.TemplateCandidates ?? reference.Candidates;
+                    var template = templatePool?.FirstOrDefault(item => item.Id == selection.TemplateId.Value);
                     if (template is null || !await IsValidCategoryTemplateAsync(
                         selection.TemplateId.Value, companyId, masterInventoryId, cancellationToken))
                         throw new ArticleImportValidationException(
@@ -807,11 +808,18 @@ public sealed class ArticleImportBatchService(
                         .Select(item => new ArticleImportReferenceCandidate(
                             item.Id, categoryPaths.GetValueOrDefault(item.Id, item.Name)))
                         .ToArray();
+                    var masterTemplateCandidates = candidateCategories
+                        .Where(item => masterInventoryId > 0 && item.InventoryId == masterInventoryId)
+                        .Take(100)
+                        .Select(item => new ArticleImportReferenceCandidate(
+                            item.Id, categoryPaths.GetValueOrDefault(item.Id, item.Name)))
+                        .ToArray();
 
                     if (candidates.Length > 0)
                     {
                         references.Add(new ArticleImportReferencePreview(
-                            "category", row.CategoryPath!, "similar", null, null, candidates, candidateOptions));
+                            "category", row.CategoryPath!, "similar", null, null, candidates, candidateOptions,
+                            TemplateCandidates: masterTemplateCandidates));
                         AddIssue(issues, "warning", "similar_category", "category",
                             "Hay categorías con nombres similares. No se asociará ninguna automáticamente.", row.RowNumber);
                     }
@@ -819,7 +827,8 @@ public sealed class ArticleImportBatchService(
                     {
                         references.Add(new ArticleImportReferencePreview(
                             "category", row.CategoryPath!, "requires_configuration", null, null, [],
-                            candidateOptions));
+                            candidateOptions,
+                            TemplateCandidates: masterTemplateCandidates));
                         AddIssue(issues, "blocking", "category_template_required", "category",
                             "La categoría no existe. Para crearla será necesario elegir una categoría de referencia y copiar su configuración.", row.RowNumber);
                     }
@@ -827,7 +836,8 @@ public sealed class ArticleImportBatchService(
                     {
                         references.Add(new ArticleImportReferencePreview(
                             "category", row.CategoryPath!, "permission_required", null, null, [],
-                            candidateOptions));
+                            candidateOptions,
+                            TemplateCandidates: masterTemplateCandidates));
                         AddIssue(issues, "blocking", "manage_catalog_permission_required", "category",
                             "No tienes permiso para proponer una categoría nueva.", row.RowNumber);
                     }

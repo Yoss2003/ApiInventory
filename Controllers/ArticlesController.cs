@@ -52,14 +52,12 @@ public sealed class ArticlesController(
 
     [HttpPost("import-batches/{inventoryId:int}")]
     [Consumes("multipart/form-data")]
-    [RequestSizeLimit(ArticleImportBatchService.MaximumRequestBytes)]
-    [RequestFormLimits(MultipartBodyLengthLimit = ArticleImportBatchService.MaximumRequestBytes)]
     public async Task<IActionResult> UploadImportBatch(
-        int inventoryId,
-        [FromForm] IFormFile? file,
-        [FromQuery] int page = 1,
-        [FromQuery] int pageSize = 50,
-        CancellationToken cancellationToken = default)
+    int inventoryId,
+    IFormFile file,
+    [FromQuery] int page = 1,
+    [FromQuery] int pageSize = 50,
+    CancellationToken cancellationToken = default)
     {
         if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
         if (file is null || file.Length == 0)

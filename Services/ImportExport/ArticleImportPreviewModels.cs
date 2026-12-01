@@ -21,7 +21,8 @@ public sealed record ArticleImportReferencePreview(
     IReadOnlyList<string> Suggestions,
     IReadOnlyList<ArticleImportReferenceCandidate>? Candidates = null,
     string? ResolutionAction = null,
-    int? TemplateId = null);
+    int? TemplateId = null,
+    IReadOnlyList<ArticleImportReferenceCandidate>? TemplateCandidates = null);
 
 public sealed record ArticleImportResolutionSelection(
     int RowNumber,
