@@ -19,7 +19,6 @@ public sealed class ArticleExcelService(
     ExcelWorkbookBuilder workbookBuilder) : IArticleExcelService
 {
     private const int TemplateDataRows = 5_000;
-    private const int TemplateDataRows = 5_000;
 
     private static readonly double[] ArticleColumnWidths =
     [
