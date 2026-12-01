@@ -51,8 +51,8 @@ public sealed class ArticlesController(
 
     [HttpPost("import-batches/{inventoryId:int}")]
     [Consumes("multipart/form-data")]
-    [RequestSizeLimit(ArticleImportBatchService.MaximumUploadBytes)]
-    [RequestFormLimits(MultipartBodyLengthLimit = ArticleImportBatchService.MaximumUploadBytes)]
+    [RequestSizeLimit(ArticleImportBatchService.MaximumRequestBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = ArticleImportBatchService.MaximumRequestBytes)]
     public async Task<IActionResult> UploadImportBatch(
         int inventoryId,
         [FromForm] IFormFile? file,

@@ -18,6 +18,7 @@ public sealed class ArticleImportBatchService(
     IInventoryScopeService inventoryScope) : IArticleImportBatchService
 {
     public const int MaximumUploadBytes = 15 * 1024 * 1024;
+    public const int MaximumRequestBytes = 16 * 1024 * 1024;
     public const int MaximumArticleRows = 5_000;
     public const int MaximumSeriesRows = 5_000;
     public static readonly TimeSpan BatchLifetime = TimeSpan.FromHours(24);

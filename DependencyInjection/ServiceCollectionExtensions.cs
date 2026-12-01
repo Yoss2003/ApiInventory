@@ -35,6 +35,7 @@ public static class ServiceCollectionExtensions
         string encryptionKey)
     {
         services.AddHostedService<ApprovalCleanupService>();
+        services.AddHostedService<ImportBatchCleanupService>();
         services.AddHttpClient();
         services.AddSingleton<ISecretProtector>(new AesGcmSecretProtector(encryptionKey));
         services.AddSingleton<ExcelWorkbookBuilder>();
