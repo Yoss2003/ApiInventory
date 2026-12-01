@@ -19,8 +19,6 @@ public sealed class ArticleExcelServiceTests
             inventoryId: 10, companyId: 5, userId: 7, isDeveloper: false);
 
         Assert.NotNull(file);
-        Assert.Equal(ArticleExcelFile.ContentType, file.ContentTypeForTest());
-
         using var stream = new MemoryStream(file.Content);
         using var workbook = new XLWorkbook(stream);
 
@@ -223,6 +221,4 @@ public sealed class ArticleExcelServiceTests
         return db;
     }
 
-    private static string ContentTypeForTest(this ArticleExcelFile file) =>
-        ArticleExcelFile.ContentType;
 }

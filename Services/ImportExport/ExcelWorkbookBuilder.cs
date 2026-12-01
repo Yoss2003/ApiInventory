@@ -85,12 +85,10 @@ public sealed class ExcelWorkbookBuilder
         validation.List($"={rangeName}", inCellDropdown: true);
         validation.IgnoreBlanks = true;
         validation.ShowErrorMessage = true;
-        // Warning lets users keep a value absent from the downloaded catalog;
-        // the import preview will resolve or reject that proposal against live data.
-        validation.ErrorStyle = XLErrorStyle.Warning;
-        validation.ErrorTitle = "Valor fuera del catálogo";
+        validation.ErrorStyle = XLErrorStyle.Stop;
+        validation.ErrorTitle = "Valor no válido";
         validation.ErrorMessage =
-            "El valor no aparece en el catálogo descargado. Puedes conservarlo para que OmniStock lo revise en la vista previa.";
+            "Selecciona un valor de la lista o escribe una propuesta para revisarla en OmniStock.";
     }
 
     public static string GetCatalogRangeName(string catalogKey)

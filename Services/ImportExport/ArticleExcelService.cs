@@ -168,11 +168,11 @@ public sealed class ArticleExcelService(
         }
 
         ApplyAutoFilter(seriesSheet, SeriesHeaders.Length, Math.Max(1, seriesRow - 1));
+        var content = workbookBuilder.Save(workbook);
         workbook.Dispose();
 
         return new ArticleExcelFile(
-            workbookBuilder.Save(workbookBuilder.CreateWorkbook(
-                CreateWorkbookDefinition(companyId, inventoryId, catalogs))),
+            content,
             CreateFileName("exportacion_articulos", inventoryId));
     }
 
