@@ -22,7 +22,10 @@ public sealed record ArticleImportReferencePreview(
     IReadOnlyList<ArticleImportReferenceCandidate>? Candidates = null,
     string? ResolutionAction = null,
     int? TemplateId = null,
-    IReadOnlyList<ArticleImportReferenceCandidate>? TemplateCandidates = null);
+    IReadOnlyList<ArticleImportReferenceCandidate>? TemplateCandidates = null,
+    string? TrackingMode = null,
+    string? CategoryCreationMode = null,
+    bool? IsReturnable = null);
 
 public sealed record ArticleImportResolutionSelection(
     int RowNumber,
@@ -30,7 +33,9 @@ public sealed record ArticleImportResolutionSelection(
     string SubmittedValue,
     string Action,
     int? SelectedId = null,
-    int? TemplateId = null);
+    int? TemplateId = null,
+    string? CategoryCreationMode = null,
+    bool? IsReturnable = null);
 
 public sealed record SaveArticleImportResolutionsRequest(
     IReadOnlyList<ArticleImportResolutionSelection> Resolutions);
