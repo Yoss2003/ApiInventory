@@ -500,6 +500,7 @@ public sealed class ArticleImportBatchServiceTests
     [InlineData("Suministros", "General", "Suministros", "7", 0, TrackingMode.Standard)]
     [InlineData("Oficina / Materiales", "Oficina", "Materiales", "7", 0, TrackingMode.Standard)]
     [InlineData("Materiales a granel", "General", "Materiales a granel", "2.50", 0, TrackingMode.Bulk)]
+    [InlineData("Materiales sin stock", "General", "Materiales sin stock", "0.00", 0, TrackingMode.Bulk)]
     [InlineData("Equipos serializados", "General", "Equipos serializados", "2", 2, TrackingMode.Serialized)]
     public async Task CommitAsync_CreatesRootAndChildFromScratch_AndInfersTracking(
         string categoryPath,
