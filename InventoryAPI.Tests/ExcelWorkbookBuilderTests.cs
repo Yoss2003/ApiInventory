@@ -5,12 +5,12 @@ namespace InventoryAPI.Tests;
 
 public sealed class ExcelWorkbookBuilderTests
 {
-    private readonly ExcelWorkbookBuilder builder = new();
+    private readonly ExcelWorkbookBuilder _builder = new();
 
     [Fact]
     public void CreateWorkbook_AddsInstructionsCatalogsAndProtectedControlSheet()
     {
-        using var workbook = builder.CreateWorkbook(CreateDefinition());
+        using var workbook = _builder.CreateWorkbook(CreateDefinition());
 
         Assert.Contains(ExcelWorkbookBuilder.InstructionsSheetName, workbook.Worksheets.Select(sheet => sheet.Name));
         Assert.Contains(ExcelWorkbookBuilder.CatalogsSheetName, workbook.Worksheets.Select(sheet => sheet.Name));
@@ -18,7 +18,8 @@ public sealed class ExcelWorkbookBuilderTests
 
         var instructions = workbook.Worksheet(ExcelWorkbookBuilder.InstructionsSheetName);
         Assert.Equal("OMNISTOCK", instructions.Cell("A1").GetString());
-        Assert.Contains("No cambies los nombres", instructions.CellsUsed().Select(cell => cell.GetString()));
+        Assert.True(instructions.CellsUsed().Any(cell =>
+            cell.GetString().Contains("No cambies los nombres", StringComparison.Ordinal)));
 
         var catalogs = workbook.Worksheet(ExcelWorkbookBuilder.CatalogsSheetName);
         Assert.Equal("Categorías", catalogs.Cell("A1").GetString());
@@ -35,13 +36,34 @@ public sealed class ExcelWorkbookBuilderTests
     }
 
     [Fact]
+    public void CreateWorkbook_StoresFormulaLikeCatalogValuesAsLiteralText()
+    {
+        var definition = CreateDefinition() with
+        {
+            Catalogs =
+            [
+                new ExcelCatalogDefinition(
+                    "external_codes",
+                    "Códigos externos",
+                    ["=HYPERLINK(\"https://example.invalid\")"])
+            ]
+        };
+
+        using var workbook = _builder.CreateWorkbook(definition);
+        var cell = workbook.Worksheet(ExcelWorkbookBuilder.CatalogsSheetName).Cell("A2");
+
+        Assert.Equal("=HYPERLINK(\"https://example.invalid\")", cell.GetString());
+        Assert.False(cell.HasFormula);
+    }
+
+    [Fact]
     public void AddCatalogListValidation_UsesNamedRange()
     {
-        using var workbook = builder.CreateWorkbook(CreateDefinition());
+        using var workbook = _builder.CreateWorkbook(CreateDefinition());
         var articles = workbook.Worksheets.Add("ARTICULOS");
         var targetRange = articles.Range("C2:C20");
 
-        builder.AddCatalogListValidation(workbook, targetRange, "categories");
+        _builder.AddCatalogListValidation(workbook, targetRange, "categories");
 
         var validation = targetRange.GetDataValidation();
         Assert.Equal(XLAllowedValues.List, validation.AllowedValues);
@@ -53,7 +75,7 @@ public sealed class ExcelWorkbookBuilderTests
     [Fact]
     public void Build_ReturnsWorkbookThatCanBeOpenedAgain()
     {
-        var content = builder.Build(CreateDefinition());
+        var content = _builder.Build(CreateDefinition());
 
         using var stream = new MemoryStream(content);
         using var workbook = new XLWorkbook(stream);
@@ -61,6 +83,8 @@ public sealed class ExcelWorkbookBuilderTests
         Assert.NotEmpty(content);
         Assert.NotNull(workbook.Worksheet(ExcelWorkbookBuilder.InstructionsSheetName));
         Assert.NotNull(workbook.DefinedName("CAT_CATEGORIES"));
+        Assert.Equal(XLWorksheetVisibility.VeryHidden, workbook.Worksheet(ExcelWorkbookBuilder.ControlSheetName).Visibility);
+        Assert.True(workbook.Worksheet(ExcelWorkbookBuilder.ControlSheetName).IsProtected);
     }
 
     [Fact]
@@ -75,17 +99,17 @@ public sealed class ExcelWorkbookBuilderTests
             ]
         };
 
-        Assert.Throws<ArgumentException>(() => builder.CreateWorkbook(definition));
+        Assert.Throws<ArgumentException>(() => _builder.CreateWorkbook(definition));
     }
 
     [Fact]
     public void AddCatalogListValidation_RejectsUnknownCatalog()
     {
-        using var workbook = builder.CreateWorkbook(CreateDefinition());
+        using var workbook = _builder.CreateWorkbook(CreateDefinition());
         var articles = workbook.Worksheets.Add("ARTICULOS");
 
         Assert.Throws<KeyNotFoundException>(() =>
-            builder.AddCatalogListValidation(workbook, articles.Range("C2:C10"), "missing"));
+            _builder.AddCatalogListValidation(workbook, articles.Range("C2:C10"), "missing"));
     }
 
     [Fact]
@@ -93,7 +117,7 @@ public sealed class ExcelWorkbookBuilderTests
     {
         var definition = CreateDefinition() with { Catalogs = [] };
 
-        using var workbook = builder.CreateWorkbook(definition);
+        using var workbook = _builder.CreateWorkbook(definition);
 
         Assert.Equal(
             "No hay catálogos disponibles.",
