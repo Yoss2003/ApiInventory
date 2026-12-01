@@ -215,9 +215,25 @@ public sealed class ArticleImportCommitService(
                     previewRow, "location", row.LocationName, companyId, masterInventoryId,
                     parametersById, parameterByKey, plannedParameters);
 
+                var categoryPlan = categoryPlansByRow[row.RowNumber];
                 var tracking = ParseTrackingMode(category.TrackingMode);
                 var series = data.Series.Where(item =>
                     CatalogNames.Key(item.ArticleCode) == CatalogNames.Key(row.Code)).ToList();
+
+                if (categoryPlan.CreatedFromScratch)
+                {
+                    var invalidStock = row.Stock is null || row.Stock < 0 ||
+                        (tracking == TrackingMode.Standard &&
+                            (row.StockHasDecimalSeparator || decimal.Truncate(row.Stock.Value) != row.Stock.Value || series.Count > 0)) ||
+                        (tracking == TrackingMode.Bulk &&
+                            (!row.StockHasDecimalSeparator || series.Count > 0)) ||
+                        (tracking == TrackingMode.Serialized && row.StockHasDecimalSeparator);
+
+                    if (invalidStock)
+                        throw new ArticleImportValidationException(
+                            "category_tracking_conflict",
+                            $"El stock o las series del artículo «{row.Code}» ya no coinciden con el seguimiento inferido de su categoría. Actualiza la vista previa.");
+                }
 
                 if (tracking == TrackingMode.Serialized)
                 {
@@ -249,11 +265,34 @@ public sealed class ArticleImportCommitService(
                 .DistinctBy(plan => CatalogNames.Key(plan.Path))
                 .ToList();
 
+            var newRootPlans = newCategoryPlans
+                .Select(plan => plan.RootCategory)
+                .Where(root => root is { Id: 0 })
+                .Cast<Category>()
+                .DistinctBy(root => CatalogNames.Key(root.Name))
+                .ToList();
+
+            if (newRootPlans.Count > 0)
+            {
+                db.Categories.AddRange(newRootPlans);
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
             foreach (var plan in newCategoryPlans)
+            {
+                if (plan.RootCategory is null)
+                    throw new ArticleImportValidationException(
+                        "category_root_missing",
+                        $"No se pudo determinar la categoría raíz de «{plan.Path}».");
+
+                plan.Category.ParentCategoryId = plan.RootCategory.Id;
                 db.Categories.Add(plan.Category);
+            }
 
             if (newCategoryPlans.Count > 0)
                 await db.SaveChangesAsync(cancellationToken);
+
+            var createdCategoriesCount = newCategoryPlans.Count + newRootPlans.Count;
 
             var categoryUnitLinks = newCategoryPlans.SelectMany(plan =>
                 plan.UnitIds.Select(unitId => new CategoryMeasurementUnit
@@ -437,7 +476,7 @@ public sealed class ArticleImportCommitService(
                 now,
                 importedArticles.Count,
                 importedArticles.Sum(article => article.Details.Count),
-                newCategoryPlans.Count,
+                createdCategoriesCount,
                 createdBrandsCount,
                 createdParametersCount,
                 committedArticles,
@@ -1116,6 +1155,14 @@ public sealed class ArticleImportCommitService(
             "reference_not_resolved",
             $"La referencia «{value}» del campo {referenceType} en la fila {rowNumber} no está resuelta.");
 
+    private static bool IsSupportedTrackingMode(string? value)
+    {
+        var key = CatalogNames.Key(value).Replace(" ", string.Empty, StringComparison.Ordinal);
+        return key is "0" or "standard" or "estandar" or
+            "1" or "serialized" or "serializado" or
+            "2" or "bulk" or "agranel";
+    }
+
     private static TrackingMode ParseTrackingMode(string? value)
     {
         var key = CatalogNames.Key(value).Replace(" ", string.Empty, StringComparison.Ordinal);
@@ -1163,12 +1210,18 @@ public sealed class ArticleImportCommitService(
         bool isNew,
         string path,
         HashSet<int> unitIds,
-        int? templateId = null)
+        int? templateId = null,
+        Category? rootCategory = null,
+        bool createdFromScratch = false,
+        string? categoryCreationMode = null)
     {
         public Category Category { get; set; } = category;
         public bool IsNew { get; } = isNew;
         public string Path { get; } = path;
         public HashSet<int> UnitIds { get; } = unitIds;
         public int? TemplateId { get; } = templateId;
+        public Category? RootCategory { get; } = rootCategory;
+        public bool CreatedFromScratch { get; } = createdFromScratch;
+        public string? CategoryCreationMode { get; } = categoryCreationMode;
     }
 }
