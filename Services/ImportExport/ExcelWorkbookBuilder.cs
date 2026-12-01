@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 using ClosedXML.Excel;
 
 namespace InventoryAPI.Services.ImportExport;
@@ -154,13 +153,13 @@ public sealed class ExcelWorkbookBuilder
         worksheet.Cell("A2").Value = $"Plantilla de {ExcelSanitizer.SanitizeText(definition.Metadata.Module)}";
         worksheet.Cell("A4").Value = "INSTRUCCIONES";
 
-        var instructions = definition.Instructions is { Count: > 0 }
+        var instructions = (definition.Instructions is { Count: > 0 }
             ? definition.Instructions
-            : DefaultInstructions;
+            : DefaultInstructions).ToArray();
 
-        for (var index = 0; index < instructions.Count; index++)
+        for (var index = 0; index < instructions.Length; index++)
         {
-            SetSafeText(worksheet.Cell(index + 5, 1), $"{index + 1}. {instructions.ElementAt(index)}");
+            SetSafeText(worksheet.Cell(index + 5, 1), $"{index + 1}. {instructions[index]}");
         }
 
         worksheet.Range("A1:A2").Style.Font.Bold = true;
