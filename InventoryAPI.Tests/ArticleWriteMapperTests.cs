@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
+using InventoryAPI.Models;
 using InventoryAPI.Models.DTO;
 using InventoryAPI.Services;
 
@@ -86,7 +87,7 @@ public sealed class ArticleWriteMapperTests
             Code = "PORT-001",
             Name = "Portátil",
             Model = "Modelo X",
-            Tracking = Models.TrackingMode.Serialized,
+            Tracking = TrackingMode.Serialized,
             Stock = 1,
             MeasurementUnit = "Unidad",
             ActionId = 1,
