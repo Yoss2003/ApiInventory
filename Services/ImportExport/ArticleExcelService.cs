@@ -91,14 +91,13 @@ public sealed class ArticleExcelService(
 
         var catalogs = await LoadCatalogsAsync(
             inventoryId, companyId, context.MasterInventoryId, cancellationToken);
-        var workbook = workbookBuilder.CreateWorkbook(
+        using var workbook = workbookBuilder.CreateWorkbook(
             CreateWorkbookDefinition(companyId, inventoryId, catalogs));
 
-        AddArticleTemplate(workbook, catalogs);
-        AddSeriesTemplate(workbook, catalogs);
+        AddArticleTemplate(workbook);
+        AddSeriesTemplate(workbook);
 
         var content = workbookBuilder.Save(workbook);
-        workbook.Dispose();
 
         return new ArticleExcelFile(
             content,
@@ -128,7 +127,7 @@ public sealed class ArticleExcelService(
             .OrderBy(article => article.Code)
             .ToListAsync(cancellationToken);
 
-        var workbook = workbookBuilder.CreateWorkbook(
+        using var workbook = workbookBuilder.CreateWorkbook(
             CreateWorkbookDefinition(companyId, inventoryId, catalogs));
 
         var articlesSheet = workbook.Worksheets.Add(ArticlesSheetName);
@@ -169,8 +168,6 @@ public sealed class ArticleExcelService(
 
         ApplyAutoFilter(seriesSheet, SeriesHeaders.Length, Math.Max(1, seriesRow - 1));
         var content = workbookBuilder.Save(workbook);
-        workbook.Dispose();
-
         return new ArticleExcelFile(
             content,
             CreateFileName("exportacion_articulos", inventoryId));
@@ -290,7 +287,7 @@ public sealed class ArticleExcelService(
             ],
             Catalogs: catalogs.Definitions);
 
-    private void AddArticleTemplate(IXLWorkbook workbook, ArticleExcelCatalogs catalogs)
+    private void AddArticleTemplate(IXLWorkbook workbook)
     {
         var worksheet = workbook.Worksheets.Add(ArticlesSheetName);
         InitializeWorksheet(worksheet, ArticleHeaders, ArticleColumnWidths);
@@ -308,7 +305,7 @@ public sealed class ArticleExcelService(
         workbookBuilder.AddCatalogListValidation(workbook, worksheet.Range(2, 19, lastRow, 19), "locations");
     }
 
-    private void AddSeriesTemplate(IXLWorkbook workbook, ArticleExcelCatalogs catalogs)
+    private void AddSeriesTemplate(IXLWorkbook workbook)
     {
         var worksheet = workbook.Worksheets.Add(SeriesSheetName);
         InitializeWorksheet(worksheet, SeriesHeaders, SeriesColumnWidths);
