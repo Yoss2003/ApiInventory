@@ -303,6 +303,66 @@ public sealed class ArticleImportBatchServiceTests
         Assert.Equal("candidate_not_allowed", exception.Code);
     }
 
+    [Fact]
+    public async Task SaveResolutionsAsync_ResolvesWaitingBrandAfterCategorySelection()
+    {
+        await using var db = CreateDatabase();
+        await SeedAsync(db);
+        var service = CreateService(db);
+        var uploaded = await UploadAsync(
+            service,
+            CreateWorkbook(categoryPath: "Tecnología / Pantallas"),
+            canManageMasterCatalog: false);
+
+        Assert.NotNull(uploaded);
+        var initialRow = Assert.Single(uploaded.Articles);
+        var waitingBrand = Assert.Single(
+            initialRow.References,
+            reference => reference.ReferenceType == "brand");
+        Assert.Equal("waiting_for_category", waitingBrand.Status);
+        Assert.Empty(waitingBrand.Candidates ?? []);
+
+        var saved = await service.SaveResolutionsAsync(
+            uploaded.BatchId,
+            companyId: 5,
+            userId: 7,
+            isDeveloper: false,
+            canManageMasterCatalog: false,
+            new SaveArticleImportResolutionsRequest(
+            [
+                new ArticleImportResolutionSelection(
+                    RowNumber: 2,
+                    ReferenceType: "category",
+                    SubmittedValue: "Tecnología / Pantallas",
+                    Action: "select_existing",
+                    SelectedId: 101)
+            ]));
+
+        Assert.NotNull(saved);
+        var updatedRow = Assert.Single(saved.Articles);
+        var brand = Assert.Single(updatedRow.References, reference => reference.ReferenceType == "brand");
+        Assert.Equal("resolved_existing", brand.Status);
+        Assert.Equal(200, brand.ResolvedId);
+        Assert.Equal("Acer", brand.MatchedValue);
+        Assert.Equal("ready", updatedRow.Status);
+    }
+
+    [Fact]
+    public async Task UploadAndAnalyzeAsync_DeduplicatesRepeatedSeriesParameterReferences()
+    {
+        await using var db = CreateDatabase();
+        await SeedAsync(db);
+        var service = CreateService(db);
+        var preview = await UploadAsync(service, CreateWorkbook());
+
+        Assert.NotNull(preview);
+        var row = Assert.Single(preview.Articles);
+        Assert.Single(
+            row.References,
+            reference => reference.ReferenceType == "series.status" &&
+                         reference.SubmittedValue == "Bueno");
+    }
+
     private static ArticleImportBatchService CreateService(AppDbContext db) =>
         new(db, new InventoryScopeService(db));
 
