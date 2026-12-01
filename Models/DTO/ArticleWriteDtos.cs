@@ -80,6 +80,30 @@ public sealed class ArticleWriteDto
     public string? Observation { get; set; }
     public string? MainPhotoPath { get; set; }
     public string? MainVoucherPath { get; set; }
+
+    /// <summary>
+    /// Initial serialized units sent by the web form when creating an article.
+    /// The API assigns the parent ArticleId; clients cannot choose the relationship.
+    /// </summary>
+    [MaxLength(1000)]
+    public List<ArticleInitialDetailWriteDto> Details { get; set; } = [];
+}
+
+public sealed class ArticleInitialDetailWriteDto
+{
+    public int? Id { get; set; }
+
+    [Required]
+    [StringLength(150)]
+    public string SerialNumber { get; set; } = string.Empty;
+
+    public string? Attr1 { get; set; }
+    public string? Attr2 { get; set; }
+    public string? Attr3 { get; set; }
+    public string? Attr4 { get; set; }
+    public string? Attr5 { get; set; }
+    public string? Attr6 { get; set; }
+    public int? StatusId { get; set; }
 }
 
 public sealed class ArticleDetailWriteDto
