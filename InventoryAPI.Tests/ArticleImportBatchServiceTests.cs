@@ -162,6 +162,143 @@ public sealed class ArticleImportBatchServiceTests
         Assert.NotEqual("{}", stored.PreviewJson);
     }
 
+    [Fact]
+    public async Task SaveResolutionsAsync_PersistsCategoryTemplateChoiceAndReopensPreview()
+    {
+        await using var db = CreateDatabase();
+        await SeedAsync(db);
+        var service = CreateService(db);
+        var uploaded = await UploadAsync(
+            service,
+            CreateWorkbook(categoryPath: "Tecnología / Pantallas"),
+            canManageMasterCatalog: true);
+
+        Assert.NotNull(uploaded);
+        var categoryReference = Assert.Single(
+            Assert.Single(uploaded.Articles).References.Where(reference => reference.ReferenceType == "category"));
+        Assert.Equal("requires_configuration", categoryReference.Status);
+        Assert.Contains(categoryReference.Candidates!, candidate =>
+            candidate.Id == 101 && candidate.DisplayValue == "Tecnología / Equipos");
+
+        var saved = await service.SaveResolutionsAsync(
+            uploaded.BatchId,
+            companyId: 5,
+            userId: 7,
+            isDeveloper: false,
+            canManageMasterCatalog: true,
+            new SaveArticleImportResolutionsRequest(
+            [
+                new ArticleImportResolutionSelection(
+                    RowNumber: 2,
+                    ReferenceType: "category",
+                    SubmittedValue: "Tecnología / Pantallas",
+                    Action: "create_new",
+                    TemplateId: 101)
+            ]));
+
+        Assert.NotNull(saved);
+        var savedRow = Assert.Single(saved.Articles);
+        var savedCategory = Assert.Single(savedRow.References.Where(reference => reference.ReferenceType == "category"));
+        Assert.Equal("approved_new", savedCategory.Status);
+        Assert.Equal(101, savedCategory.TemplateId);
+        Assert.Equal("needs_review", savedRow.Status);
+
+        var reopened = await service.GetPreviewAsync(
+            uploaded.BatchId, companyId: 5, userId: 7, isDeveloper: false);
+        Assert.NotNull(reopened);
+        var reopenedCategory = Assert.Single(
+            Assert.Single(reopened.Articles).References.Where(reference => reference.ReferenceType == "category"));
+        Assert.Equal("approved_new", reopenedCategory.Status);
+        Assert.Equal(101, reopenedCategory.TemplateId);
+
+        var stored = await db.ImportBatches.SingleAsync();
+        Assert.Contains("\"action\":\"create_new\"", stored.PreviewJson);
+        Assert.Empty(await db.Articles.ToListAsync());
+        Assert.Equal(2, await db.Categories.CountAsync());
+    }
+
+    [Fact]
+    public async Task SaveResolutionsAsync_RejectsNewReferenceCreationWithoutMasterCatalogPermission()
+    {
+        await using var db = CreateDatabase();
+        await SeedAsync(db);
+        var service = CreateService(db);
+        var uploaded = await UploadAsync(
+            service,
+            CreateWorkbook(categoryPath: "Tecnología / Pantallas"),
+            canManageMasterCatalog: false);
+
+        Assert.NotNull(uploaded);
+        var exception = await Assert.ThrowsAsync<ArticleImportValidationException>(() =>
+            service.SaveResolutionsAsync(
+                uploaded.BatchId,
+                companyId: 5,
+                userId: 7,
+                isDeveloper: false,
+                canManageMasterCatalog: false,
+                new SaveArticleImportResolutionsRequest(
+                [
+                    new ArticleImportResolutionSelection(
+                        RowNumber: 2,
+                        ReferenceType: "category",
+                        SubmittedValue: "Tecnología / Pantallas",
+                        Action: "create_new",
+                        TemplateId: 101)
+                ])));
+
+        Assert.Equal("manage_catalog_permission_required", exception.Code);
+        var stored = await db.ImportBatches.SingleAsync();
+        Assert.DoesNotContain("\"action\":\"create_new\"", stored.PreviewJson);
+    }
+
+    [Fact]
+    public async Task SaveResolutionsAsync_RejectsCandidateIdsNotReturnedForThatReference()
+    {
+        await using var db = CreateDatabase();
+        await SeedAsync(db);
+        db.Categories.Add(new Category
+        {
+            Id = 102,
+            InventoryId = 1,
+            ParentCategoryId = 100,
+            CompanyId = 5,
+            Name = "Equipos",
+            NameKey = "equipos",
+            TrackingMode = "1",
+            IsActive = true
+        });
+        await db.SaveChangesAsync();
+
+        var service = CreateService(db);
+        var uploaded = await UploadAsync(service, CreateWorkbook());
+        Assert.NotNull(uploaded);
+
+        var categoryReference = Assert.Single(
+            Assert.Single(uploaded.Articles).References.Where(reference => reference.ReferenceType == "category"));
+        Assert.Equal("ambiguous", categoryReference.Status);
+        Assert.Contains(categoryReference.Candidates!, candidate => candidate.Id == 101);
+        Assert.Contains(categoryReference.Candidates!, candidate => candidate.Id == 102);
+
+        var exception = await Assert.ThrowsAsync<ArticleImportValidationException>(() =>
+            service.SaveResolutionsAsync(
+                uploaded.BatchId,
+                companyId: 5,
+                userId: 7,
+                isDeveloper: false,
+                canManageMasterCatalog: false,
+                new SaveArticleImportResolutionsRequest(
+                [
+                    new ArticleImportResolutionSelection(
+                        RowNumber: 2,
+                        ReferenceType: "category",
+                        SubmittedValue: "Tecnología / Equipos",
+                        Action: "select_existing",
+                        SelectedId: 999)
+                ])));
+
+        Assert.Equal("candidate_not_allowed", exception.Code);
+    }
+
     private static ArticleImportBatchService CreateService(AppDbContext db) =>
         new(db, new InventoryScopeService(db));
 
