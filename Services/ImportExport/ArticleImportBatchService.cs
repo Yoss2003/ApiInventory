@@ -1512,7 +1512,7 @@ public sealed class ArticleImportBatchService(
             "category" => new[]
             {
                 "similar_category", "ambiguous_category", "category_template_required",
-                "manage_catalog_permission_required"
+                "manage_catalog_permission_required", "series_waiting_for_category"
             },
             "brand" => new[]
             {

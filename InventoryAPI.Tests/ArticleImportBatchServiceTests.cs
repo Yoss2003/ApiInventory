@@ -278,7 +278,8 @@ public sealed class ArticleImportBatchServiceTests
         Assert.NotNull(uploaded);
 
         var categoryReference = Assert.Single(
-            Assert.Single(uploaded.Articles).References.Where(reference => reference.ReferenceType == "category"));
+            Assert.Single(uploaded.Articles).References,
+            reference => reference.ReferenceType == "category");
         Assert.Equal("ambiguous", categoryReference.Status);
         Assert.Contains(categoryReference.Candidates!, candidate => candidate.Id == 101);
         Assert.Contains(categoryReference.Candidates!, candidate => candidate.Id == 102);
