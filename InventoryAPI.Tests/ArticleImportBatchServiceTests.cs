@@ -497,10 +497,14 @@ public sealed class ArticleImportBatchServiceTests
     }
 
     [Theory]
-    [InlineData("7", 0, TrackingMode.Standard)]
-    [InlineData("2.50", 0, TrackingMode.Bulk)]
-    [InlineData("2", 2, TrackingMode.Serialized)]
+    [InlineData("Suministros", "General", "Suministros", "7", 0, TrackingMode.Standard)]
+    [InlineData("Oficina / Materiales", "Oficina", "Materiales", "7", 0, TrackingMode.Standard)]
+    [InlineData("Materiales a granel", "General", "Materiales a granel", "2.50", 0, TrackingMode.Bulk)]
+    [InlineData("Equipos serializados", "General", "Equipos serializados", "2", 2, TrackingMode.Serialized)]
     public async Task CommitAsync_CreatesRootAndChildFromScratch_AndInfersTracking(
+        string categoryPath,
+        string expectedRootName,
+        string expectedChildName,
         string stockInput,
         int seriesCount,
         TrackingMode expectedTracking)
@@ -511,7 +515,7 @@ public sealed class ArticleImportBatchServiceTests
         var preview = await UploadAsync(
             batchService,
             CreateWorkbook(
-                categoryPath: "Suministros",
+                categoryPath: categoryPath,
                 stockInput: stockInput,
                 seriesCount: seriesCount),
             canManageMasterCatalog: true);
@@ -530,7 +534,7 @@ public sealed class ArticleImportBatchServiceTests
                 new ArticleImportResolutionSelection(
                     RowNumber: 2,
                     ReferenceType: "category",
-                    SubmittedValue: "Suministros",
+                    SubmittedValue: categoryPath,
                     Action: "create_new",
                     CategoryCreationMode: "scratch",
                     IsReturnable: true)
@@ -561,8 +565,8 @@ public sealed class ArticleImportBatchServiceTests
         Assert.Equal(1, committed.CreatedArticles);
 
         var root = await db.Categories.SingleAsync(item =>
-            item.Name == "General" && item.ParentCategoryId == null);
-        var category = await db.Categories.SingleAsync(item => item.Name == "Suministros");
+            item.Name == expectedRootName && item.ParentCategoryId == null);
+        var category = await db.Categories.SingleAsync(item => item.Name == expectedChildName);
         Assert.Equal(root.Id, category.ParentCategoryId);
         Assert.Equal(1, category.InventoryId);
         Assert.Equal(((int)expectedTracking).ToString(), category.TrackingMode);
