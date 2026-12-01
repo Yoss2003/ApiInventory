@@ -256,6 +256,9 @@ public sealed class ArticleImportBatchService(
             string? matchedValue;
             int? resolvedId = null;
             int? templateId = null;
+            string? categoryCreationMode = null;
+            string? trackingMode = reference.TrackingMode;
+            bool? isReturnable = null;
             string status;
 
             if (string.Equals(selection.Action, "select_existing", StringComparison.Ordinal))
@@ -299,21 +302,50 @@ public sealed class ArticleImportBatchService(
 
                 if (selection.ReferenceType == "category")
                 {
-                    if (!selection.TemplateId.HasValue)
-                        throw new ArticleImportValidationException(
-                            "category_template_required",
-                            "Selecciona una categoría existente para copiar su configuración.");
+                    if (selection.CategoryCreationMode == "template" || selection.TemplateId.HasValue)
+                    {
+                        if (!selection.TemplateId.HasValue)
+                            throw new ArticleImportValidationException(
+                                "category_template_required",
+                                "Selecciona una categoría modelo para copiar su configuración.");
 
-                    var templatePool = reference.TemplateCandidates ?? reference.Candidates;
-                    var template = templatePool?.FirstOrDefault(item => item.Id == selection.TemplateId.Value);
-                    if (template is null || !await IsValidCategoryTemplateAsync(
-                        selection.TemplateId.Value, companyId, masterInventoryId, cancellationToken))
-                        throw new ArticleImportValidationException(
-                            "category_template_not_available",
-                            "La categoría de referencia ya no está disponible. Actualiza la vista previa.");
+                        var templatePool = reference.TemplateCandidates ?? reference.Candidates;
+                        var template = templatePool?.FirstOrDefault(item => item.Id == selection.TemplateId.Value);
+                        if (template is null || !await IsValidCategoryTemplateAsync(
+                            selection.TemplateId.Value, companyId, masterInventoryId, cancellationToken))
+                            throw new ArticleImportValidationException(
+                                "category_template_not_available",
+                                "La categoría modelo ya no está disponible. Actualiza la vista previa.");
 
-                    templateId = template.Id;
-                    matchedValue = template.DisplayValue;
+                        var templateCategory = await db.Categories.AsNoTracking().FirstOrDefaultAsync(category =>
+                            category.Id == template.Id &&
+                            category.CompanyId == companyId &&
+                            category.InventoryId == masterInventoryId &&
+                            category.ParentCategoryId.HasValue &&
+                            category.IsActive,
+                            cancellationToken);
+                        if (templateCategory is null)
+                            throw new ArticleImportValidationException(
+                                "category_template_not_available",
+                                "La categoría modelo ya no está disponible. Actualiza la vista previa.");
+
+                        templateId = template.Id;
+                        categoryCreationMode = "template";
+                        trackingMode = templateCategory.TrackingMode;
+                        isReturnable = templateCategory.IsReturnable;
+                        matchedValue = template.DisplayValue;
+                    }
+                    else
+                    {
+                        if (!IsSupportedTrackingMode(reference.TrackingMode))
+                            throw new ArticleImportValidationException(
+                                "category_tracking_not_inferable",
+                                "No se pudo deducir el seguimiento. Revisa el stock y las series de todos los artículos que utilizan esta categoría.");
+
+                        categoryCreationMode = "scratch";
+                        isReturnable = selection.IsReturnable ?? false;
+                        matchedValue = TrackingLabel(ParseTrackingMode(reference.TrackingMode));
+                    }
                 }
                 else if (selection.ReferenceType == "brand")
                 {
@@ -362,7 +394,10 @@ public sealed class ArticleImportBatchService(
                     ResolvedId = resolvedId,
                     MatchedValue = matchedValue,
                     ResolutionAction = selection.Action,
-                    TemplateId = templateId
+                    TemplateId = templateId,
+                    CategoryCreationMode = categoryCreationMode,
+                    TrackingMode = trackingMode,
+                    IsReturnable = isReturnable
                 };
             }
 
@@ -375,7 +410,13 @@ public sealed class ArticleImportBatchService(
                 Status = DetermineRowStatus(issues)
             };
             updatedRows[rowIndex] = updatedRow;
-            persisted[key] = selection with { SubmittedValue = reference.SubmittedValue };
+            persisted[key] = selection with
+            {
+                SubmittedValue = reference.SubmittedValue,
+                TemplateId = templateId,
+                CategoryCreationMode = categoryCreationMode,
+                IsReturnable = isReturnable
+            };
         }
 
         await RefreshWaitingBrandReferencesAsync(
@@ -560,6 +601,7 @@ public sealed class ArticleImportBatchService(
                 continue;
 
             var issues = new List<ArticleImportDiagnostic>();
+            var stock = ReadStock(worksheet.Cell(rowNumber, 8), rowNumber, issues, out var stockHasDecimalSeparator);
             var row = new ArticleImportArticleData
             {
                 RowNumber = rowNumber,
@@ -570,7 +612,8 @@ public sealed class ArticleImportBatchService(
                 CategoryPath = ReadText(worksheet.Cell(rowNumber, 5), "category", rowNumber, issues, required: true),
                 BrandName = ReadText(worksheet.Cell(rowNumber, 6), "brand", rowNumber, issues, required: true),
                 Presentation = ReadText(worksheet.Cell(rowNumber, 7), "presentation", rowNumber, issues),
-                Stock = ReadDecimal(worksheet.Cell(rowNumber, 8), "stock", rowNumber, issues, required: true),
+                Stock = stock,
+                StockHasDecimalSeparator = stockHasDecimalSeparator,
                 AcquisitionUnit = ReadText(worksheet.Cell(rowNumber, 9), "acquisitionUnit", rowNumber, issues, required: true),
                 SaleUnit = ReadText(worksheet.Cell(rowNumber, 10), "saleUnit", rowNumber, issues, required: true),
                 ConversionFactor = ReadDecimal(worksheet.Cell(rowNumber, 11), "conversionFactor", rowNumber, issues, required: true),
@@ -721,6 +764,7 @@ public sealed class ArticleImportBatchService(
             .Where(item => !string.IsNullOrWhiteSpace(item.ArticleCode))
             .GroupBy(item => CatalogNames.Key(item.ArticleCode))
             .ToDictionary(group => group.Key, group => group.ToList());
+        var trackingByCategoryPath = InferCategoryTrackingModes(data.Articles, seriesByCode);
 
         var articleCodes = data.Articles
             .Where(row => !string.IsNullOrWhiteSpace(row.Code))
@@ -796,6 +840,14 @@ public sealed class ArticleImportBatchService(
                 else
                 {
                     var candidateCategories = selectableCategories.Where(item => item.IsActive).ToList();
+                    var trackingInference = trackingByCategoryPath.GetValueOrDefault(key);
+                    var inferredTrackingMode = trackingInference?.Mode is TrackingMode inferredMode
+                        ? ((int)inferredMode).ToString(CultureInfo.InvariantCulture)
+                        : null;
+                    if (trackingInference?.Mode is null)
+                        AddIssue(issues, "error", "category_tracking_not_inferable", "category",
+                            trackingInference?.Error ?? "No se pudo deducir el seguimiento de esta categoría. Revisa el stock y las series.", row.RowNumber);
+
                     var similarCategories = candidateCategories
                         .Where(item => CatalogNames.Similar(
                             categoryPaths.GetValueOrDefault(item.Id, item.Name), row.CategoryPath!))
@@ -819,7 +871,8 @@ public sealed class ArticleImportBatchService(
                     {
                         references.Add(new ArticleImportReferencePreview(
                             "category", row.CategoryPath!, "similar", null, null, candidates, candidateOptions,
-                            TemplateCandidates: masterTemplateCandidates));
+                            TemplateCandidates: masterTemplateCandidates,
+                            TrackingMode: inferredTrackingMode));
                         AddIssue(issues, "warning", "similar_category", "category",
                             "Hay categorías con nombres similares. No se asociará ninguna automáticamente.", row.RowNumber);
                     }
@@ -828,16 +881,18 @@ public sealed class ArticleImportBatchService(
                         references.Add(new ArticleImportReferencePreview(
                             "category", row.CategoryPath!, "requires_configuration", null, null, [],
                             candidateOptions,
-                            TemplateCandidates: masterTemplateCandidates));
+                            TemplateCandidates: masterTemplateCandidates,
+                            TrackingMode: inferredTrackingMode));
                         AddIssue(issues, "blocking", "category_template_required", "category",
-                            "La categoría no existe. Para crearla será necesario elegir una categoría de referencia y copiar su configuración.", row.RowNumber);
+                            "La categoría no existe. Puedes crear su jerarquía desde cero; OmniStock deduce el seguimiento a partir del stock y de las series, o puedes copiar una categoría modelo.", row.RowNumber);
                     }
                     else
                     {
                         references.Add(new ArticleImportReferencePreview(
                             "category", row.CategoryPath!, "permission_required", null, null, [],
                             candidateOptions,
-                            TemplateCandidates: masterTemplateCandidates));
+                            TemplateCandidates: masterTemplateCandidates,
+                            TrackingMode: inferredTrackingMode));
                         AddIssue(issues, "blocking", "manage_catalog_permission_required", "category",
                             "No tienes permiso para proponer una categoría nueva.", row.RowNumber);
                     }
@@ -1125,6 +1180,89 @@ public sealed class ArticleImportBatchService(
         return "ready";
     }
 
+    private sealed record CategoryTrackingInference(TrackingMode? Mode, string? Error);
+
+    private static Dictionary<string, CategoryTrackingInference> InferCategoryTrackingModes(
+        IReadOnlyCollection<ArticleImportArticleData> articles,
+        IReadOnlyDictionary<string, List<ArticleImportSeriesData>> seriesByCode)
+    {
+        var result = new Dictionary<string, CategoryTrackingInference>(StringComparer.Ordinal);
+
+        foreach (var group in articles
+                     .Where(row => !string.IsNullOrWhiteSpace(row.CategoryPath))
+                     .GroupBy(row => CatalogNames.Key(row.CategoryPath), StringComparer.Ordinal))
+        {
+            var rowModes = group.Select(row =>
+            {
+                var seriesCount = seriesByCode.GetValueOrDefault(CatalogNames.Key(row.Code))?.Count ?? 0;
+                return InferTrackingMode(row, seriesCount);
+            }).ToList();
+
+            var rowError = rowModes.FirstOrDefault(item => item.Error is not null)?.Error;
+            if (rowError is not null)
+            {
+                result[group.Key] = new CategoryTrackingInference(null, rowError);
+                continue;
+            }
+
+            var distinctModes = rowModes.Select(item => item.Mode!.Value).Distinct().ToArray();
+            if (distinctModes.Length != 1)
+            {
+                result[group.Key] = new CategoryTrackingInference(
+                    null,
+                    "Los artículos que proponen esta misma categoría tienen formatos de stock o cantidades de series incompatibles. Unifica sus datos antes de continuar.");
+                continue;
+            }
+
+            result[group.Key] = new CategoryTrackingInference(distinctModes[0], null);
+        }
+
+        return result;
+    }
+
+    private static CategoryTrackingInference InferTrackingMode(
+        ArticleImportArticleData row,
+        int seriesCount)
+    {
+        if (!row.Stock.HasValue)
+            return new CategoryTrackingInference(null, "El stock es obligatorio para deducir el seguimiento de una categoría nueva.");
+
+        var stock = row.Stock.Value;
+        if (stock < 0)
+            return new CategoryTrackingInference(null, "El stock no puede ser negativo.");
+
+        if (row.StockHasDecimalSeparator)
+        {
+            if (seriesCount > 0)
+                return new CategoryTrackingInference(
+                    null,
+                    "Un artículo con stock decimal no puede incluir números de serie. Corrige el stock o elimina las series.");
+            return new CategoryTrackingInference(TrackingMode.Bulk, null);
+        }
+
+        if (decimal.Truncate(stock) != stock)
+            return new CategoryTrackingInference(TrackingMode.Bulk, null);
+
+        if (seriesCount > 0)
+        {
+            if (stock < 1 || stock > 1000 || seriesCount != stock)
+                return new CategoryTrackingInference(
+                    TrackingMode.Serialized,
+                    "El seguimiento se deduce como serializado, pero el stock debe coincidir con la cantidad de números de serie (entre 1 y 1.000).");
+            return new CategoryTrackingInference(TrackingMode.Serialized, null);
+        }
+
+        return new CategoryTrackingInference(TrackingMode.Standard, null);
+    }
+
+    private static bool IsSupportedTrackingMode(string? value)
+    {
+        var key = CatalogNames.Key(value).Replace(" ", string.Empty, StringComparison.Ordinal);
+        return key is "0" or "standard" or "estandar" or
+            "1" or "serialized" or "serializado" or
+            "2" or "bulk" or "agranel";
+    }
+
     private static TrackingMode ParseTrackingMode(string? value)
     {
         var key = CatalogNames.Key(value).Replace(" ", string.Empty, StringComparison.Ordinal);
@@ -1225,6 +1363,27 @@ public sealed class ArticleImportBatchService(
             AddIssue(issues, "error", "required_field", field, "El campo es obligatorio.", rowNumber);
 
         return value.Length == 0 ? null : value;
+    }
+
+    private static decimal? ReadStock(
+        IXLCell cell,
+        int rowNumber,
+        List<ArticleImportDiagnostic> issues,
+        out bool hasDecimalSeparator)
+    {
+        var value = ReadDecimal(cell, "stock", rowNumber, issues, required: true);
+        if (cell.DataType == XLDataType.Text)
+        {
+            var raw = cell.GetString().Trim();
+            hasDecimalSeparator = raw.Contains('.') || raw.Contains(',');
+        }
+        else
+        {
+            // Numeric cells cannot preserve trailing zeros; fractional numeric values remain detectable.
+            hasDecimalSeparator = value.HasValue && decimal.Truncate(value.Value) != value.Value;
+        }
+
+        return value;
     }
 
     private static decimal? ReadDecimal(
@@ -1479,7 +1638,10 @@ public sealed class ArticleImportBatchService(
                         category.IsActive &&
                         category.ParentCategoryId.HasValue,
                         cancellationToken)
-                    : null;
+                    : categoryReference.CategoryCreationMode == "scratch" &&
+                      IsSupportedTrackingMode(categoryReference.TrackingMode)
+                        ? new Category { TrackingMode = categoryReference.TrackingMode }
+                        : null;
 
             var sourceArticle = data.Articles.FirstOrDefault(item => item.RowNumber == row.RowNumber);
             if (categoryForValidation is null || sourceArticle is null)

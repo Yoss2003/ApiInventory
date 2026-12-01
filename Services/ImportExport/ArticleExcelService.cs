@@ -230,6 +230,7 @@ public sealed class ArticleExcelService(
                 "Las columnas marcadas con * son obligatorias. Cuando no exista un modelo, escribe «Sin modelo».",
                 "Los catálogos se consultan desde OmniStock al generar el archivo; no son una copia fija del sistema.",
                 "Puedes conservar una propuesta que no aparezca en una lista; OmniStock deberá revisarla antes de crear o relacionar datos.",
+                "Para categorías nuevas: escribe el stock como entero para seguimiento estándar, con decimales (por ejemplo, 2.50) para granel o registra una serie por unidad para seguimiento serializado.",
                 "La categoría determina el tipo de seguimiento y las etiquetas de atributos. El campo de seguimiento es informativo.",
                 "La marca debe pertenecer a la categoría elegida y las unidades deben estar permitidas para esa categoría.",
                 "Para artículos serializados, registra una fila por unidad en SERIES y verifica que la cantidad coincida con el stock.",
@@ -242,7 +243,7 @@ public sealed class ArticleExcelService(
     {
         var worksheet = workbook.Worksheets.Add(ArticleExcelSchema.ArticlesSheetName);
         InitializeWorksheet(worksheet, ArticleExcelSchema.ArticleHeaders, ArticleColumnWidths);
-        ConfigureArticleColumnFormats(worksheet);
+        ConfigureArticleColumnFormats(worksheet, preserveStockInput: true);
         ApplyAutoFilter(worksheet, ArticleExcelSchema.ArticleHeaders.Length, TemplateDataRows + 1);
 
         var lastRow = TemplateDataRows + 1;
@@ -293,10 +294,16 @@ public sealed class ArticleExcelService(
         worksheet.SheetView.FreezeRows(1);
     }
 
-    private static void ConfigureArticleColumnFormats(IXLWorksheet worksheet)
+    private static void ConfigureArticleColumnFormats(IXLWorksheet worksheet, bool preserveStockInput = false)
     {
         foreach (var column in new[] { 8, 11, 12, 14 })
             worksheet.Column(column).Style.NumberFormat.Format = "0.00";
+
+        // The import template keeps stock as text so Excel preserves whether the user
+        // entered an integer (5) or an explicit decimal (5.00) for a new category.
+        // Exported workbooks remain numeric for normal spreadsheet use.
+        if (preserveStockInput)
+            worksheet.Column(8).Style.NumberFormat.Format = "@";
 
         worksheet.Column(22).Style.NumberFormat.Format = "0";
         worksheet.Column(20).Style.NumberFormat.Format = "dd/mm/yyyy";

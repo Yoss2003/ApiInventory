@@ -24,6 +24,7 @@ public sealed class ArticleExcelServiceTests
 
         var articles = workbook.Worksheet("ARTICULOS");
         Assert.Equal("Categoría*", articles.Cell(1, 5).GetString());
+        Assert.Equal("@", articles.Column(8).Style.NumberFormat.Format);
         Assert.Equal(XLAllowedValues.List, articles.Cell("E2").GetDataValidation().AllowedValues);
         Assert.Equal(
             XLErrorStyle.Warning,
