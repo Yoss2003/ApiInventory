@@ -871,7 +871,7 @@ public sealed class ArticleImportCommitService(
                         "category_tracking_not_inferable",
                         $"No se pudo deducir el seguimiento de «{reference.SubmittedValue}». Actualiza la vista previa.");
 
-                unitIds = [];
+                unitIds = new HashSet<int>();
                 foreach (var matchingRow in data.Articles.Where(item =>
                              CatalogNames.Key(item.CategoryPath) == pathKey))
                 {
