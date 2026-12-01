@@ -19,56 +19,7 @@ public sealed class ArticleExcelService(
     ExcelWorkbookBuilder workbookBuilder) : IArticleExcelService
 {
     private const int TemplateDataRows = 5_000;
-    private const string ArticlesSheetName = "ARTICULOS";
-    private const string SeriesSheetName = "SERIES";
-
-    private static readonly string[] ArticleHeaders =
-    [
-        "Código / SKU*",
-        "Código de barras",
-        "Nombre*",
-        "Modelo*",
-        "Categoría*",
-        "Marca*",
-        "Presentación",
-        "Stock*",
-        "Unidad de adquisición*",
-        "Unidad de stock / venta*",
-        "Factor de conversión*",
-        "Precio de compra",
-        "Moneda de compra",
-        "Precio de venta",
-        "Moneda de venta",
-        "RUC del proveedor",
-        "Estado",
-        "Condición",
-        "Ubicación",
-        "Fecha de adquisición",
-        "Fin de garantía",
-        "Vida útil (meses)",
-        "Activo fijo",
-        "Observaciones",
-        "Atributo 1",
-        "Atributo 2",
-        "Atributo 3",
-        "Atributo 4",
-        "Atributo 5",
-        "Atributo 6",
-        "Tipo de seguimiento (informativo)"
-    ];
-
-    private static readonly string[] SeriesHeaders =
-    [
-        "Código / SKU del artículo*",
-        "Número de serie*",
-        "Atributo 1",
-        "Atributo 2",
-        "Atributo 3",
-        "Atributo 4",
-        "Atributo 5",
-        "Atributo 6",
-        "Estado"
-    ];
+    private const int TemplateDataRows = 5_000;
 
     private static readonly double[] ArticleColumnWidths =
     [
@@ -131,17 +82,17 @@ public sealed class ArticleExcelService(
         using var workbook = workbookBuilder.CreateWorkbook(
             CreateWorkbookDefinition(companyId, inventoryId, catalogs));
 
-        var articlesSheet = workbook.Worksheets.Add(ArticlesSheetName);
-        InitializeWorksheet(articlesSheet, ArticleHeaders, ArticleColumnWidths);
+        var articlesSheet = workbook.Worksheets.Add(ArticleExcelSchema.ArticlesSheetName);
+        InitializeWorksheet(articlesSheet, ArticleExcelSchema.ArticleHeaders, ArticleColumnWidths);
         for (var index = 0; index < articles.Count; index++)
         {
             WriteArticleRow(articlesSheet, index + 2, articles[index], catalogs);
         }
         ConfigureArticleColumnFormats(articlesSheet);
-        ApplyAutoFilter(articlesSheet, ArticleHeaders.Length, articles.Count + 1);
+        ApplyAutoFilter(articlesSheet, ArticleExcelSchema.ArticleHeaders.Length, articles.Count + 1);
 
-        var seriesSheet = workbook.Worksheets.Add(SeriesSheetName);
-        InitializeWorksheet(seriesSheet, SeriesHeaders, SeriesColumnWidths);
+        var seriesSheet = workbook.Worksheets.Add(ArticleExcelSchema.SeriesSheetName);
+        InitializeWorksheet(seriesSheet, ArticleExcelSchema.SeriesHeaders, SeriesColumnWidths);
 
         var seriesRow = 2;
         foreach (var article in articles)
@@ -167,7 +118,7 @@ public sealed class ArticleExcelService(
             }
         }
 
-        ApplyAutoFilter(seriesSheet, SeriesHeaders.Length, Math.Max(1, seriesRow - 1));
+        ApplyAutoFilter(seriesSheet, ArticleExcelSchema.SeriesHeaders.Length, Math.Max(1, seriesRow - 1));
         var content = workbookBuilder.Save(workbook);
         return new ArticleExcelFile(
             content,
@@ -270,8 +221,8 @@ public sealed class ArticleExcelService(
         ArticleExcelCatalogs catalogs) =>
         new(
             new ExcelWorkbookMetadata(
-                SchemaVersion: "1.0",
-                Module: "articles",
+                SchemaVersion: ArticleExcelSchema.Version,
+                Module: ArticleExcelSchema.Module,
                 GeneratedAtUtc: DateTimeOffset.UtcNow,
                 ContextId: $"company-{companyId}-inventory-{inventoryId}"),
             Instructions:
@@ -290,10 +241,10 @@ public sealed class ArticleExcelService(
 
     private void AddArticleTemplate(IXLWorkbook workbook)
     {
-        var worksheet = workbook.Worksheets.Add(ArticlesSheetName);
-        InitializeWorksheet(worksheet, ArticleHeaders, ArticleColumnWidths);
+        var worksheet = workbook.Worksheets.Add(ArticleExcelSchema.ArticlesSheetName);
+        InitializeWorksheet(worksheet, ArticleExcelSchema.ArticleHeaders, ArticleColumnWidths);
         ConfigureArticleColumnFormats(worksheet);
-        ApplyAutoFilter(worksheet, ArticleHeaders.Length, TemplateDataRows + 1);
+        ApplyAutoFilter(worksheet, ArticleExcelSchema.ArticleHeaders.Length, TemplateDataRows + 1);
 
         var lastRow = TemplateDataRows + 1;
         workbookBuilder.AddCatalogListValidation(workbook, worksheet.Range(2, 5, lastRow, 5), "categories");
@@ -308,9 +259,9 @@ public sealed class ArticleExcelService(
 
     private void AddSeriesTemplate(IXLWorkbook workbook)
     {
-        var worksheet = workbook.Worksheets.Add(SeriesSheetName);
-        InitializeWorksheet(worksheet, SeriesHeaders, SeriesColumnWidths);
-        ApplyAutoFilter(worksheet, SeriesHeaders.Length, TemplateDataRows + 1);
+        var worksheet = workbook.Worksheets.Add(ArticleExcelSchema.SeriesSheetName);
+        InitializeWorksheet(worksheet, ArticleExcelSchema.SeriesHeaders, SeriesColumnWidths);
+        ApplyAutoFilter(worksheet, ArticleExcelSchema.SeriesHeaders.Length, TemplateDataRows + 1);
         workbookBuilder.AddCatalogListValidation(
             workbook,
             worksheet.Range(2, 9, TemplateDataRows + 1, 9),
