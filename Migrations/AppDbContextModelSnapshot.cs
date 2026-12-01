@@ -734,6 +734,11 @@ namespace InventoryAPI.Migrations
 
                     b.Property<DateTime?>("CancelledAtUtc")
                         .HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("CommittedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CommitResultJson")
+                        .HasColumnType("jsonb");
 
                     b.Property<int>("CompanyId")
                         .HasColumnType("integer");

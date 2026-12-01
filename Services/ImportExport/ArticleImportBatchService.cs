@@ -302,7 +302,7 @@ public sealed class ArticleImportBatchService(
 
                     var template = reference.Candidates?.FirstOrDefault(item => item.Id == selection.TemplateId.Value);
                     if (template is null || !await IsValidCategoryTemplateAsync(
-                        selection.TemplateId.Value, companyId, batch.InventoryId, masterInventoryId, cancellationToken))
+                        selection.TemplateId.Value, companyId, masterInventoryId, cancellationToken))
                         throw new ArticleImportValidationException(
                             "category_template_not_available",
                             "La categoría de referencia ya no está disponible. Actualiza la vista previa.");
@@ -319,6 +319,21 @@ public sealed class ArticleImportBatchService(
                         throw new ArticleImportValidationException(
                             "category_must_be_resolved_first",
                             "Primero debes resolver la categoría del artículo.");
+
+                    if (categoryReference!.Status is "existing" or "resolved_existing")
+                    {
+                        var categoryIsMaster = await db.Categories.AsNoTracking().AnyAsync(category =>
+                            category.Id == categoryReference.ResolvedId &&
+                            category.CompanyId == companyId &&
+                            category.IsActive &&
+                            category.InventoryId == masterInventoryId,
+                            cancellationToken);
+                        if (!categoryIsMaster)
+                            throw new ArticleImportValidationException(
+                                "brand_requires_master_category",
+                                "Las marcas nuevas solo pueden registrarse en categorías del catálogo maestro.");
+                    }
+
                     matchedValue = selection.SubmittedValue;
                 }
                 else
@@ -1490,7 +1505,6 @@ public sealed class ArticleImportBatchService(
     private async Task<bool> IsValidCategoryTemplateAsync(
         int templateId,
         int companyId,
-        int inventoryId,
         int masterInventoryId,
         CancellationToken cancellationToken) =>
         await db.Categories.AsNoTracking().AnyAsync(category =>
@@ -1498,8 +1512,8 @@ public sealed class ArticleImportBatchService(
             category.CompanyId == companyId &&
             category.IsActive &&
             category.ParentCategoryId.HasValue &&
-            (category.InventoryId == inventoryId ||
-             (masterInventoryId > 0 && category.InventoryId == masterInventoryId)),
+            masterInventoryId > 0 &&
+            category.InventoryId == masterInventoryId,
             cancellationToken);
 
     private static string ResolutionKey(int rowNumber, string referenceType, string submittedValue) =>

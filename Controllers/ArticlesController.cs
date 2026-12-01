@@ -12,6 +12,7 @@ public sealed class ArticlesController(
     IArticleService articleService,
     IArticleExcelService articleExcelService,
     IArticleImportBatchService articleImportBatchService,
+    IArticleImportCommitService articleImportCommitService,
     InventoryAccessPolicy accessPolicy) : BaseApiController
 {
     [HttpGet]
@@ -146,6 +147,44 @@ public sealed class ArticlesController(
         {
             return StatusCode(StatusCodes.Status410Gone,
                 new { code = exception.Code, error = exception.Message });
+        }
+        catch (ArticleImportValidationException exception)
+        {
+            return BadRequest(new { code = exception.Code, error = exception.Message });
+        }
+    }
+
+    [HttpPost("import-batches/{batchId:guid}/commit")]
+    public async Task<IActionResult> CommitImportBatch(
+        Guid batchId,
+        CancellationToken cancellationToken)
+    {
+        if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
+
+        var canManageMasterCatalog = await accessPolicy.HasAsync(
+            User, InventoryPermissionCodes.ManageMaster);
+
+        try
+        {
+            var result = await articleImportCommitService.CommitAsync(
+                batchId,
+                companyId,
+                userId,
+                EsDesarrollador,
+                canManageMasterCatalog,
+                cancellationToken);
+
+            return result is null ? NotFound() : Ok(result);
+        }
+        catch (ArticleImportValidationException exception) when (exception.Code == "batch_expired")
+        {
+            return StatusCode(StatusCodes.Status410Gone,
+                new { code = exception.Code, error = exception.Message });
+        }
+        catch (ArticleImportValidationException exception) when (
+            exception.Code is "batch_not_pending" or "commit_conflict")
+        {
+            return Conflict(new { code = exception.Code, error = exception.Message });
         }
         catch (ArticleImportValidationException exception)
         {
