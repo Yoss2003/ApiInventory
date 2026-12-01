@@ -4,6 +4,7 @@ using InventoryAPI.Repositories;
 using InventoryAPI.Repositories.IRepositories;
 using InventoryAPI.Security;
 using InventoryAPI.Services;
+using InventoryAPI.Services.ImportExport;
 using InventoryAPI.Services.IServices;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -36,6 +37,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<ApprovalCleanupService>();
         services.AddHttpClient();
         services.AddSingleton<ISecretProtector>(new AesGcmSecretProtector(encryptionKey));
+        services.AddSingleton<ExcelWorkbookBuilder>();
 
         services.AddScoped<IDecolectaTokenProvider, DecolectaTokenProvider>();
         services.AddScoped<IAccountReceivableService, AccountReceivableService>();
