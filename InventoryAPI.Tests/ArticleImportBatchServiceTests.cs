@@ -345,6 +345,7 @@ public sealed class ArticleImportBatchServiceTests
         Assert.Equal("resolved_existing", brand.Status);
         Assert.Equal(200, brand.ResolvedId);
         Assert.Equal("Acer", brand.MatchedValue);
+        Assert.DoesNotContain(updatedRow.Issues, issue => issue.Code == "series_waiting_for_category");
         Assert.Equal("ready", updatedRow.Status);
     }
 

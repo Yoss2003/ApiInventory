@@ -1525,6 +1525,9 @@ public sealed class ArticleImportBatchService(
             _ => []
         };
 
+        if (referenceType == "category" && issue.Code == "series_waiting_for_category")
+            return true;
+
         return string.Equals(issue.Field, referenceType, StringComparison.Ordinal) &&
                matchingCodes.Contains(issue.Code, StringComparer.Ordinal);
     }
