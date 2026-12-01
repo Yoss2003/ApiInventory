@@ -7,13 +7,32 @@ public sealed record ArticleImportDiagnostic(
     string Message,
     int? RowNumber = null);
 
+public sealed record ArticleImportReferenceCandidate(
+    int Id,
+    string DisplayValue,
+    string? ContextValue = null);
+
 public sealed record ArticleImportReferencePreview(
     string ReferenceType,
     string SubmittedValue,
     string Status,
     int? ResolvedId,
     string? MatchedValue,
-    IReadOnlyList<string> Suggestions);
+    IReadOnlyList<string> Suggestions,
+    IReadOnlyList<ArticleImportReferenceCandidate>? Candidates = null,
+    string? ResolutionAction = null,
+    int? TemplateId = null);
+
+public sealed record ArticleImportResolutionSelection(
+    int RowNumber,
+    string ReferenceType,
+    string SubmittedValue,
+    string Action,
+    int? SelectedId = null,
+    int? TemplateId = null);
+
+public sealed record SaveArticleImportResolutionsRequest(
+    IReadOnlyList<ArticleImportResolutionSelection> Resolutions);
 
 public sealed record ArticleImportPreviewRow(
     int RowNumber,
@@ -78,6 +97,17 @@ public interface IArticleImportBatchService
         int pageSize = 50,
         CancellationToken cancellationToken = default);
 
+    Task<ArticleImportPreviewPage?> SaveResolutionsAsync(
+        Guid batchId,
+        int companyId,
+        int userId,
+        bool isDeveloper,
+        bool canManageMasterCatalog,
+        SaveArticleImportResolutionsRequest request,
+        int page = 1,
+        int pageSize = 50,
+        CancellationToken cancellationToken = default);
+
     Task<bool> CancelAsync(
         Guid batchId,
         int companyId,
@@ -137,6 +167,7 @@ internal sealed class ArticleImportBatchSnapshot
 {
     public ArticleImportBatchSnapshot() { }
     public bool CanManageMasterCatalog { get; init; }
+    public List<ArticleImportResolutionSelection> Resolutions { get; init; } = [];
     public ArticleImportSummary Summary { get; init; } =
         new(0, 0, 0, 0, 0, 0, 0, 0);
 

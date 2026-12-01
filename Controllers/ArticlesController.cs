@@ -115,6 +115,44 @@ public sealed class ArticlesController(
         }
     }
 
+    [HttpPost("import-batches/{batchId:guid}/resolutions")]
+    public async Task<IActionResult> SaveImportBatchResolutions(
+        Guid batchId,
+        [FromBody] SaveArticleImportResolutionsRequest request,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
+
+        var canManageMasterCatalog = await accessPolicy.HasAsync(
+            User, InventoryPermissionCodes.ManageMaster);
+
+        try
+        {
+            var preview = await articleImportBatchService.SaveResolutionsAsync(
+                batchId,
+                companyId,
+                userId,
+                EsDesarrollador,
+                canManageMasterCatalog,
+                request,
+                page,
+                pageSize,
+                cancellationToken);
+            return preview is null ? NotFound() : Ok(preview);
+        }
+        catch (ArticleImportValidationException exception) when (exception.Code == "batch_expired")
+        {
+            return StatusCode(StatusCodes.Status410Gone,
+                new { code = exception.Code, error = exception.Message });
+        }
+        catch (ArticleImportValidationException exception)
+        {
+            return BadRequest(new { code = exception.Code, error = exception.Message });
+        }
+    }
+
     [HttpDelete("import-batches/{batchId:guid}")]
     public async Task<IActionResult> CancelImportBatch(
         Guid batchId,

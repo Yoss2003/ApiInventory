@@ -22,14 +22,22 @@ public sealed class ImportBatchCleanupService(
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                 var now = DateTime.UtcNow;
 
-                var deleted = await db.ImportBatches
+                var expiredBatches = await db.ImportBatches
                     .Where(batch =>
                         batch.Status != ImportBatchStatuses.Committed &&
                         batch.ExpiresAtUtc <= now)
-                    .ExecuteDeleteAsync(stoppingToken);
+                    .OrderBy(batch => batch.ExpiresAtUtc)
+                    .Take(500)
+                    .ToListAsync(stoppingToken);
 
-                if (deleted > 0)
-                    logger.LogInformation("Se eliminaron {Count} lotes temporales de importación vencidos.", deleted);
+                if (expiredBatches.Count > 0)
+                {
+                    db.ImportBatches.RemoveRange(expiredBatches);
+                    await db.SaveChangesAsync(stoppingToken);
+                    logger.LogInformation(
+                        "Se eliminaron {Count} lotes temporales de importación vencidos.",
+                        expiredBatches.Count);
+                }
 
                 await Task.Delay(TimeSpan.FromHours(1), stoppingToken);
             }
