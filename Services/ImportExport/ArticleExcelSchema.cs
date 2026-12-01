@@ -7,7 +7,7 @@ namespace InventoryAPI.Services.ImportExport;
 public static class ArticleExcelSchema
 {
     public const string Module = "articles";
-    public const string Version = "1.0";
+    public const string Version = "1.1";
     public const string ArticlesSheetName = "ARTICULOS";
     public const string SeriesSheetName = "SERIES";
 
