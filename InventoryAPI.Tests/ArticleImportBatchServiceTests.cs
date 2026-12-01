@@ -175,7 +175,8 @@ public sealed class ArticleImportBatchServiceTests
 
         Assert.NotNull(uploaded);
         var categoryReference = Assert.Single(
-            Assert.Single(uploaded.Articles).References.Where(reference => reference.ReferenceType == "category"));
+            Assert.Single(uploaded.Articles).References,
+            reference => reference.ReferenceType == "category");
         Assert.Equal("requires_configuration", categoryReference.Status);
         Assert.Contains(categoryReference.Candidates!, candidate =>
             candidate.Id == 101 && candidate.DisplayValue == "Tecnología / Equipos");
@@ -198,7 +199,9 @@ public sealed class ArticleImportBatchServiceTests
 
         Assert.NotNull(saved);
         var savedRow = Assert.Single(saved.Articles);
-        var savedCategory = Assert.Single(savedRow.References.Where(reference => reference.ReferenceType == "category"));
+        var savedCategory = Assert.Single(
+            savedRow.References,
+            reference => reference.ReferenceType == "category");
         Assert.Equal("approved_new", savedCategory.Status);
         Assert.Equal(101, savedCategory.TemplateId);
         Assert.Equal("needs_review", savedRow.Status);
@@ -207,7 +210,8 @@ public sealed class ArticleImportBatchServiceTests
             uploaded.BatchId, companyId: 5, userId: 7, isDeveloper: false);
         Assert.NotNull(reopened);
         var reopenedCategory = Assert.Single(
-            Assert.Single(reopened.Articles).References.Where(reference => reference.ReferenceType == "category"));
+            Assert.Single(reopened.Articles).References,
+            reference => reference.ReferenceType == "category");
         Assert.Equal("approved_new", reopenedCategory.Status);
         Assert.Equal(101, reopenedCategory.TemplateId);
 
