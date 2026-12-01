@@ -430,6 +430,7 @@ public sealed class ArticleImportBatchService(
             .Where(category => category.CompanyId == companyId &&
                 (category.InventoryId == inventoryId || (masterInventoryId > 0 && category.InventoryId == masterInventoryId)))
             .ToListAsync(cancellationToken);
+        var selectableCategories = categories.Where(category => category.ParentCategoryId.HasValue).ToList();
         var brands = await db.Brands.AsNoTracking()
             .Where(brand => brand.CompanyId == companyId)
             .ToListAsync(cancellationToken);
@@ -450,10 +451,10 @@ public sealed class ArticleImportBatchService(
             .ToListAsync(cancellationToken);
 
         var categoryPaths = BuildCategoryPaths(categories);
-        var activeCategoriesByPath = categories.Where(item => item.IsActive)
+        var activeCategoriesByPath = selectableCategories.Where(item => item.IsActive)
             .GroupBy(item => CatalogNames.Key(categoryPaths.GetValueOrDefault(item.Id, item.Name)))
             .ToDictionary(group => group.Key, group => group.ToList());
-        var inactiveCategoriesByPath = categories.Where(item => !item.IsActive)
+        var inactiveCategoriesByPath = selectableCategories.Where(item => !item.IsActive)
             .GroupBy(item => CatalogNames.Key(categoryPaths.GetValueOrDefault(item.Id, item.Name)))
             .ToDictionary(group => group.Key, group => group.ToList());
 
@@ -675,7 +676,6 @@ public sealed class ArticleImportBatchService(
 
                 var tracking = ParseTrackingMode(category.TrackingMode);
                 var selectedSeries = seriesByCode.GetValueOrDefault(codeKey) ?? [];
-                row.Series = selectedSeries;
 
                 if (tracking == TrackingMode.Serialized)
                 {
@@ -752,6 +752,7 @@ public sealed class ArticleImportBatchService(
 
         return new AnalysisResult(new ArticleImportBatchSnapshot
         {
+            CanManageMasterCatalog = canManageMasterCatalog,
             Summary = summary,
             Rows = previewRows,
             GlobalDiagnostics = globalDiagnostics
@@ -847,7 +848,7 @@ public sealed class ArticleImportBatchService(
 
     private static TrackingMode ParseTrackingMode(string? value)
     {
-        var key = CatalogNames.Key(value);
+        var key = CatalogNames.Key(value).Replace(" ", string.Empty, StringComparison.Ordinal);
         return key switch
         {
             "1" or "serialized" or "serializado" => TrackingMode.Serialized,
@@ -1024,7 +1025,7 @@ public sealed class ArticleImportBatchService(
         if (cell.DataType == XLDataType.DateTime)
             return cell.GetValue<DateTime>();
 
-        if (cell.DataType == XLDataType.Number && cell.Style.DateFormat.IsDateFormat)
+        if (cell.DataType == XLDataType.Number)
         {
             try { return cell.GetDateTime(); }
             catch { }
@@ -1084,7 +1085,7 @@ public sealed class ArticleImportBatchService(
             batch.OriginalFileName,
             batch.CreatedAtUtc,
             batch.ExpiresAtUtc,
-            snapshot.GlobalDiagnostics.All(issue => issue.Code != "manage_catalog_permission_required"),
+            snapshot.CanManageMasterCatalog,
             reusedExistingBatch,
             snapshot.Summary,
             page,
