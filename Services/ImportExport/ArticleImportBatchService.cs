@@ -1139,6 +1139,81 @@ public sealed class ArticleImportBatchService(
         return "ready";
     }
 
+    private sealed record CategoryTrackingInference(TrackingMode? Mode, string? Error);
+
+    private static Dictionary<string, CategoryTrackingInference> InferCategoryTrackingModes(
+        IReadOnlyCollection<ArticleImportArticleData> articles,
+        IReadOnlyDictionary<string, List<ArticleImportSeriesData>> seriesByCode)
+    {
+        var result = new Dictionary<string, CategoryTrackingInference>(StringComparer.Ordinal);
+
+        foreach (var group in articles
+                     .Where(row => !string.IsNullOrWhiteSpace(row.CategoryPath))
+                     .GroupBy(row => CatalogNames.Key(row.CategoryPath), StringComparer.Ordinal))
+        {
+            var rowModes = group.Select(row =>
+            {
+                var seriesCount = seriesByCode.GetValueOrDefault(CatalogNames.Key(row.Code))?.Count ?? 0;
+                return InferTrackingMode(row, seriesCount);
+            }).ToList();
+
+            var rowError = rowModes.FirstOrDefault(item => item.Error is not null)?.Error;
+            if (rowError is not null)
+            {
+                result[group.Key] = new CategoryTrackingInference(null, rowError);
+                continue;
+            }
+
+            var distinctModes = rowModes.Select(item => item.Mode!.Value).Distinct().ToArray();
+            if (distinctModes.Length != 1)
+            {
+                result[group.Key] = new CategoryTrackingInference(
+                    null,
+                    "Los artículos que proponen esta misma categoría tienen formatos de stock o cantidades de series incompatibles. Unifica sus datos antes de continuar.");
+                continue;
+            }
+
+            result[group.Key] = new CategoryTrackingInference(distinctModes[0], null);
+        }
+
+        return result;
+    }
+
+    private static CategoryTrackingInference InferTrackingMode(
+        ArticleImportArticleData row,
+        int seriesCount)
+    {
+        if (!row.Stock.HasValue)
+            return new CategoryTrackingInference(null, "El stock es obligatorio para deducir el seguimiento de una categoría nueva.");
+
+        var stock = row.Stock.Value;
+        if (stock < 0)
+            return new CategoryTrackingInference(null, "El stock no puede ser negativo.");
+
+        if (row.StockHasDecimalSeparator)
+        {
+            if (seriesCount > 0)
+                return new CategoryTrackingInference(
+                    null,
+                    "Un artículo con stock decimal no puede incluir números de serie. Corrige el stock o elimina las series.");
+            return new CategoryTrackingInference(TrackingMode.Bulk, null);
+        }
+
+        if (decimal.Truncate(stock) != stock)
+            return new CategoryTrackingInference(TrackingMode.Bulk, null);
+
+        if (seriesCount > 0)
+        {
+            if (stock < 1 || stock > 1000 || seriesCount != stock)
+                return new CategoryTrackingInference(
+                    TrackingMode.Serialized,
+                    "El seguimiento se deduce como serializado, pero el stock debe coincidir con la cantidad de números de serie (entre 1 y 1.000).");
+            return new CategoryTrackingInference(TrackingMode.Serialized, null);
+        }
+
+        return new CategoryTrackingInference(TrackingMode.Standard, null);
+    }
+
     private static TrackingMode ParseTrackingMode(string? value)
     {
         var key = CatalogNames.Key(value).Replace(" ", string.Empty, StringComparison.Ordinal);
@@ -1239,6 +1314,27 @@ public sealed class ArticleImportBatchService(
             AddIssue(issues, "error", "required_field", field, "El campo es obligatorio.", rowNumber);
 
         return value.Length == 0 ? null : value;
+    }
+
+    private static decimal? ReadStock(
+        IXLCell cell,
+        int rowNumber,
+        List<ArticleImportDiagnostic> issues,
+        out bool hasDecimalSeparator)
+    {
+        var value = ReadDecimal(cell, "stock", rowNumber, issues, required: true);
+        if (cell.DataType == XLDataType.Text)
+        {
+            var raw = cell.GetString().Trim();
+            hasDecimalSeparator = raw.Contains('.') || raw.Contains(',');
+        }
+        else
+        {
+            // Numeric cells cannot preserve trailing zeros; fractional numeric values remain detectable.
+            hasDecimalSeparator = value.HasValue && decimal.Truncate(value.Value) != value.Value;
+        }
+
+        return value;
     }
 
     private static decimal? ReadDecimal(
