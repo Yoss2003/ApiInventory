@@ -569,8 +569,16 @@ public sealed class ArticleImportBatchServiceTests
         await SeedAsync(db);
         db.MeasurementUnits.Add(new MeasurementUnit
         {
+            Id = 2,
             UnitName = "Caja",
             Abbreviation = "CJ"
+        });
+        db.CategoryMeasurementUnits.Add(new CategoryMeasurementUnit
+        {
+            Id = 2,
+            CategoryId = 101,
+            MeasurementUnitId = 2,
+            CompanyId = 5
         });
         await db.SaveChangesAsync();
 
@@ -611,6 +619,13 @@ public sealed class ArticleImportBatchServiceTests
             ]));
         Assert.NotNull(savedBrand);
         Assert.Equal("ready", Assert.Single(savedBrand.Articles).Status);
+
+        // The user reviewed a valid template/unit combination. If the template changes
+        // before confirmation, commit must revalidate it and abort before any write.
+        var removedTemplateUnit = await db.CategoryMeasurementUnits.SingleAsync(link =>
+            link.CategoryId == 101 && link.MeasurementUnitId == 2);
+        db.CategoryMeasurementUnits.Remove(removedTemplateUnit);
+        await db.SaveChangesAsync();
 
         var exception = await Assert.ThrowsAsync<ArticleImportValidationException>(() =>
             CreateCommitService(db).CommitAsync(
