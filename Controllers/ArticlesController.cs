@@ -3,13 +3,16 @@ using InventoryAPI.Models.DTO;
 using InventoryAPI.Services;
 using InventoryAPI.Services.IServices;
 using InventoryAPI.Services.ImportExport;
+using InventoryAPI.Security;
 using Microsoft.AspNetCore.Mvc;
 
 namespace InventoryAPI.Controllers;
 
 public sealed class ArticlesController(
     IArticleService articleService,
-    IArticleExcelService articleExcelService) : BaseApiController
+    IArticleExcelService articleExcelService,
+    IArticleImportBatchService articleImportBatchService,
+    InventoryAccessPolicy accessPolicy) : BaseApiController
 {
     [HttpGet]
     public async Task<IActionResult> GetArticles()
@@ -44,6 +47,84 @@ public sealed class ArticlesController(
         return file is null
             ? Forbid()
             : File(file.Content, ArticleExcelFile.ContentType, file.FileName);
+    }
+
+    [HttpPost("import-batches/{inventoryId:int}")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(ArticleImportBatchService.MaximumRequestBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = ArticleImportBatchService.MaximumRequestBytes)]
+    public async Task<IActionResult> UploadImportBatch(
+        int inventoryId,
+        [FromForm] IFormFile? file,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
+        if (file is null || file.Length == 0)
+            return BadRequest(new { code = "file_required", error = "Selecciona un archivo Excel." });
+        if (file.Length > ArticleImportBatchService.MaximumUploadBytes)
+            return StatusCode(StatusCodes.Status413PayloadTooLarge,
+                new { code = "file_too_large", error = "El archivo supera el límite permitido de 15 MB." });
+
+        var canManageMasterCatalog = await accessPolicy.HasAsync(
+            User, InventoryPermissionCodes.ManageMaster);
+
+        try
+        {
+            await using var stream = file.OpenReadStream();
+            var preview = await articleImportBatchService.UploadAndAnalyzeAsync(
+                stream,
+                file.FileName,
+                inventoryId,
+                companyId,
+                userId,
+                EsDesarrollador,
+                canManageMasterCatalog,
+                page,
+                pageSize,
+                cancellationToken);
+
+            return preview is null ? Forbid() : Ok(preview);
+        }
+        catch (ArticleImportValidationException exception)
+        {
+            return BadRequest(new { code = exception.Code, error = exception.Message });
+        }
+    }
+
+    [HttpGet("import-batches/{batchId:guid}")]
+    public async Task<IActionResult> GetImportBatchPreview(
+        Guid batchId,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
+
+        try
+        {
+            var preview = await articleImportBatchService.GetPreviewAsync(
+                batchId, companyId, userId, EsDesarrollador, page, pageSize, cancellationToken);
+            return preview is null ? NotFound() : Ok(preview);
+        }
+        catch (ArticleImportValidationException exception) when (exception.Code == "batch_expired")
+        {
+            return StatusCode(StatusCodes.Status410Gone,
+                new { code = exception.Code, error = exception.Message });
+        }
+    }
+
+    [HttpDelete("import-batches/{batchId:guid}")]
+    public async Task<IActionResult> CancelImportBatch(
+        Guid batchId,
+        CancellationToken cancellationToken)
+    {
+        if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
+
+        var cancelled = await articleImportBatchService.CancelAsync(
+            batchId, companyId, userId, cancellationToken);
+        return cancelled ? NoContent() : NotFound();
     }
 
     [HttpGet("{id:int}")]

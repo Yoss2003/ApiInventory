@@ -35,6 +35,7 @@ public static class ServiceCollectionExtensions
         string encryptionKey)
     {
         services.AddHostedService<ApprovalCleanupService>();
+        services.AddHostedService<ImportBatchCleanupService>();
         services.AddHttpClient();
         services.AddSingleton<ISecretProtector>(new AesGcmSecretProtector(encryptionKey));
         services.AddSingleton<ExcelWorkbookBuilder>();
@@ -44,6 +45,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IActionItemService, ActionItemService>();
         services.AddScoped<IArticleService, ArticleService>();
         services.AddScoped<IArticleExcelService, ArticleExcelService>();
+        services.AddScoped<IArticleImportBatchService, ArticleImportBatchService>();
         services.AddScoped<IBrandService, BrandService>();
         services.AddScoped<ICategoryService, CategoryService>();
         services.AddScoped<ICurrencyService, CurrencyService>();
