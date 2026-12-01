@@ -139,6 +139,7 @@ internal sealed class ArticleImportArticleData
     public string? BrandName { get; init; }
     public string? Presentation { get; init; }
     public decimal? Stock { get; init; }
+    public bool StockHasDecimalSeparator { get; init; }
     public string? AcquisitionUnit { get; init; }
     public string? SaleUnit { get; init; }
     public decimal? ConversionFactor { get; init; }
