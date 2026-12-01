@@ -206,6 +206,10 @@ public sealed class ArticleImportBatchService(
         }
 
         var snapshot = DeserializeSnapshot(batch.PreviewJson);
+        var normalizedData = JsonSerializer.Deserialize<ArticleImportWorkbookData>(
+            batch.NormalizedDataJson, JsonOptions)
+            ?? throw new ArticleImportValidationException(
+                "batch_data_invalid", "Los datos normalizados del lote están dañados.");
         var masterInventoryId = await inventoryScope.GetActiveMasterInventoryIdAsync(companyId, cancellationToken) ?? 0;
         var updatedRows = snapshot.Rows.ToList();
         var seenKeys = new HashSet<string>(StringComparer.Ordinal);
@@ -374,7 +378,7 @@ public sealed class ArticleImportBatchService(
         }
 
         await RefreshWaitingBrandReferencesAsync(
-            updatedRows, companyId, canManageMasterCatalog, cancellationToken);
+            updatedRows, normalizedData, companyId, canManageMasterCatalog, cancellationToken);
 
         var summary = new ArticleImportSummary(
             TotalArticles: updatedRows.Count,
@@ -1317,10 +1321,23 @@ public sealed class ArticleImportBatchService(
 
     private async Task RefreshWaitingBrandReferencesAsync(
         List<ArticleImportPreviewRow> rows,
+        ArticleImportWorkbookData data,
         int companyId,
         bool canManageMasterCatalog,
         CancellationToken cancellationToken)
     {
+        var masterInventoryId = await inventoryScope.GetActiveMasterInventoryIdAsync(
+            companyId, cancellationToken) ?? 0;
+        var parameters = await db.Parameters.AsNoTracking()
+            .Where(parameter => parameter.CompanyId == companyId &&
+                (parameter.InventoryId == 0 ||
+                 (masterInventoryId > 0 && parameter.InventoryId == masterInventoryId)))
+            .ToListAsync(cancellationToken);
+        var parametersByTypeAndName = parameters
+            .GroupBy(item => $"{NormalizeParameterType(item.ParameterType)}|{CatalogNames.Key(item.Name)}")
+            .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
+        var serialsInWorkbook = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var rowIndex in Enumerable.Range(0, rows.Count))
         {
             var row = rows[rowIndex];
@@ -1328,101 +1345,214 @@ public sealed class ArticleImportBatchService(
             var categoryIndex = references.FindIndex(reference =>
                 reference.ReferenceType == "category" &&
                 reference.Status is "resolved_existing" or "approved_new");
+
+            if (categoryIndex < 0)
+                continue;
+
+            var categoryReference = references[categoryIndex];
             var brandIndex = references.FindIndex(reference =>
                 reference.ReferenceType == "brand" &&
                 reference.Status == "waiting_for_category");
 
-            if (categoryIndex < 0 || brandIndex < 0)
-                continue;
+            var issues = row.Issues.Where(issue =>
+                issue.Code is not (
+                    "series_waiting_for_category" or
+                    "series_not_allowed" or
+                    "invalid_serialized_stock" or
+                    "series_count_mismatch" or
+                    "required_serial_number" or
+                    "duplicate_serial_number" or
+                    "duplicate_serial_in_file" or
+                    "unit_not_allowed_for_category")).ToList();
 
-            var categoryReference = references[categoryIndex];
-            var brandReference = references[brandIndex];
-            var issues = row.Issues.ToList();
-
-            if (categoryReference.Status == "resolved_existing" &&
-                categoryReference.ResolvedId is int categoryId)
+            if (brandIndex >= 0)
             {
-                var brands = await db.Brands.AsNoTracking()
-                    .Where(brand =>
-                        brand.CompanyId == companyId &&
-                        brand.CategoryId == categoryId &&
-                        brand.IsActive)
-                    .OrderBy(brand => brand.Name)
-                    .Take(100)
-                    .ToListAsync(cancellationToken);
+                var brandReference = references[brandIndex];
 
-                var exact = brands.FirstOrDefault(brand =>
-                    CatalogNames.Key(brand.Name) == CatalogNames.Key(brandReference.SubmittedValue));
-                if (exact is not null)
+                if (categoryReference.Status == "resolved_existing" &&
+                    categoryReference.ResolvedId is int categoryId)
                 {
-                    references[brandIndex] = brandReference with
-                    {
-                        Status = "resolved_existing",
-                        ResolvedId = exact.Id,
-                        MatchedValue = exact.Name,
-                        Candidates = [],
-                        ResolutionAction = "select_existing"
-                    };
-                }
-                else
-                {
-                    var similar = brands.Where(brand =>
-                        CatalogNames.Similar(brand.Name, brandReference.SubmittedValue)).ToList();
-                    var candidates = (similar.Count > 0 ? similar : brands)
-                        .Select(brand => new ArticleImportReferenceCandidate(
-                            brand.Id, brand.Name, categoryReference.MatchedValue))
-                        .ToArray();
-                    var suggestions = similar.Select(brand => brand.Name).ToArray();
-                    var nextStatus = similar.Count > 0
-                        ? "similar"
-                        : canManageMasterCatalog ? "new_proposal" : "permission_required";
+                    var brands = await db.Brands.AsNoTracking()
+                        .Where(brand =>
+                            brand.CompanyId == companyId &&
+                            brand.CategoryId == categoryId &&
+                            brand.IsActive)
+                        .OrderBy(brand => brand.Name)
+                        .Take(100)
+                        .ToListAsync(cancellationToken);
 
-                    references[brandIndex] = brandReference with
+                    var exact = brands.FirstOrDefault(brand =>
+                        CatalogNames.Key(brand.Name) == CatalogNames.Key(brandReference.SubmittedValue));
+                    if (exact is not null)
                     {
-                        Status = nextStatus,
-                        Candidates = candidates,
-                        Suggestions = suggestions
-                    };
-
-                    if (nextStatus == "new_proposal")
-                    {
-                        issues.Add(new ArticleImportDiagnostic(
-                            "warning", "new_brand_proposal", "brand",
-                            "La marca no existe en esta categoría y podrá proponerse para creación.",
-                            row.RowNumber));
-                    }
-                    else if (nextStatus == "permission_required")
-                    {
-                        issues.Add(new ArticleImportDiagnostic(
-                            "blocking", "manage_catalog_permission_required", "brand",
-                            "No tienes permiso para proponer marcas nuevas.",
-                            row.RowNumber));
+                        references[brandIndex] = brandReference with
+                        {
+                            Status = "resolved_existing",
+                            ResolvedId = exact.Id,
+                            MatchedValue = exact.Name,
+                            Candidates = [],
+                            ResolutionAction = "select_existing"
+                        };
                     }
                     else
                     {
-                        issues.Add(new ArticleImportDiagnostic(
-                            "warning", "similar_brand", "brand",
-                            "Hay marcas similares para esta categoría. Debes seleccionar una o confirmar la propuesta.",
-                            row.RowNumber));
+                        var similar = brands.Where(brand =>
+                            CatalogNames.Similar(brand.Name, brandReference.SubmittedValue)).ToList();
+                        var candidates = (similar.Count > 0 ? similar : brands)
+                            .Select(brand => new ArticleImportReferenceCandidate(
+                                brand.Id, brand.Name, categoryReference.MatchedValue))
+                            .ToArray();
+                        var suggestions = similar.Select(brand => brand.Name).ToArray();
+                        var nextStatus = similar.Count > 0
+                            ? "similar"
+                            : canManageMasterCatalog ? "new_proposal" : "permission_required";
+
+                        references[brandIndex] = brandReference with
+                        {
+                            Status = nextStatus,
+                            Candidates = candidates,
+                            Suggestions = suggestions
+                        };
+
+                        if (nextStatus == "new_proposal")
+                        {
+                            issues.Add(new ArticleImportDiagnostic(
+                                "warning", "new_brand_proposal", "brand",
+                                "La marca no existe en esta categoría y podrá proponerse para creación.",
+                                row.RowNumber));
+                        }
+                        else if (nextStatus == "permission_required")
+                        {
+                            issues.Add(new ArticleImportDiagnostic(
+                                "blocking", "manage_catalog_permission_required", "brand",
+                                "No tienes permiso para proponer marcas nuevas.",
+                                row.RowNumber));
+                        }
+                        else
+                        {
+                            issues.Add(new ArticleImportDiagnostic(
+                                "warning", "similar_brand", "brand",
+                                "Hay marcas similares para esta categoría. Debes seleccionar una o confirmar la propuesta.",
+                                row.RowNumber));
+                        }
                     }
                 }
-            }
-            else if (categoryReference.Status == "approved_new")
-            {
-                var nextStatus = canManageMasterCatalog ? "new_proposal" : "permission_required";
-                references[brandIndex] = brandReference with
+                else if (categoryReference.Status == "approved_new")
                 {
-                    Status = nextStatus,
-                    Candidates = []
-                };
+                    references[brandIndex] = brandReference with
+                    {
+                        Status = canManageMasterCatalog ? "new_proposal" : "permission_required",
+                        Candidates = []
+                    };
+                    issues.Add(new ArticleImportDiagnostic(
+                        canManageMasterCatalog ? "warning" : "blocking",
+                        canManageMasterCatalog ? "new_brand_proposal" : "manage_catalog_permission_required",
+                        "brand",
+                        canManageMasterCatalog
+                            ? "La nueva categoría aún no existe físicamente; la marca se propondrá para esa categoría al confirmar."
+                            : "No tienes permiso para proponer marcas nuevas.",
+                        row.RowNumber));
+                }
+            }
+
+            var categoryForValidation = categoryReference.Status == "resolved_existing"
+                ? await db.Categories.AsNoTracking().FirstOrDefaultAsync(category =>
+                    category.Id == categoryReference.ResolvedId &&
+                    category.CompanyId == companyId &&
+                    category.IsActive,
+                    cancellationToken)
+                : categoryReference.TemplateId.HasValue
+                    ? await db.Categories.AsNoTracking().FirstOrDefaultAsync(category =>
+                        category.Id == categoryReference.TemplateId.Value &&
+                        category.CompanyId == companyId &&
+                        category.InventoryId == masterInventoryId &&
+                        category.IsActive &&
+                        category.ParentCategoryId.HasValue,
+                        cancellationToken)
+                    : null;
+
+            var sourceArticle = data.Articles.FirstOrDefault(item => item.RowNumber == row.RowNumber);
+            if (categoryForValidation is null || sourceArticle is null)
+            {
                 issues.Add(new ArticleImportDiagnostic(
-                    canManageMasterCatalog ? "warning" : "blocking",
-                    canManageMasterCatalog ? "new_brand_proposal" : "manage_catalog_permission_required",
-                    "brand",
-                    canManageMasterCatalog
-                        ? "La nueva categoría aún no existe físicamente; la marca se propondrá para esa categoría al confirmar."
-                        : "No tienes permiso para proponer marcas nuevas.",
+                    "error", "category_configuration_unavailable", "category",
+                    "No se pudo validar la configuración de la categoría seleccionada. Actualiza la vista previa.",
                     row.RowNumber));
+            }
+            else
+            {
+                var selectedSeries = data.Series.Where(item =>
+                    CatalogNames.Key(item.ArticleCode) == CatalogNames.Key(sourceArticle.Code)).ToList();
+
+                var tracking = ParseTrackingMode(categoryForValidation.TrackingMode);
+                if (tracking == TrackingMode.Serialized)
+                {
+                    if (sourceArticle.Stock is null || sourceArticle.Stock.Value < 1 ||
+                        sourceArticle.Stock.Value > 1000 ||
+                        decimal.Truncate(sourceArticle.Stock.Value) != sourceArticle.Stock.Value)
+                        AddIssue(issues, "error", "invalid_serialized_stock", "stock",
+                            "El stock de un artículo serializado debe ser un entero entre 1 y 1.000.", row.RowNumber);
+
+                    if (selectedSeries.Count != (sourceArticle.Stock ?? -1))
+                        AddIssue(issues, "error", "series_count_mismatch", "series",
+                            $"El artículo tiene stock {sourceArticle.Stock?.ToString(CultureInfo.InvariantCulture) ?? "sin valor"} y {selectedSeries.Count} filas en SERIES.",
+                            row.RowNumber);
+
+                    var serialsForArticle = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var unit in selectedSeries)
+                    {
+                        if (string.IsNullOrWhiteSpace(unit.SerialNumber))
+                            AddIssue(issues, "error", "required_serial_number", "series.serialNumber",
+                                "Cada unidad serializada debe tener un número de serie.", unit.RowNumber);
+
+                        var serial = (unit.SerialNumber ?? string.Empty).Trim();
+                        if (serial.Length > 0 && !serialsForArticle.Add(serial))
+                            AddIssue(issues, "error", "duplicate_serial_number", "series.serialNumber",
+                                $"El número de serie «{unit.SerialNumber}» está repetido para este artículo.", unit.RowNumber);
+                        if (serial.Length > 0 && !serialsInWorkbook.Add(serial))
+                            AddIssue(issues, "error", "duplicate_serial_in_file", "series.serialNumber",
+                                $"El número de serie «{unit.SerialNumber}» está repetido en el archivo.", unit.RowNumber);
+
+                        AnalyzeParameter(unit.StatusName, "ESTADO", "series.status",
+                            parametersByTypeAndName, canManageMasterCatalog,
+                            unit.RowNumber, issues, references);
+                    }
+                }
+                else if (selectedSeries.Count > 0)
+                {
+                    AddIssue(issues, "error", "series_not_allowed", "series",
+                        "La hoja SERIES contiene filas para una categoría que no utiliza seguimiento serializado.",
+                        row.RowNumber);
+                }
+
+                var allowedUnitIds = categoryReference.Status == "resolved_existing"
+                    ? await db.CategoryMeasurementUnits.AsNoTracking()
+                        .Where(link => link.CategoryId == categoryForValidation.Id &&
+                            link.CompanyId == companyId)
+                        .Select(link => link.MeasurementUnitId)
+                        .ToListAsync(cancellationToken)
+                    : categoryReference.TemplateId.HasValue
+                        ? await db.CategoryMeasurementUnits.AsNoTracking()
+                            .Where(link => link.CategoryId == categoryReference.TemplateId.Value &&
+                                link.CompanyId == companyId)
+                            .Select(link => link.MeasurementUnitId)
+                            .ToListAsync(cancellationToken)
+                        : [];
+
+                if (allowedUnitIds.Count > 0)
+                {
+                    foreach (var unitReferenceType in new[] { "acquisitionUnit", "saleUnit" })
+                    {
+                        var unitReference = references.FirstOrDefault(reference =>
+                            reference.ReferenceType == unitReferenceType);
+                        if (unitReference?.ResolvedId is int unitId && !allowedUnitIds.Contains(unitId))
+                            AddIssue(issues, "error", "unit_not_allowed_for_category", unitReferenceType,
+                                unitReferenceType == "acquisitionUnit"
+                                    ? "La unidad de adquisición no está habilitada para esta categoría."
+                                    : "La unidad de stock/venta no está habilitada para esta categoría.",
+                                row.RowNumber);
+                    }
+                }
             }
 
             rows[rowIndex] = row with

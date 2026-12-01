@@ -306,8 +306,8 @@ public sealed class ArticleImportCommitService(
             foreach (var parameter in plannedParameters.Values.Where(item => item.Id == 0))
                 db.Parameters.Add(parameter);
 
-            var createdBrandsCount = plannedBrands.Values.Count(item => item.Id == 0);
-            var createdParametersCount = plannedParameters.Values.Count(item => item.Id == 0);
+            var createdBrandsCount = plannedBrands.Values.Count(item => !brandsById.ContainsKey(item.Id));
+            var createdParametersCount = plannedParameters.Values.Count(item => !parametersById.ContainsKey(item.Id));
 
             if (categoryUnitLinks.Count > 0 ||
                 plannedBrands.Values.Any(item => item.Id == 0) ||
