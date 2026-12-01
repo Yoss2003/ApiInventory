@@ -496,6 +496,89 @@ public sealed class ArticleImportBatchServiceTests
         Assert.Equal(2, await db.Set<ArticleDetails>().CountAsync());
     }
 
+    [Theory]
+    [InlineData("7", 0, TrackingMode.Standard)]
+    [InlineData("2.50", 0, TrackingMode.Bulk)]
+    [InlineData("2", 2, TrackingMode.Serialized)]
+    public async Task CommitAsync_CreatesRootAndChildFromScratch_AndInfersTracking(
+        string stockInput,
+        int seriesCount,
+        TrackingMode expectedTracking)
+    {
+        await using var db = CreateDatabase();
+        await SeedAsync(db);
+        var batchService = CreateService(db);
+        var preview = await UploadAsync(
+            batchService,
+            CreateWorkbook(
+                categoryPath: "Suministros",
+                stockInput: stockInput,
+                seriesCount: seriesCount),
+            canManageMasterCatalog: true);
+
+        Assert.NotNull(preview);
+        var row = Assert.Single(preview.Articles);
+        var categoryReference = Assert.Single(row.References, item => item.ReferenceType == "category");
+        Assert.Equal(((int)expectedTracking).ToString(), categoryReference.TrackingMode);
+        Assert.Contains(row.Issues, issue => issue.Code == "category_template_required");
+
+        var categoryResolution = await batchService.SaveResolutionsAsync(
+            preview.BatchId, companyId: 5, userId: 7,
+            isDeveloper: false, canManageMasterCatalog: true,
+            new SaveArticleImportResolutionsRequest(
+            [
+                new ArticleImportResolutionSelection(
+                    RowNumber: 2,
+                    ReferenceType: "category",
+                    SubmittedValue: "Suministros",
+                    Action: "create_new",
+                    CategoryCreationMode: "scratch",
+                    IsReturnable: true)
+            ]));
+        Assert.NotNull(categoryResolution);
+
+        var brandResolution = await batchService.SaveResolutionsAsync(
+            preview.BatchId, companyId: 5, userId: 7,
+            isDeveloper: false, canManageMasterCatalog: true,
+            new SaveArticleImportResolutionsRequest(
+            [
+                new ArticleImportResolutionSelection(
+                    RowNumber: 2,
+                    ReferenceType: "brand",
+                    SubmittedValue: "Acer",
+                    Action: "create_new")
+            ]));
+        Assert.NotNull(brandResolution);
+        Assert.Equal("ready", Assert.Single(brandResolution.Articles).Status);
+
+        var committed = await CreateCommitService(db).CommitAsync(
+            preview.BatchId, companyId: 5, userId: 7,
+            isDeveloper: false, canManageMasterCatalog: true);
+
+        Assert.NotNull(committed);
+        Assert.Equal(2, committed.CreatedCategories);
+        Assert.Equal(1, committed.CreatedBrands);
+        Assert.Equal(1, committed.CreatedArticles);
+
+        var root = await db.Categories.SingleAsync(item =>
+            item.Name == "General" && item.ParentCategoryId == null);
+        var category = await db.Categories.SingleAsync(item => item.Name == "Suministros");
+        Assert.Equal(root.Id, category.ParentCategoryId);
+        Assert.Equal(1, category.InventoryId);
+        Assert.Equal(((int)expectedTracking).ToString(), category.TrackingMode);
+        Assert.Equal("Nombre", category.NamingMethod);
+        Assert.True(category.IsReturnable);
+        Assert.Contains(
+            await db.CategoryMeasurementUnits.ToListAsync(),
+            link => link.CategoryId == category.Id && link.MeasurementUnitId == 1);
+
+        var article = await db.Articles.SingleAsync();
+        Assert.Equal(category.Id, article.CategoryId);
+        Assert.Equal(expectedTracking, article.Tracking);
+        Assert.Equal(decimal.Parse(stockInput, System.Globalization.CultureInfo.InvariantCulture), article.Stock);
+        Assert.Equal(seriesCount, await db.Set<ArticleDetails>().CountAsync());
+    }
+
     [Fact]
     public async Task CommitAsync_CreatesApprovedParameterOnce_AndAssignsItToArticle()
     {
@@ -766,7 +849,9 @@ public sealed class ArticleImportBatchServiceTests
         string articleStatus = "Bueno",
         string seriesStatus = "Bueno",
         string acquisitionUnit = "Unidad",
-        string saleUnit = "Unidad")
+        string saleUnit = "Unidad",
+        string stockInput = "2",
+        int seriesCount = 2)
     {
         var builder = new ExcelWorkbookBuilder();
         using var workbook = builder.CreateWorkbook(new ExcelWorkbookDefinition(
@@ -791,7 +876,7 @@ public sealed class ArticleImportBatchServiceTests
         SetText(articles, 2, 4, "Modelo X");
         SetText(articles, 2, 5, categoryPath);
         SetText(articles, 2, 6, "Acer");
-        articles.Cell(2, 8).SetValue(2);
+        SetText(articles, 2, 8, stockInput);
         SetText(articles, 2, 9, acquisitionUnit);
         SetText(articles, 2, 10, saleUnit);
         articles.Cell(2, 11).SetValue(1);
@@ -807,17 +892,15 @@ public sealed class ArticleImportBatchServiceTests
         for (var column = 1; column <= ArticleExcelSchema.SeriesHeaders.Length; column++)
             series.Cell(1, column).Value = ArticleExcelSchema.SeriesHeaders[column - 1];
 
-        SetText(series, 2, 1, "ART-001");
-        SetText(series, 2, 2, "000012345678");
-        SetText(series, 2, 3, "16 GB");
-        SetText(series, 2, 4, "512 GB");
-        SetText(series, 2, 9, seriesStatus);
-
-        SetText(series, 3, 1, "ART-001");
-        SetText(series, 3, 2, "000012345679");
-        SetText(series, 3, 3, "16 GB");
-        SetText(series, 3, 4, "512 GB");
-        SetText(series, 3, 9, seriesStatus);
+        for (var index = 0; index < seriesCount; index++)
+        {
+            var seriesRow = index + 2;
+            SetText(series, seriesRow, 1, "ART-001");
+            SetText(series, seriesRow, 2, "00001234567" + (8 + index).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            SetText(series, seriesRow, 3, "16 GB");
+            SetText(series, seriesRow, 4, "512 GB");
+            SetText(series, seriesRow, 9, seriesStatus);
+        }
 
         return builder.Save(workbook);
     }
