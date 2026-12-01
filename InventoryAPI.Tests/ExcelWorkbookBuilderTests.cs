@@ -18,8 +18,9 @@ public sealed class ExcelWorkbookBuilderTests
 
         var instructions = workbook.Worksheet(ExcelWorkbookBuilder.InstructionsSheetName);
         Assert.Equal("OMNISTOCK", instructions.Cell("A1").GetString());
-        Assert.True(instructions.CellsUsed().Any(cell =>
-            cell.GetString().Contains("No cambies los nombres", StringComparison.Ordinal)));
+        Assert.Contains(
+            "1. No cambies los nombres de las hojas ni los encabezados.",
+            instructions.CellsUsed().Select(cell => cell.GetString()));
 
         var catalogs = workbook.Worksheet(ExcelWorkbookBuilder.CatalogsSheetName);
         Assert.Equal("Categorías", catalogs.Cell("A1").GetString());
@@ -143,3 +144,4 @@ public sealed class ExcelWorkbookBuilderTests
                 ["Herramientas", "Equipos eléctricos"])
         ]);
 }
+
