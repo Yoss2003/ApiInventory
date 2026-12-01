@@ -53,6 +53,7 @@ namespace InventoryAPI.Data
         public DbSet<SaleCancellation> SaleCancellations { get; set; }
         public DbSet<CompanyLogo> CompanyLogos { get; set; }
         public DbSet<RefreshSession> RefreshSessions { get; set; }
+        public DbSet<ImportBatch> ImportBatches { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -157,6 +158,21 @@ namespace InventoryAPI.Data
                 e.HasIndex(x => new { x.UserId, x.CompanyId, x.ExpiresAt });
                 e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
                 e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<ImportBatch>(e =>
+            {
+                e.HasKey(x => x.Id);
+                e.Property(x => x.Module).HasMaxLength(32).IsRequired();
+                e.Property(x => x.SchemaVersion).HasMaxLength(20).IsRequired();
+                e.Property(x => x.OriginalFileName).HasMaxLength(255).IsRequired();
+                e.Property(x => x.FileHashSha256).HasMaxLength(64).IsRequired();
+                e.Property(x => x.Status).HasMaxLength(32).IsRequired();
+                e.Property(x => x.NormalizedDataJson).HasColumnType("jsonb").IsRequired();
+                e.Property(x => x.PreviewJson).HasColumnType("jsonb").IsRequired();
+                e.HasIndex(x => x.ExpiresAtUtc);
+                e.HasIndex(x => new { x.CompanyId, x.InventoryId, x.UserId, x.CreatedAtUtc });
+                e.HasIndex(x => new { x.CompanyId, x.InventoryId, x.UserId, x.FileHashSha256 });
             });
 
         }
