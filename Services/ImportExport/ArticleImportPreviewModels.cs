@@ -87,6 +87,7 @@ public interface IArticleImportBatchService
 
 internal sealed class ArticleImportWorkbookData
 {
+    public ArticleImportWorkbookData() { }
     public List<ArticleImportArticleData> Articles { get; init; } = [];
     public List<ArticleImportSeriesData> Series { get; init; } = [];
 }
@@ -134,6 +135,7 @@ internal sealed class ArticleImportSeriesData
 
 internal sealed class ArticleImportBatchSnapshot
 {
+    public ArticleImportBatchSnapshot() { }
     public bool CanManageMasterCatalog { get; init; }
     public ArticleImportSummary Summary { get; init; } =
         new(0, 0, 0, 0, 0, 0, 0, 0);

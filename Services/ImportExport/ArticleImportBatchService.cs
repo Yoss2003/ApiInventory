@@ -44,7 +44,8 @@ public sealed class ArticleImportBatchService(
         if (!await CanWriteInventoryAsync(inventoryId, companyId, userId, isDeveloper, cancellationToken))
             return null;
 
-        var safeFileName = Path.GetFileName(originalFileName ?? string.Empty);
+        var safeFileName = Path.GetFileName((originalFileName ?? string.Empty).Replace('\\', '/'));
+        if (string.IsNullOrWhiteSpace(safeFileName)) safeFileName = "articulos.xlsx";
         if (!string.Equals(Path.GetExtension(safeFileName), ".xlsx", StringComparison.OrdinalIgnoreCase))
             throw new ArticleImportValidationException(
                 "unsupported_file_type", "Solo se admiten archivos .xlsx generados para OmniStock.");
@@ -64,7 +65,7 @@ public sealed class ArticleImportBatchService(
         var fileHash = Convert.ToHexString(SHA256.HashData(bytes));
         var now = DateTime.UtcNow;
 
-        var duplicate = await db.ImportBatches.AsNoTracking()
+        var duplicate = await db.ImportBatches
             .Where(batch =>
                 batch.Module == ArticleExcelSchema.Module &&
                 batch.CompanyId == companyId &&
@@ -75,12 +76,6 @@ public sealed class ArticleImportBatchService(
                 batch.ExpiresAtUtc > now)
             .OrderByDescending(batch => batch.CreatedAtUtc)
             .FirstOrDefaultAsync(cancellationToken);
-
-        if (duplicate is not null)
-        {
-            var existingSnapshot = DeserializeSnapshot(duplicate.PreviewJson);
-            return BuildPage(duplicate, existingSnapshot, page, pageSize, reusedExistingBatch: true);
-        }
 
         var parsed = ParseWorkbook(bytes);
         if (parsed.Data.Articles.Count == 0)
@@ -98,35 +93,32 @@ public sealed class ArticleImportBatchService(
             cancellationToken);
 
         var createdAt = now;
-        var batch = new ImportBatch
-        {
-            Id = Guid.NewGuid(),
-            Module = ArticleExcelSchema.Module,
-            SchemaVersion = ArticleExcelSchema.Version,
-            OriginalFileName = safeFileName.Length > 255
-                ? safeFileName[^255..]
-                : safeFileName,
-            FileHashSha256 = fileHash,
-            Status = ImportBatchStatuses.PendingReview,
-            CompanyId = companyId,
-            InventoryId = inventoryId,
-            UserId = userId,
-            TotalArticleRows = analysis.Snapshot.Summary.TotalArticles,
-            TotalSeriesRows = analysis.Snapshot.Summary.TotalSeries,
-            ReadyRows = analysis.Snapshot.Summary.ReadyRows,
-            ReviewRows = analysis.Snapshot.Summary.ReviewRows,
-            BlockedRows = analysis.Snapshot.Summary.BlockedRows,
-            InvalidRows = analysis.Snapshot.Summary.InvalidRows,
-            NormalizedDataJson = JsonSerializer.Serialize(parsed.Data, JsonOptions),
-            PreviewJson = JsonSerializer.Serialize(analysis.Snapshot, JsonOptions),
-            CreatedAtUtc = createdAt,
-            ExpiresAtUtc = createdAt.Add(BatchLifetime)
-        };
+        var batch = duplicate ?? new ImportBatch { Id = Guid.NewGuid() };
+        batch.Module = ArticleExcelSchema.Module;
+        batch.SchemaVersion = ArticleExcelSchema.Version;
+        batch.OriginalFileName = safeFileName.Length > 255 ? safeFileName[^255..] : safeFileName;
+        batch.FileHashSha256 = fileHash;
+        batch.Status = ImportBatchStatuses.PendingReview;
+        batch.CompanyId = companyId;
+        batch.InventoryId = inventoryId;
+        batch.UserId = userId;
+        batch.TotalArticleRows = analysis.Snapshot.Summary.TotalArticles;
+        batch.TotalSeriesRows = analysis.Snapshot.Summary.TotalSeries;
+        batch.ReadyRows = analysis.Snapshot.Summary.ReadyRows;
+        batch.ReviewRows = analysis.Snapshot.Summary.ReviewRows;
+        batch.BlockedRows = analysis.Snapshot.Summary.BlockedRows;
+        batch.InvalidRows = analysis.Snapshot.Summary.InvalidRows;
+        batch.NormalizedDataJson = JsonSerializer.Serialize(parsed.Data, JsonOptions);
+        batch.PreviewJson = JsonSerializer.Serialize(analysis.Snapshot, JsonOptions);
+        batch.CreatedAtUtc = createdAt;
+        batch.ExpiresAtUtc = createdAt.Add(BatchLifetime);
 
-        db.ImportBatches.Add(batch);
+        if (duplicate is null)
+            db.ImportBatches.Add(batch);
+
         await db.SaveChangesAsync(cancellationToken);
 
-        return BuildPage(batch, analysis.Snapshot, page, pageSize, reusedExistingBatch: false);
+        return BuildPage(batch, analysis.Snapshot, page, pageSize, reusedExistingBatch: duplicate is not null);
     }
 
     public async Task<ArticleImportPreviewPage?> GetPreviewAsync(
@@ -679,7 +671,7 @@ public sealed class ArticleImportBatchService(
 
                 if (tracking == TrackingMode.Serialized)
                 {
-                    if (row.Stock is null || row.Stock < 1 || row.Stock > 1000 ||
+                    if (row.Stock is null || row.Stock.Value < 1 || row.Stock.Value > 1000 ||
                         decimal.Truncate(row.Stock.Value) != row.Stock.Value)
                         AddIssue(issues, "error", "invalid_serialized_stock", "stock",
                             "El stock de un artículo serializado debe ser un entero entre 1 y 1.000.", row.RowNumber);
