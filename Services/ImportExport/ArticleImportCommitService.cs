@@ -580,11 +580,16 @@ public sealed class ArticleImportCommitService(
                 if ((reference.Status is "existing" or "resolved_existing") && !reference.ResolvedId.HasValue)
                     throw UnresolvedReference(reference.ReferenceType, reference.SubmittedValue, row.RowNumber);
                 if (reference.Status == "approved_new" &&
-                    reference.ReferenceType == "category" &&
-                    (!reference.TemplateId.HasValue || reference.TemplateId.Value <= 0))
-                    throw new ArticleImportValidationException(
-                        "category_template_required",
-                        $"La categoría nueva de la fila {row.RowNumber} no tiene una categoría modelo seleccionada.");
+                    reference.ReferenceType == "category")
+                {
+                    var hasTemplate = reference.TemplateId is > 0;
+                    var canCreateFromScratch = reference.CategoryCreationMode == "scratch" &&
+                        IsSupportedTrackingMode(reference.TrackingMode);
+                    if (!hasTemplate && !canCreateFromScratch)
+                        throw new ArticleImportValidationException(
+                            "category_configuration_required",
+                            $"La categoría nueva de la fila {row.RowNumber} no tiene una plantilla válida ni una configuración inferida.");
+                }
             }
         }
     }
@@ -601,6 +606,7 @@ public sealed class ArticleImportCommitService(
     {
         var byPath = new Dictionary<string, CategoryPlan>(StringComparer.Ordinal);
         var byRow = new Dictionary<int, CategoryPlan>();
+        var rootsByKey = new Dictionary<string, Category>(StringComparer.Ordinal);
 
         foreach (var row in data.Articles)
         {
@@ -643,120 +649,242 @@ public sealed class ArticleImportCommitService(
 
             var segments = (reference.SubmittedValue ?? string.Empty)
                 .Split('/', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-            if (segments.Length != 2)
+
+            string rootName;
+            string childName;
+            if (segments.Length == 1)
+            {
+                rootName = "General";
+                childName = segments[0];
+            }
+            else if (segments.Length == 2)
+            {
+                rootName = segments[0];
+                childName = segments[1];
+            }
+            else
+            {
                 throw new ArticleImportValidationException(
                     "unsupported_category_depth",
-                    $"La categoría «{reference.SubmittedValue}» debe tener el formato «Categoría raíz / Subcategoría». La importación solo crea subcategorías dentro de una raíz existente.");
+                    $"La categoría «{reference.SubmittedValue}» debe tener un solo nombre o la ruta «Categoría raíz / Subcategoría». No se admiten más de dos niveles.");
+            }
+
+            if (rootName.Length == 0 || rootName.Length > 255 ||
+                childName.Length == 0 || childName.Length > 255)
+                throw new ArticleImportValidationException(
+                    "invalid_category_name",
+                    $"La ruta de categoría de la fila {row.RowNumber} contiene un nombre vacío o demasiado largo.");
 
             var pathKey = CatalogNames.Key(reference.SubmittedValue);
+            var categoryCreationMode = reference.TemplateId.HasValue ? "template" : reference.CategoryCreationMode;
+            var isScratch = categoryCreationMode == "scratch";
+            var plannedTrackingMode = isScratch
+                ? reference.TrackingMode
+                : null;
+            var plannedReturnable = isScratch && reference.IsReturnable == true;
+
             if (byPath.TryGetValue(pathKey, out var repeatedPlan))
             {
-                if (repeatedPlan.TemplateId != reference.TemplateId)
+                if (repeatedPlan.TemplateId != reference.TemplateId ||
+                    repeatedPlan.CategoryCreationMode != categoryCreationMode ||
+                    repeatedPlan.Category.TrackingMode != (isScratch ? plannedTrackingMode : repeatedPlan.Category.TrackingMode) ||
+                    (isScratch && repeatedPlan.Category.IsReturnable != plannedReturnable))
                     throw new ArticleImportValidationException(
-                        "category_template_mismatch",
-                        $"La categoría «{reference.SubmittedValue}» tiene distintas plantillas seleccionadas en el mismo lote.");
+                        "category_configuration_mismatch",
+                        $"La categoría «{reference.SubmittedValue}» tiene configuraciones diferentes en distintas filas del mismo lote.");
                 byRow[row.RowNumber] = repeatedPlan;
                 continue;
             }
 
-            var rootKey = CatalogNames.Key(segments[0]);
-            var root = await db.Categories.AsNoTracking().FirstOrDefaultAsync(item =>
-                item.CompanyId == companyId &&
-                item.InventoryId == masterInventoryId &&
-                item.IsActive &&
-                item.ParentCategoryId == null &&
-                item.NameKey == rootKey,
-                cancellationToken);
+            var rootKey = CatalogNames.Key(rootName);
+            if (!rootsByKey.TryGetValue(rootKey, out var root))
+            {
+                root = await db.Categories.AsNoTracking().FirstOrDefaultAsync(item =>
+                    item.CompanyId == companyId &&
+                    item.InventoryId == masterInventoryId &&
+                    item.IsActive &&
+                    item.ParentCategoryId == null &&
+                    item.NameKey == rootKey,
+                    cancellationToken);
 
-            if (root is null)
-                throw new ArticleImportValidationException(
-                    "category_root_not_found",
-                    $"La categoría raíz «{segments[0]}» no existe activa en el catálogo maestro.");
+                if (root is null)
+                {
+                    root = new Category
+                    {
+                        InventoryId = masterInventoryId,
+                        ParentCategoryId = null,
+                        TrackingMode = null,
+                        NamingMethod = null,
+                        Name = rootName,
+                        NameKey = rootKey,
+                        IsReturnable = false,
+                        CreationDate = now,
+                        CreationUser = username,
+                        IsActive = true,
+                        CompanyId = companyId
+                    };
+                }
 
-            var childName = segments[1].Trim();
+                rootsByKey[rootKey] = root;
+            }
+
             var childKey = CatalogNames.Key(childName);
-            if (childName.Length == 0 || childName.Length > 255)
-                throw new ArticleImportValidationException(
-                    "invalid_category_name",
-                    $"El nombre de la subcategoría de la fila {row.RowNumber} no es válido.");
-
-            var existingChild = await db.Categories.AsNoTracking().FirstOrDefaultAsync(item =>
-                item.CompanyId == companyId &&
-                item.InventoryId == masterInventoryId &&
-                item.ParentCategoryId == root.Id &&
-                item.IsActive &&
-                item.NameKey == childKey,
-                cancellationToken);
+            var existingChild = root.Id > 0
+                ? await db.Categories.AsNoTracking().FirstOrDefaultAsync(item =>
+                    item.CompanyId == companyId &&
+                    item.InventoryId == masterInventoryId &&
+                    item.ParentCategoryId == root.Id &&
+                    item.IsActive &&
+                    item.NameKey == childKey,
+                    cancellationToken)
+                : null;
 
             if (existingChild is not null)
             {
+                if (isScratch &&
+                    (ParseTrackingMode(existingChild.TrackingMode) != ParseTrackingMode(reference.TrackingMode) ||
+                     existingChild.IsReturnable != plannedReturnable ||
+                     !string.Equals(existingChild.NamingMethod, "Nombre", StringComparison.Ordinal)))
+                    throw new ArticleImportValidationException(
+                        "category_created_since_preview",
+                        $"La categoría «{reference.SubmittedValue}» se creó mientras revisabas el lote, pero su configuración es diferente. Actualiza la vista previa.");
+
                 var existingUnits = await db.CategoryMeasurementUnits.AsNoTracking()
                     .Where(link => link.CategoryId == existingChild.Id && link.CompanyId == companyId)
                     .Select(link => link.MeasurementUnitId)
                     .ToListAsync(cancellationToken);
 
                 var existingPlan = new CategoryPlan(
-                    existingChild, false, reference.SubmittedValue, existingUnits.ToHashSet(), reference.TemplateId);
+                    existingChild, false, reference.SubmittedValue, existingUnits.ToHashSet());
                 byPath[pathKey] = existingPlan;
                 byRow[row.RowNumber] = existingPlan;
                 continue;
             }
 
-            var templateId = reference.TemplateId!.Value;
-            var templatePool = reference.TemplateCandidates ?? reference.Candidates;
-            if (templatePool?.All(candidate => candidate.Id != templateId) != false)
-                throw new ArticleImportValidationException(
-                    "category_template_not_allowed",
-                    $"La categoría modelo seleccionada para «{reference.SubmittedValue}» ya no forma parte de las opciones de este lote.");
+            Category newCategory;
+            HashSet<int> unitIds;
+            int? templateId = null;
 
-            var template = await db.Categories.AsNoTracking().FirstOrDefaultAsync(item =>
-                item.Id == templateId &&
-                item.CompanyId == companyId &&
-                item.InventoryId == masterInventoryId &&
-                item.ParentCategoryId.HasValue &&
-                item.IsActive,
-                cancellationToken);
-
-            if (template is null)
-                throw new ArticleImportValidationException(
-                    "category_template_not_available",
-                    $"La categoría modelo de «{reference.SubmittedValue}» ya no está disponible en el catálogo maestro.");
-
-            var unitIds = await db.CategoryMeasurementUnits.AsNoTracking()
-                .Where(link => link.CategoryId == template.Id && link.CompanyId == companyId)
-                .Select(link => link.MeasurementUnitId)
-                .ToListAsync(cancellationToken);
-
-            var newCategory = new Category
+            if (!isScratch)
             {
-                InventoryId = masterInventoryId,
-                ParentCategoryId = root.Id,
-                TrackingMode = template.TrackingMode,
-                NamingMethod = template.NamingMethod,
-                Name = childName,
-                Description = template.Description,
-                NameKey = childKey,
-                IsReturnable = template.IsReturnable,
-                CreationDate = now,
-                CreationUser = username,
-                IsActive = true,
-                CompanyId = companyId,
-                Label1 = template.Label1,
-                IsUnique1 = template.IsUnique1,
-                Label2 = template.Label2,
-                IsUnique2 = template.IsUnique2,
-                Label3 = template.Label3,
-                IsUnique3 = template.IsUnique3,
-                Label4 = template.Label4,
-                IsUnique4 = template.IsUnique4,
-                Label5 = template.Label5,
-                IsUnique5 = template.IsUnique5,
-                Label6 = template.Label6,
-                IsUnique6 = template.IsUnique6
-            };
+                if (!reference.TemplateId.HasValue || reference.TemplateId.Value <= 0)
+                    throw new ArticleImportValidationException(
+                        "category_configuration_required",
+                        $"La categoría «{reference.SubmittedValue}» no tiene una categoría modelo seleccionada.");
+
+                var templatePool = reference.TemplateCandidates ?? reference.Candidates;
+                if (templatePool?.All(candidate => candidate.Id != reference.TemplateId.Value) != false)
+                    throw new ArticleImportValidationException(
+                        "category_template_not_allowed",
+                        $"La categoría modelo seleccionada para «{reference.SubmittedValue}» ya no forma parte de las opciones de este lote.");
+
+                var template = await db.Categories.AsNoTracking().FirstOrDefaultAsync(item =>
+                    item.Id == reference.TemplateId.Value &&
+                    item.CompanyId == companyId &&
+                    item.InventoryId == masterInventoryId &&
+                    item.ParentCategoryId.HasValue &&
+                    item.IsActive,
+                    cancellationToken);
+
+                if (template is null)
+                    throw new ArticleImportValidationException(
+                        "category_template_not_available",
+                        $"La categoría modelo de «{reference.SubmittedValue}» ya no está disponible en el catálogo maestro.");
+
+                unitIds = (await db.CategoryMeasurementUnits.AsNoTracking()
+                    .Where(link => link.CategoryId == template.Id && link.CompanyId == companyId)
+                    .Select(link => link.MeasurementUnitId)
+                    .ToListAsync(cancellationToken)).ToHashSet();
+
+                templateId = template.Id;
+                newCategory = new Category
+                {
+                    InventoryId = masterInventoryId,
+                    ParentCategoryId = root.Id > 0 ? root.Id : null,
+                    TrackingMode = template.TrackingMode,
+                    NamingMethod = template.NamingMethod,
+                    Name = childName,
+                    Description = template.Description,
+                    NameKey = childKey,
+                    IsReturnable = template.IsReturnable,
+                    CreationDate = now,
+                    CreationUser = username,
+                    IsActive = true,
+                    CompanyId = companyId,
+                    Label1 = template.Label1,
+                    IsUnique1 = template.IsUnique1,
+                    Label2 = template.Label2,
+                    IsUnique2 = template.IsUnique2,
+                    Label3 = template.Label3,
+                    IsUnique3 = template.IsUnique3,
+                    Label4 = template.Label4,
+                    IsUnique4 = template.IsUnique4,
+                    Label5 = template.Label5,
+                    IsUnique5 = template.IsUnique5,
+                    Label6 = template.Label6,
+                    IsUnique6 = template.IsUnique6
+                };
+            }
+            else
+            {
+                if (!IsSupportedTrackingMode(reference.TrackingMode))
+                    throw new ArticleImportValidationException(
+                        "category_tracking_not_inferable",
+                        $"No se pudo deducir el seguimiento de «{reference.SubmittedValue}». Actualiza la vista previa.");
+
+                unitIds = [];
+                foreach (var matchingRow in data.Articles.Where(item =>
+                             CatalogNames.Key(item.CategoryPath) == pathKey))
+                {
+                    var matchingPreview = FindPreviewRow(snapshot, matchingRow.RowNumber);
+                    var acquisition = FindReference(matchingPreview, "acquisitionUnit", matchingRow.AcquisitionUnit);
+                    var sale = FindReference(matchingPreview, "saleUnit", matchingRow.SaleUnit);
+                    if (!IsExisting(acquisition) || !IsExisting(sale))
+                        throw new ArticleImportValidationException(
+                            "category_units_unresolved",
+                            $"Las unidades de «{reference.SubmittedValue}» deben existir en el catálogo global.");
+                    unitIds.Add(acquisition.ResolvedId!.Value);
+                    unitIds.Add(sale.ResolvedId!.Value);
+                }
+
+                newCategory = new Category
+                {
+                    InventoryId = masterInventoryId,
+                    ParentCategoryId = root.Id > 0 ? root.Id : null,
+                    TrackingMode = ((int)ParseTrackingMode(reference.TrackingMode)).ToString(),
+                    NamingMethod = "Nombre",
+                    Name = childName,
+                    Description = null,
+                    NameKey = childKey,
+                    IsReturnable = reference.IsReturnable ?? false,
+                    CreationDate = now,
+                    CreationUser = username,
+                    IsActive = true,
+                    CompanyId = companyId,
+                    Label1 = null,
+                    IsUnique1 = false,
+                    Label2 = null,
+                    IsUnique2 = false,
+                    Label3 = null,
+                    IsUnique3 = false,
+                    Label4 = null,
+                    IsUnique4 = false,
+                    Label5 = null,
+                    IsUnique5 = false,
+                    Label6 = null,
+                    IsUnique6 = false
+                };
+            }
 
             var plan = new CategoryPlan(
-                newCategory, true, reference.SubmittedValue, unitIds.ToHashSet(), templateId);
+                newCategory,
+                true,
+                reference.SubmittedValue,
+                unitIds,
+                templateId,
+                root,
+                isScratch,
+                categoryCreationMode);
             byPath[pathKey] = plan;
             byRow[row.RowNumber] = plan;
         }
