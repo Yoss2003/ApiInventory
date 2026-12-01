@@ -306,6 +306,9 @@ public sealed class ArticleImportCommitService(
             foreach (var parameter in plannedParameters.Values.Where(item => item.Id == 0))
                 db.Parameters.Add(parameter);
 
+            var createdBrandsCount = plannedBrands.Values.Count(item => item.Id == 0);
+            var createdParametersCount = plannedParameters.Values.Count(item => item.Id == 0);
+
             if (categoryUnitLinks.Count > 0 ||
                 plannedBrands.Values.Any(item => item.Id == 0) ||
                 plannedParameters.Values.Any(item => item.Id == 0))
@@ -318,7 +321,7 @@ public sealed class ArticleImportCommitService(
                 var category = categoryPlansByRow[row.RowNumber].Category;
                 var brandReference = FindReference(previewRow, "brand", row.BrandName);
                 var brandId = ResolveBrandId(
-                    brandReference, category, row.BrandName, brands, plannedBrands);
+                    brandReference, category, row.BrandName, row.RowNumber, brands, plannedBrands);
                 var supplierId = row.SupplierRuc is null
                     ? null
                     : FindReference(previewRow, "supplier", row.SupplierRuc).ResolvedId;
@@ -435,9 +438,8 @@ public sealed class ArticleImportCommitService(
                 importedArticles.Count,
                 importedArticles.Sum(article => article.Details.Count),
                 newCategoryPlans.Count,
-                plannedBrands.Values.Count(item => item.Id > 0 &&
-                    !brandsById.ContainsKey(item.Id)) + plannedBrands.Values.Count(item => item.Id == 0),
-                plannedParameters.Values.Count(item => item.Id == 0),
+                createdBrandsCount,
+                createdParametersCount,
                 committedArticles,
                 WasAlreadyCommitted: false);
 
@@ -546,7 +548,8 @@ public sealed class ArticleImportCommitService(
         ArticleImportBatchSnapshot snapshot)
     {
         if (data.Articles.Count == 0 || data.Articles.Count != snapshot.Rows.Count ||
-            snapshot.Summary.TotalArticles != data.Articles.Count)
+            snapshot.Summary.TotalArticles != data.Articles.Count ||
+            snapshot.Summary.TotalSeries != data.Series.Count)
             throw new ArticleImportValidationException(
                 "batch_data_mismatch",
                 "La cantidad de artículos del lote no coincide con su vista previa. Vuelve a cargar el archivo.");
@@ -700,6 +703,11 @@ public sealed class ArticleImportCommitService(
             }
 
             var templateId = reference.TemplateId!.Value;
+            if (reference.Candidates?.All(candidate => candidate.Id != templateId) != false)
+                throw new ArticleImportValidationException(
+                    "category_template_not_allowed",
+                    $"La categoría modelo seleccionada para «{reference.SubmittedValue}» ya no forma parte de las opciones de este lote.");
+
             var template = await db.Categories.AsNoTracking().FirstOrDefaultAsync(item =>
                 item.Id == templateId &&
                 item.CompanyId == companyId &&
@@ -783,6 +791,11 @@ public sealed class ArticleImportCommitService(
 
         if (!IsApprovedNew(reference))
             throw UnresolvedReference(referenceType, submittedValue, row.RowNumber);
+
+        if (masterInventoryId <= 0)
+            throw new ArticleImportValidationException(
+                "master_inventory_missing",
+                "No existe un inventario maestro activo para crear el parámetro.");
 
         if (IsSecretParameter(expectedType, submittedValue))
             throw new ArticleImportValidationException(
@@ -920,6 +933,7 @@ public sealed class ArticleImportCommitService(
         ArticleImportReferencePreview reference,
         Category category,
         string? submittedValue,
+        int rowNumber,
         IReadOnlyCollection<Brand> existingBrands,
         IReadOnlyDictionary<string, Brand> createdBrands)
     {
@@ -935,7 +949,7 @@ public sealed class ArticleImportCommitService(
         if (createdBrands.TryGetValue(key, out var created))
             return created.Id;
 
-        throw UnresolvedReference("brand", submittedValue, 0);
+        throw UnresolvedReference("brand", submittedValue, rowNumber);
     }
 
     private static ArticleImportPreviewRow FindPreviewRow(
