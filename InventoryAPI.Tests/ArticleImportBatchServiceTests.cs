@@ -365,6 +365,271 @@ public sealed class ArticleImportBatchServiceTests
                          reference.SubmittedValue == "Bueno");
     }
 
+    [Fact]
+    public async Task CommitAsync_CreatesSerializedArticlesAndOpeningHistory_AndIsIdempotent()
+    {
+        await using var db = CreateDatabase();
+        await SeedAsync(db);
+        var preview = await UploadAsync(CreateService(db), CreateWorkbook());
+        Assert.NotNull(preview);
+        Assert.Equal("ready", Assert.Single(preview.Articles).Status);
+
+        var commitService = CreateCommitService(db);
+        var first = await commitService.CommitAsync(
+            preview.BatchId, companyId: 5, userId: 7,
+            isDeveloper: false, canManageMasterCatalog: false);
+
+        Assert.NotNull(first);
+        Assert.False(first.WasAlreadyCommitted);
+        Assert.Equal(1, first.CreatedArticles);
+        Assert.Equal(2, first.CreatedSeries);
+        Assert.Equal(0, first.CreatedCategories);
+        Assert.Equal(0, first.CreatedBrands);
+        Assert.Equal(0, first.CreatedParameters);
+        Assert.Equal("ART-001", Assert.Single(first.Articles).Code);
+
+        var article = await db.Articles.SingleAsync();
+        Assert.Equal(TrackingMode.Serialized, article.Tracking);
+        Assert.Equal(2m, article.Stock);
+        Assert.Equal(101, article.CategoryId);
+        Assert.Equal(200, article.BrandId);
+        Assert.Equal(2, await db.Set<ArticleDetails>().CountAsync());
+        Assert.Equal(1, await db.Movements.CountAsync());
+        Assert.Equal(1, await db.HistoryLogs.CountAsync());
+
+        var movement = await db.Movements.SingleAsync();
+        Assert.Equal(article.Id, movement.ArticleId);
+        Assert.Equal(2m, movement.Amount);
+        Assert.Equal(1, movement.ActionId);
+
+        var batch = await db.ImportBatches.SingleAsync();
+        Assert.Equal(ImportBatchStatuses.Committed, batch.Status);
+        Assert.NotNull(batch.CommittedAtUtc);
+        Assert.False(string.IsNullOrWhiteSpace(batch.CommitResultJson));
+
+        var replay = await commitService.CommitAsync(
+            preview.BatchId, companyId: 5, userId: 7,
+            isDeveloper: false, canManageMasterCatalog: false);
+
+        Assert.NotNull(replay);
+        Assert.True(replay.WasAlreadyCommitted);
+        Assert.Equal(first.Articles, replay.Articles);
+        Assert.Equal(1, await db.Articles.CountAsync());
+        Assert.Equal(2, await db.Set<ArticleDetails>().CountAsync());
+        Assert.Equal(1, await db.Movements.CountAsync());
+        Assert.Equal(1, await db.HistoryLogs.CountAsync());
+    }
+
+    [Fact]
+    public async Task CommitAsync_CreatesCategoryAndBrandFromTemplate_AndCopiesCategoryConfiguration()
+    {
+        await using var db = CreateDatabase();
+        await SeedAsync(db);
+        var template = await db.Categories.SingleAsync(category => category.Id == 101);
+        template.Label1 = "Capacidad";
+        template.IsUnique1 = false;
+        template.IsReturnable = false;
+        template.NamingMethod = "Correlativo";
+        await db.SaveChangesAsync();
+
+        var batchService = CreateService(db);
+        var preview = await UploadAsync(
+            batchService,
+            CreateWorkbook(categoryPath: "Tecnología / Pantallas"),
+            canManageMasterCatalog: true);
+        Assert.NotNull(preview);
+
+        var categoryResolution = await batchService.SaveResolutionsAsync(
+            preview.BatchId, companyId: 5, userId: 7,
+            isDeveloper: false, canManageMasterCatalog: true,
+            new SaveArticleImportResolutionsRequest(
+            [
+                new ArticleImportResolutionSelection(
+                    RowNumber: 2,
+                    ReferenceType: "category",
+                    SubmittedValue: "Tecnología / Pantallas",
+                    Action: "create_new",
+                    TemplateId: 101)
+            ]));
+        Assert.NotNull(categoryResolution);
+
+        var brandResolution = await batchService.SaveResolutionsAsync(
+            preview.BatchId, companyId: 5, userId: 7,
+            isDeveloper: false, canManageMasterCatalog: true,
+            new SaveArticleImportResolutionsRequest(
+            [
+                new ArticleImportResolutionSelection(
+                    RowNumber: 2,
+                    ReferenceType: "brand",
+                    SubmittedValue: "Acer",
+                    Action: "create_new")
+            ]));
+        Assert.NotNull(brandResolution);
+        Assert.Equal("ready", Assert.Single(brandResolution.Articles).Status);
+
+        var committed = await CreateCommitService(db).CommitAsync(
+            preview.BatchId, companyId: 5, userId: 7,
+            isDeveloper: false, canManageMasterCatalog: true);
+
+        Assert.NotNull(committed);
+        Assert.Equal(1, committed.CreatedCategories);
+        Assert.Equal(1, committed.CreatedBrands);
+        Assert.Equal(1, committed.CreatedArticles);
+
+        var category = await db.Categories.SingleAsync(item => item.Name == "Pantallas");
+        Assert.Equal(1, category.InventoryId);
+        Assert.Equal(100, category.ParentCategoryId);
+        Assert.Equal("1", category.TrackingMode);
+        Assert.Equal("Correlativo", category.NamingMethod);
+        Assert.False(category.IsReturnable);
+        Assert.Equal("Capacidad", category.Label1);
+        Assert.False(category.IsUnique1);
+        Assert.Contains(
+            await db.CategoryMeasurementUnits.ToListAsync(),
+            link => link.CategoryId == category.Id && link.MeasurementUnitId == 1);
+
+        var brand = await db.Brands.SingleAsync(item => item.Name == "Acer" && item.CategoryId == category.Id);
+        Assert.Equal(1, brand.InventoryId);
+        var article = await db.Articles.SingleAsync();
+        Assert.Equal(category.Id, article.CategoryId);
+        Assert.Equal(brand.Id, article.BrandId);
+        Assert.Equal(2, await db.Set<ArticleDetails>().CountAsync());
+    }
+
+    [Fact]
+    public async Task CommitAsync_CreatesApprovedParameterOnce_AndAssignsItToArticle()
+    {
+        await using var db = CreateDatabase();
+        await SeedAsync(db);
+        var batchService = CreateService(db);
+        var preview = await UploadAsync(
+            batchService,
+            CreateWorkbook(articleStatus: "En revisión"),
+            canManageMasterCatalog: true);
+        Assert.NotNull(preview);
+
+        var saved = await batchService.SaveResolutionsAsync(
+            preview.BatchId, companyId: 5, userId: 7,
+            isDeveloper: false, canManageMasterCatalog: true,
+            new SaveArticleImportResolutionsRequest(
+            [
+                new ArticleImportResolutionSelection(
+                    RowNumber: 2,
+                    ReferenceType: "status",
+                    SubmittedValue: "En revisión",
+                    Action: "create_new")
+            ]));
+        Assert.NotNull(saved);
+        Assert.Equal("ready", Assert.Single(saved.Articles).Status);
+
+        var result = await CreateCommitService(db).CommitAsync(
+            preview.BatchId, companyId: 5, userId: 7,
+            isDeveloper: false, canManageMasterCatalog: true);
+
+        Assert.NotNull(result);
+        Assert.Equal(1, result.CreatedParameters);
+        var parameter = await db.Parameters.SingleAsync(item => item.Name == "En revisión");
+        Assert.Equal("Estado", parameter.ParameterType);
+        Assert.Equal(1, parameter.InventoryId);
+        Assert.Equal(5, parameter.CompanyId);
+        Assert.Equal(parameter.Id, (await db.Articles.SingleAsync()).StatusId);
+    }
+
+    [Fact]
+    public async Task CommitAsync_RejectsBlockedBatchBeforeWritingAnyOperationalData()
+    {
+        await using var db = CreateDatabase();
+        await SeedAsync(db);
+        var preview = await UploadAsync(
+            CreateService(db),
+            CreateWorkbook(supplierRuc: "20999999999"));
+        Assert.NotNull(preview);
+        Assert.Equal("blocked", Assert.Single(preview.Articles).Status);
+
+        var exception = await Assert.ThrowsAsync<ArticleImportValidationException>(() =>
+            CreateCommitService(db).CommitAsync(
+                preview.BatchId, companyId: 5, userId: 7,
+                isDeveloper: false, canManageMasterCatalog: true));
+
+        Assert.Equal("batch_not_ready", exception.Code);
+        Assert.Empty(await db.Articles.ToListAsync());
+        Assert.Empty(await db.Movements.ToListAsync());
+        Assert.Empty(await db.HistoryLogs.ToListAsync());
+        Assert.Equal(2, await db.Categories.CountAsync());
+        Assert.Single(await db.Brands.ToListAsync());
+        Assert.Equal(3, await db.Parameters.CountAsync());
+        Assert.Equal(ImportBatchStatuses.PendingReview,
+            (await db.ImportBatches.SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task CommitAsync_ValidatesTemplateUnitsBeforeCreatingAnyCatalogOrArticle()
+    {
+        await using var db = CreateDatabase();
+        await SeedAsync(db);
+        db.MeasurementUnits.Add(new MeasurementUnit
+        {
+            UnitName = "Caja",
+            Abbreviation = "CJ"
+        });
+        await db.SaveChangesAsync();
+
+        var batchService = CreateService(db);
+        var preview = await UploadAsync(
+            batchService,
+            CreateWorkbook(
+                categoryPath: "Tecnología / Pantallas",
+                acquisitionUnit: "Caja",
+                saleUnit: "Caja"),
+            canManageMasterCatalog: true);
+        Assert.NotNull(preview);
+
+        var savedCategory = await batchService.SaveResolutionsAsync(
+            preview.BatchId, companyId: 5, userId: 7,
+            isDeveloper: false, canManageMasterCatalog: true,
+            new SaveArticleImportResolutionsRequest(
+            [
+                new ArticleImportResolutionSelection(
+                    RowNumber: 2,
+                    ReferenceType: "category",
+                    SubmittedValue: "Tecnología / Pantallas",
+                    Action: "create_new",
+                    TemplateId: 101)
+            ]));
+        Assert.NotNull(savedCategory);
+
+        var savedBrand = await batchService.SaveResolutionsAsync(
+            preview.BatchId, companyId: 5, userId: 7,
+            isDeveloper: false, canManageMasterCatalog: true,
+            new SaveArticleImportResolutionsRequest(
+            [
+                new ArticleImportResolutionSelection(
+                    RowNumber: 2,
+                    ReferenceType: "brand",
+                    SubmittedValue: "Acer",
+                    Action: "create_new")
+            ]));
+        Assert.NotNull(savedBrand);
+        Assert.Equal("ready", Assert.Single(savedBrand.Articles).Status);
+
+        var exception = await Assert.ThrowsAsync<ArticleImportValidationException>(() =>
+            CreateCommitService(db).CommitAsync(
+                preview.BatchId, companyId: 5, userId: 7,
+                isDeveloper: false, canManageMasterCatalog: true));
+
+        Assert.Equal("unit_not_allowed_for_category", exception.Code);
+        Assert.Equal(2, await db.Categories.CountAsync());
+        Assert.Single(await db.Brands.ToListAsync());
+        Assert.Empty(await db.Articles.ToListAsync());
+        Assert.Empty(await db.Movements.ToListAsync());
+        Assert.Empty(await db.HistoryLogs.ToListAsync());
+        Assert.Equal(ImportBatchStatuses.PendingReview,
+            (await db.ImportBatches.SingleAsync()).Status);
+    }
+
+    private static ArticleImportCommitService CreateCommitService(AppDbContext db) =>
+        new(db, new InventoryScopeService(db), new InventoryAPI.Repositories.PessimisticLockRepository(db));
+
     private static ArticleImportBatchService CreateService(AppDbContext db) =>
         new(db, new InventoryScopeService(db));
 
@@ -482,7 +747,11 @@ public sealed class ArticleImportBatchServiceTests
     private static byte[] CreateWorkbook(
         string supplierRuc = "20123456789",
         string categoryPath = "Tecnología / Equipos",
-        bool changeHeader = false)
+        bool changeHeader = false,
+        string articleStatus = "Bueno",
+        string seriesStatus = "Bueno",
+        string acquisitionUnit = "Unidad",
+        string saleUnit = "Unidad")
     {
         var builder = new ExcelWorkbookBuilder();
         using var workbook = builder.CreateWorkbook(new ExcelWorkbookDefinition(
@@ -508,13 +777,13 @@ public sealed class ArticleImportBatchServiceTests
         SetText(articles, 2, 5, categoryPath);
         SetText(articles, 2, 6, "Acer");
         articles.Cell(2, 8).SetValue(2);
-        SetText(articles, 2, 9, "Unidad");
-        SetText(articles, 2, 10, "Unidad");
+        SetText(articles, 2, 9, acquisitionUnit);
+        SetText(articles, 2, 10, saleUnit);
         articles.Cell(2, 11).SetValue(1);
         SetText(articles, 2, 13, "S/.");
         SetText(articles, 2, 15, "S/.");
         SetText(articles, 2, 16, supplierRuc);
-        SetText(articles, 2, 17, "Bueno");
+        SetText(articles, 2, 17, articleStatus);
         SetText(articles, 2, 18, "Nuevo");
         SetText(articles, 2, 19, "Almacén");
         SetText(articles, 2, 31, "Serializado");
@@ -527,13 +796,13 @@ public sealed class ArticleImportBatchServiceTests
         SetText(series, 2, 2, "000012345678");
         SetText(series, 2, 3, "16 GB");
         SetText(series, 2, 4, "512 GB");
-        SetText(series, 2, 9, "Bueno");
+        SetText(series, 2, 9, seriesStatus);
 
         SetText(series, 3, 1, "ART-001");
         SetText(series, 3, 2, "000012345679");
         SetText(series, 3, 3, "16 GB");
         SetText(series, 3, 4, "512 GB");
-        SetText(series, 3, 9, "Bueno");
+        SetText(series, 3, 9, seriesStatus);
 
         return builder.Save(workbook);
     }
