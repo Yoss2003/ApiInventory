@@ -11,61 +11,6 @@ public sealed class ArticlesController(
     IArticleService articleService,
     IArticleExcelService articleExcelService) : BaseApiController
 {
-    private static Article MapToEntity(ArticleWriteDto dto, int id = 0) => new()
-    {
-        Id = id,
-        InventoryId = dto.InventoryId,
-        CategoryId = dto.CategoryId,
-        BrandId = dto.BrandId,
-        Code = dto.Code,
-        Barcode = dto.Barcode,
-        Name = dto.Name,
-        Model = dto.Model,
-        SerialNumber = dto.SerialNumber,
-        Tracking = dto.Tracking,
-        Presentation = dto.Presentation,
-        LocationId = dto.LocationId,
-        StatusId = dto.StatusId,
-        ConditionId = dto.ConditionId,
-        Stock = dto.Stock,
-        MeasurementUnit = dto.MeasurementUnit,
-        AcquisitionUnit = dto.AcquisitionUnit,
-        SaleUnit = dto.SaleUnit,
-        ConversionFactor = dto.ConversionFactor,
-        AcquisitionPrice = dto.AcquisitionPrice,
-        AcquisitionCurrency = dto.AcquisitionCurrency,
-        SalePrice = dto.SalePrice,
-        SaleCurrency = dto.SaleCurrency,
-        SupplierId = dto.SupplierId,
-        CurrentEmployeeId = dto.CurrentEmployeeId,
-        PreviousEmployeeId = dto.PreviousEmployeeId,
-        FixedAsset = dto.FixedAsset,
-        UsefulLifeMonths = dto.UsefulLifeMonths,
-        WarrantyEndDate = dto.WarrantyEndDate,
-        AcquisitionDate = dto.AcquisitionDate,
-        DepartureDate = dto.DepartureDate,
-        DecommissionDate = dto.DecommissionDate,
-        ActionId = dto.ActionId,
-        Characteristics = dto.Characteristics,
-        Observation = dto.Observation,
-        MainPhotoPath = dto.MainPhotoPath,
-        MainVoucherPath = dto.MainVoucherPath
-    };
-
-    private static ArticleDetails MapDetailToEntity(ArticleDetailWriteDto dto, int id = 0) => new()
-    {
-        Id = id,
-        ArticleId = dto.ArticleId,
-        SerialNumber = dto.SerialNumber,
-        Attr1 = dto.Attr1,
-        Attr2 = dto.Attr2,
-        Attr3 = dto.Attr3,
-        Attr4 = dto.Attr4,
-        Attr5 = dto.Attr5,
-        Attr6 = dto.Attr6,
-        StatusId = dto.StatusId
-    };
-
     [HttpGet]
     public async Task<IActionResult> GetArticles()
     {
@@ -115,7 +60,7 @@ public sealed class ArticlesController(
         if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
         if (!ModelState.IsValid) return BadRequest(ModelState);
 
-        var article = MapToEntity(dto);
+        var article = ArticleWriteMapper.ToEntity(dto);
         var result = await articleService.CreateArticleAsync(article, companyId, userId, EsDesarrollador);
         if (result.Status == ServiceStatus.Created && result.Payload is Article created)
             return CreatedAtAction(nameof(GetArticle), new { id = created.Id }, created);
@@ -129,7 +74,7 @@ public sealed class ArticlesController(
         if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
         if (!ModelState.IsValid) return BadRequest(ModelState);
 
-        var update = MapToEntity(dto, id);
+        var update = ArticleWriteMapper.ToEntity(dto, id);
         return FromServiceResult(await articleService.UpdateArticleAsync(id, update, companyId, userId, EsDesarrollador));
     }
 
@@ -161,7 +106,7 @@ public sealed class ArticlesController(
         if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
         if (!ModelState.IsValid) return BadRequest(ModelState);
 
-        var detail = MapDetailToEntity(dto);
+        var detail = ArticleWriteMapper.ToDetailEntity(dto);
         return FromServiceResult(await articleService.AddDetailAuthorizedAsync(detail, companyId, userId, EsDesarrollador));
     }
 
@@ -171,7 +116,7 @@ public sealed class ArticlesController(
         if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
         if (!ModelState.IsValid) return BadRequest(ModelState);
 
-        var detail = MapDetailToEntity(dto, id);
+        var detail = ArticleWriteMapper.ToDetailEntity(dto, id);
         return FromServiceResult(await articleService.UpdateDetailAuthorizedAsync(id, detail, companyId, userId, EsDesarrollador));
     }
 
