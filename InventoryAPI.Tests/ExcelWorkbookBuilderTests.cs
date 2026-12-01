@@ -71,6 +71,7 @@ public sealed class ExcelWorkbookBuilderTests
         Assert.True(validation.InCellDropdown);
         Assert.True(validation.IgnoreBlanks);
         Assert.True(validation.ShowErrorMessage);
+        Assert.Equal(XLErrorStyle.Warning, validation.ErrorStyle);
     }
 
     [Fact]

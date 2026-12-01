@@ -2,11 +2,14 @@ using InventoryAPI.Models;
 using InventoryAPI.Models.DTO;
 using InventoryAPI.Services;
 using InventoryAPI.Services.IServices;
+using InventoryAPI.Services.ImportExport;
 using Microsoft.AspNetCore.Mvc;
 
 namespace InventoryAPI.Controllers;
 
-public sealed class ArticlesController(IArticleService articleService) : BaseApiController
+public sealed class ArticlesController(
+    IArticleService articleService,
+    IArticleExcelService articleExcelService) : BaseApiController
 {
     private static Article MapToEntity(ArticleWriteDto dto, int id = 0) => new()
     {
@@ -68,6 +71,34 @@ public sealed class ArticlesController(IArticleService articleService) : BaseApi
     {
         if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
         return Ok(await articleService.GetVisibleArticlesAsync(companyId, userId, EsDesarrollador));
+    }
+
+    [HttpGet("import-template/{inventoryId:int}")]
+    public async Task<IActionResult> DownloadImportTemplate(
+        int inventoryId,
+        CancellationToken cancellationToken)
+    {
+        if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
+
+        var file = await articleExcelService.CreateImportTemplateAsync(
+            inventoryId, companyId, userId, EsDesarrollador, cancellationToken);
+        return file is null
+            ? Forbid()
+            : File(file.Content, ArticleExcelFile.ContentType, file.FileName);
+    }
+
+    [HttpGet("export/{inventoryId:int}")]
+    public async Task<IActionResult> ExportArticles(
+        int inventoryId,
+        CancellationToken cancellationToken)
+    {
+        if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
+
+        var file = await articleExcelService.ExportArticlesAsync(
+            inventoryId, companyId, userId, EsDesarrollador, cancellationToken);
+        return file is null
+            ? Forbid()
+            : File(file.Content, ArticleExcelFile.ContentType, file.FileName);
     }
 
     [HttpGet("{id:int}")]
