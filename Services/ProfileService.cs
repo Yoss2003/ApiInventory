@@ -17,8 +17,6 @@ namespace InventoryAPI.Services
             p.LanguageId,
             p.ThemeId,
             p.NotificationId,
-            p.DateFormatId,
-            p.TimeZoneId,
             p.ApplyLateFee,
             p.LateFeePercentage,
             p.GraceDays,
@@ -75,13 +73,11 @@ namespace InventoryAPI.Services
                 .FirstOrDefaultAsync(item => item.UserId == userId && item.CompanyId == companyId);
 
             return preferences is null
-                ? new UserPreferencesDto(null, null, null, null, null, true, false)
+                ? new UserPreferencesDto(null, null, null, true, false)
                 : new UserPreferencesDto(
                     preferences.LanguageId,
                     preferences.ThemeId,
                     preferences.NotificationId,
-                    preferences.DateFormatId,
-                    preferences.TimeZoneId,
                     preferences.ShowThumbnails,
                     preferences.CompactView);
         }
@@ -121,16 +117,6 @@ namespace InventoryAPI.Services
                     .AnyAsync(item => item.Id == dto.NotificationId.Value && item.CompanyId == companyId))
                 return ServiceResult.BadRequest("El canal de notificación no pertenece a la empresa actual.");
 
-            if (dto.DateFormatId.HasValue &&
-                !await _workFlow.Repository<DateFormat>().Query()
-                    .AnyAsync(item => item.Id == dto.DateFormatId.Value))
-                return ServiceResult.BadRequest("El formato de fecha seleccionado no existe.");
-
-            if (dto.TimeZoneId.HasValue &&
-                !await _workFlow.Repository<TimeZoneItem>().Query()
-                    .AnyAsync(item => item.Id == dto.TimeZoneId.Value))
-                return ServiceResult.BadRequest("La zona horaria seleccionada no existe.");
-
             var preferencesRepository = _workFlow.Repository<UserPreference>();
             var preferences = await preferencesRepository.Query(asNoTracking: false)
                 .FirstOrDefaultAsync(item => item.UserId == userId && item.CompanyId == companyId);
@@ -151,8 +137,6 @@ namespace InventoryAPI.Services
             preferences.LanguageId = dto.LanguageId;
             preferences.ThemeId = dto.ThemeId;
             preferences.NotificationId = dto.NotificationId;
-            preferences.DateFormatId = dto.DateFormatId;
-            preferences.TimeZoneId = dto.TimeZoneId;
             preferences.ShowThumbnails = dto.ShowThumbnails.Value;
             preferences.CompactView = dto.CompactView.Value;
 
@@ -172,8 +156,6 @@ namespace InventoryAPI.Services
                 LanguageId = dto.LanguageId,
                 ThemeId = dto.ThemeId,
                 NotificationId = dto.NotificationId,
-                DateFormatId = dto.DateFormatId,
-                TimeZoneId = dto.TimeZoneId,
                 ApplyLateFee = dto.ApplyLateFee,
                 LateFeePercentage = dto.LateFeePercentage,
                 GraceDays = dto.GraceDays,
@@ -204,8 +186,6 @@ namespace InventoryAPI.Services
             existingProfile.LanguageId = dto.LanguageId;
             existingProfile.ThemeId = dto.ThemeId;
             existingProfile.NotificationId = dto.NotificationId;
-            existingProfile.DateFormatId = dto.DateFormatId;
-            existingProfile.TimeZoneId = dto.TimeZoneId;
             existingProfile.ApplyLateFee = dto.ApplyLateFee;
             existingProfile.LateFeePercentage = dto.LateFeePercentage;
             existingProfile.GraceDays = dto.GraceDays;

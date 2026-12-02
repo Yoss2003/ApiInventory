@@ -13,8 +13,6 @@ public sealed class UserPreference
     public int? LanguageId { get; set; }
     public int? ThemeId { get; set; }
     public int? NotificationId { get; set; }
-    public int? DateFormatId { get; set; }
-    public int? TimeZoneId { get; set; }
 
     public bool ShowThumbnails { get; set; } = true;
     public bool CompactView { get; set; }

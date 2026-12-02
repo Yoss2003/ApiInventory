@@ -103,8 +103,6 @@ public sealed class ProfileSecurityTests
         db.Languages.Add(new Language { Id = 1, LanguageName = "Español" });
         db.Themes.Add(new Theme { Id = 2, ThemeName = "Oscuro" });
         db.Notifications.Add(new Notification { Id = 3, CompanyId = 20, NotificationName = "Correo" });
-        db.DateFormats.Add(new DateFormat { Id = 1, FormatName = "dd/MM/yyyy" });
-        db.TimeZones.Add(new TimeZoneItem { Id = 1, TimeZoneName = "America/Lima" });
         db.Profiles.Add(new Profile
         {
             Id = 5,
@@ -127,8 +125,6 @@ public sealed class ProfileSecurityTests
             LanguageId = 1,
             ThemeId = 2,
             NotificationId = 3,
-            DateFormatId = 1,
-            TimeZoneId = 1,
             ShowThumbnails = true,
             CompactView = false
         });
@@ -138,8 +134,6 @@ public sealed class ProfileSecurityTests
         Assert.Equal(1, saved.LanguageId);
         Assert.Equal(2, saved.ThemeId);
         Assert.Equal(3, saved.NotificationId);
-        Assert.Equal(1, saved.DateFormatId);
-        Assert.Equal(1, saved.TimeZoneId);
         Assert.True(saved.ShowThumbnails);
         Assert.False(saved.CompactView);
 
@@ -194,6 +188,10 @@ public sealed class ProfileSecurityTests
         Assert.NotNull(preferences);
         Assert.Null(preferences.LanguageId);
         Assert.Null(preferences.ThemeId);
+        Assert.Null(typeof(UserPreferencesDto).GetProperty("DateFormatId"));
+        Assert.Null(typeof(UserPreferencesDto).GetProperty("TimeZoneId"));
+        Assert.Null(typeof(UserPreferencesWriteDto).GetProperty("DateFormatId"));
+        Assert.Null(typeof(UserPreferencesWriteDto).GetProperty("TimeZoneId"));
         Assert.True(preferences.ShowThumbnails);
         Assert.False(preferences.CompactView);
         Assert.Empty(await db.UserPreferences.ToListAsync());
@@ -212,7 +210,9 @@ public sealed class ProfileSecurityTests
             "SharedActivity",
             "UseBarcodes",
             "CalculateDevaluation",
-            "GenerateCodes"
+            "GenerateCodes",
+            "DateFormatId",
+            "TimeZoneId"
         };
 
         foreach (var field in legacyFields)

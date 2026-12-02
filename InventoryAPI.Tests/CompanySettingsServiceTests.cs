@@ -36,6 +36,8 @@ public sealed class CompanySettingsServiceTests
             ApplyLateFee = true,
             LateFeePercentage = 1.5f,
             GraceDays = 5,
+            DateFormatId = 1,
+            TimeZoneId = 1,
             SmtpEmail = "smtp@empresa.test",
             SmtpPassword = Protector.Protect("legacy-secret"),
             SmtpApproverEmail = "approver@empresa.test",
@@ -52,6 +54,8 @@ public sealed class CompanySettingsServiceTests
         Assert.Equal("smtp@empresa.test", result.SmtpEmail);
         Assert.True(result.HasSmtpPassword);
         Assert.Equal("private-qr-path", result.QrBilletera);
+        Assert.Equal(1, result.DateFormatId);
+        Assert.Equal(1, result.TimeZoneId);
         Assert.Empty(await db.CompanySettings.ToListAsync());
         Assert.Null(typeof(CompanySettingsReadDto).GetProperty("SmtpPassword"));
 
@@ -93,11 +97,15 @@ public sealed class CompanySettingsServiceTests
     {
         await using var db = CreateContext();
         db.Companies.Add(new Company { Id = 7, BusinessName = "Empresa 7", Ruc = "20111111111" });
+        db.DateFormats.Add(new DateFormat { Id = 4, FormatName = "dd/MM/yyyy" });
+        db.TimeZones.Add(new TimeZoneItem { Id = 5, TimeZoneName = "America/Lima" });
         db.Profiles.Add(new Profile
         {
             Id = 30,
             CompanyId = 7,
             Username = "admin",
+            DateFormatId = 4,
+            TimeZoneId = 5,
             SmtpEmail = "smtp@empresa.test",
             SmtpPassword = Protector.Protect("legacy-secret")
         });
@@ -109,7 +117,9 @@ public sealed class CompanySettingsServiceTests
             SmtpEmail = "smtp@empresa.test",
             ApplyLateFee = true,
             LateFeePercentage = 2.0f,
-            GraceDays = 3
+            GraceDays = 3,
+            DateFormatId = 4,
+            TimeZoneId = 5
         });
 
         Assert.Equal(ServiceStatus.NoContent, save.Status);
@@ -118,10 +128,30 @@ public sealed class CompanySettingsServiceTests
         Assert.Equal("legacy-secret", password);
         Assert.True(saved.ApplyLateFee);
         Assert.Equal("smtp@empresa.test", saved.SmtpEmail);
+        Assert.Equal(4, saved.DateFormatId);
+        Assert.Equal(5, saved.TimeZoneId);
 
         var effective = await service.GetSmtpCredentialsAsync(7);
         Assert.NotNull(effective);
         Assert.Equal("legacy-secret", effective.Password);
+    }
+
+    [Fact]
+    public async Task SaveAsync_RejectsUnknownRegionalCatalogValues()
+    {
+        await using var db = CreateContext();
+        db.Companies.Add(new Company { Id = 7, BusinessName = "Empresa 7", Ruc = "20111111111" });
+        await db.SaveChangesAsync();
+
+        var service = CreateService(db);
+        var result = await service.SaveAsync(7, new CompanySettingsWriteDto
+        {
+            DateFormatId = 999,
+            TimeZoneId = 999
+        });
+
+        Assert.Equal(ServiceStatus.BadRequest, result.Status);
+        Assert.Empty(await db.CompanySettings.ToListAsync());
     }
 
     [Fact]
@@ -185,7 +215,9 @@ public sealed class CompanySettingsServiceTests
             GraceDays = 4,
             SmtpEmail = "current@empresa.test",
             SmtpPassword = Protector.Protect("current-secret"),
-            SmtpApproverEmail = "approver@empresa.test"
+            SmtpApproverEmail = "approver@empresa.test",
+            DateFormatId = 2,
+            TimeZoneId = 3
         });
         await db.SaveChangesAsync();
 
@@ -196,6 +228,8 @@ public sealed class CompanySettingsServiceTests
         Assert.Equal("company", result.ConfigurationSource);
         Assert.False(result.RequiresLegacyReview);
         Assert.Equal("current@empresa.test", result.SmtpEmail);
+        Assert.Equal(2, result.DateFormatId);
+        Assert.Equal(3, result.TimeZoneId);
         Assert.True(result.HasSmtpPassword);
 
         var credentials = await service.GetSmtpCredentialsAsync(7);

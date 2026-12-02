@@ -833,6 +833,12 @@ namespace InventoryAPI.Migrations
                     b.Property<int>("CompanyId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("DateFormatId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("TimeZoneId")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("GraceDays")
                         .HasColumnType("integer");
 
@@ -873,9 +879,6 @@ namespace InventoryAPI.Migrations
                     b.Property<int>("CompanyId")
                         .HasColumnType("integer");
 
-                    b.Property<int?>("DateFormatId")
-                        .HasColumnType("integer");
-
                     b.Property<int?>("LanguageId")
                         .HasColumnType("integer");
 
@@ -893,9 +896,6 @@ namespace InventoryAPI.Migrations
                         .HasDefaultValue(false);
 
                     b.Property<int?>("ThemeId")
-                        .HasColumnType("integer");
-
-                    b.Property<int?>("TimeZoneId")
                         .HasColumnType("integer");
 
                     b.Property<int>("UserId")

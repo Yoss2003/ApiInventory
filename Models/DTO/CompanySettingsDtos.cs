@@ -7,6 +7,8 @@ public sealed record CompanySettingsReadDto(
     bool ApplyLateFee,
     float? LateFeePercentage,
     int? GraceDays,
+    int? DateFormatId,
+    int? TimeZoneId,
     string? SmtpEmail,
     bool HasSmtpPassword,
     string? SmtpApproverEmail,
@@ -22,6 +24,10 @@ public sealed class CompanySettingsWriteDto
     public float? LateFeePercentage { get; set; }
 
     public int? GraceDays { get; set; }
+
+    public int? DateFormatId { get; set; }
+
+    public int? TimeZoneId { get; set; }
 
     [EmailAddress]
     [MaxLength(254)]
