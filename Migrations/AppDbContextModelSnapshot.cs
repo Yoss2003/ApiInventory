@@ -1522,6 +1522,12 @@ namespace InventoryAPI.Migrations
                     b.Property<int?>("SalesModeId")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("ShowThumbnails")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("CompactView")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("SharedActivity")
                         .HasColumnType("boolean");
 
