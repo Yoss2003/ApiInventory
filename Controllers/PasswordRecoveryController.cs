@@ -16,6 +16,20 @@ public sealed class PasswordRecoveryController(IPasswordRecoveryService recovery
     public async Task<IActionResult> RequestReset([FromBody] PasswordRecoveryRequestDto input) =>
         FromServiceResult(await recoveryService.RequestResetAsync(input));
 
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    [HttpPost("branding")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Branding([FromBody] PasswordRecoveryBrandingRequestDto input)
+    {
+        if (!ModelState.IsValid) return ValidationProblem(ModelState);
+
+        var branding = await recoveryService.GetBrandingAsync(input.Token);
+        return branding is null
+            ? NotFound(new { error = "El enlace de recuperación no es válido o ya expiró." })
+            : Ok(branding);
+    }
+
     [HttpGet("pending")]
     public async Task<IActionResult> Pending()
     {

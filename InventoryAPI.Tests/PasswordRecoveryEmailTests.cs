@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using InventoryAPI.Data;
 using InventoryAPI.Models;
 using InventoryAPI.Services;
@@ -37,6 +39,20 @@ public sealed class PasswordRecoveryEmailTests
             .AddInMemoryCollection(settings.ToDictionary(item => item.Key, item => (string?)item.Value))
             .Build();
 
+    private static PasswordRecoveryService CreateService(
+        AppDbContext db,
+        FakeEmailSender sender,
+        IConfiguration? configuration = null) =>
+        new(
+            db,
+            locks: null!,
+            configuration ?? Configuration(),
+            sender,
+            NullLogger<PasswordRecoveryService>.Instance);
+
+    private static string HashToken(string token) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
     [Fact]
     public async Task RequestReset_UsesGlobalSenderToNotifyDeveloper()
     {
@@ -50,12 +66,8 @@ public sealed class PasswordRecoveryEmailTests
         await db.SaveChangesAsync();
 
         var sender = new FakeEmailSender();
-        var service = new PasswordRecoveryService(
-            db,
-            locks: null!,
-            Configuration(("PasswordRecovery:DeveloperEmail", "dev@omnistock.test")),
-            sender,
-            NullLogger<PasswordRecoveryService>.Instance);
+        var service = CreateService(db, sender,
+            Configuration(("PasswordRecovery:DeveloperEmail", "dev@omnistock.test")));
 
         await service.RequestResetAsync(new PasswordRecoveryRequestDto(7, "employee"));
 
@@ -67,10 +79,16 @@ public sealed class PasswordRecoveryEmailTests
     }
 
     [Fact]
-    public async Task Approve_UsesGlobalSenderForSingleUseRecoveryLink()
+    public async Task Approve_UsesGlobalSenderForBrandedSingleUseRecoveryEmail()
     {
         await using var db = CreateContext();
-        db.Companies.Add(new Company { Id = 7, BusinessName = "Empresa 7", Ruc = "20111111111" });
+        db.Companies.Add(new Company
+        {
+            Id = 7,
+            BusinessName = "Empresa Roja",
+            Ruc = "20111111111",
+            PrimaryColorHex = "#C62828"
+        });
         db.Users.Add(new User
         {
             Id = 10, CompanyId = 7, RoleId = 3, Username = "employee",
@@ -80,24 +98,95 @@ public sealed class PasswordRecoveryEmailTests
         await db.SaveChangesAsync();
 
         var sender = new FakeEmailSender();
-        var service = new PasswordRecoveryService(
-            db,
-            locks: null!,
-            Configuration(("PasswordRecovery:FrontendBaseUrl", "https://app.omnistock.test")),
-            sender,
-            NullLogger<PasswordRecoveryService>.Instance);
+        var service = CreateService(db, sender,
+            Configuration(("PasswordRecovery:FrontendBaseUrl", "https://app.omnistock.test")));
 
         var result = await service.ApproveAsync(21, approverUserId: 99);
 
         Assert.Equal(ServiceStatus.Ok, result.Status);
-        Assert.Single(sender.Messages);
-        Assert.Equal("employee@example.test", sender.Messages[0].Recipient);
-        Assert.False(sender.Messages[0].IsHtml);
-        Assert.Contains("reset-password?token=", sender.Messages[0].Body);
+        var email = Assert.Single(sender.Messages);
+        Assert.Equal("employee@example.test", email.Recipient);
+        Assert.True(email.IsHtml);
+        Assert.Contains("Empresa Roja", email.Body);
+        Assert.Contains("#C62828", email.Body);
+        Assert.Contains("Crear nueva contraseña", email.Body);
+        Assert.Contains("reset-password?token=", email.Body);
         var persisted = await db.PasswordRecoveryRequests.SingleAsync(item => item.Id == 21);
         Assert.NotNull(persisted.ApprovedAt);
         Assert.NotNull(persisted.ExpiresAt);
         Assert.NotNull(persisted.TokenHash);
+    }
+
+    [Fact]
+    public async Task GetBranding_ReturnsOnlyCompanyBrandingForValidUnexpiredToken()
+    {
+        await using var db = CreateContext();
+        const string token = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+        db.Companies.Add(new Company
+        {
+            Id = 7,
+            BusinessName = "Empresa Roja",
+            Ruc = "20111111111",
+            LogoUrl = "/api/company-logos/7?v=123",
+            PrimaryColorHex = "#C62828"
+        });
+        db.Users.Add(new User
+        {
+            Id = 10, CompanyId = 7, RoleId = 3, Username = "employee",
+            Email = "employee@example.test", IsActive = true, StatusId = 1
+        });
+        db.PasswordRecoveryRequests.Add(new PasswordRecoveryRequest
+        {
+            Id = 21,
+            CompanyId = 7,
+            UserId = 10,
+            ApprovedAt = DateTime.UtcNow.AddMinutes(-1),
+            ExpiresAt = DateTime.UtcNow.AddMinutes(20),
+            TokenHash = HashToken(token)
+        });
+        await db.SaveChangesAsync();
+
+        var service = CreateService(db, new FakeEmailSender());
+
+        var branding = await service.GetBrandingAsync(token);
+
+        Assert.NotNull(branding);
+        Assert.Equal("Empresa Roja", branding.BusinessName);
+        Assert.Equal("#C62828", branding.PrimaryColorHex);
+        Assert.Equal("/api/company-logos/7?v=123", branding.LogoUrl);
+        Assert.Null(await service.GetBrandingAsync("invalid-token"));
+    }
+
+    [Fact]
+    public async Task GetBranding_DoesNotReturnBrandingForExpiredOrCompletedToken()
+    {
+        await using var db = CreateContext();
+        const string expiredToken = "1123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+        const string completedToken = "2123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+        db.Companies.Add(new Company { Id = 7, BusinessName = "Empresa 7", Ruc = "20111111111" });
+        db.Users.Add(new User
+        {
+            Id = 10, CompanyId = 7, RoleId = 3, Username = "employee",
+            Email = "employee@example.test", IsActive = true, StatusId = 1
+        });
+        db.PasswordRecoveryRequests.AddRange(
+            new PasswordRecoveryRequest
+            {
+                Id = 21, CompanyId = 7, UserId = 10, ApprovedAt = DateTime.UtcNow.AddHours(-1),
+                ExpiresAt = DateTime.UtcNow.AddMinutes(-1), TokenHash = HashToken(expiredToken)
+            },
+            new PasswordRecoveryRequest
+            {
+                Id = 22, CompanyId = 7, UserId = 10, ApprovedAt = DateTime.UtcNow.AddMinutes(-1),
+                ExpiresAt = DateTime.UtcNow.AddMinutes(20), CompletedAt = DateTime.UtcNow,
+                TokenHash = HashToken(completedToken)
+            });
+        await db.SaveChangesAsync();
+
+        var service = CreateService(db, new FakeEmailSender());
+
+        Assert.Null(await service.GetBrandingAsync(expiredToken));
+        Assert.Null(await service.GetBrandingAsync(completedToken));
     }
 
     [Fact]
@@ -114,12 +203,8 @@ public sealed class PasswordRecoveryEmailTests
         await db.SaveChangesAsync();
 
         var sender = new FakeEmailSender { Failure = new InvalidOperationException("server offline") };
-        var service = new PasswordRecoveryService(
-            db,
-            locks: null!,
-            Configuration(("PasswordRecovery:FrontendBaseUrl", "https://app.omnistock.test")),
-            sender,
-            NullLogger<PasswordRecoveryService>.Instance);
+        var service = CreateService(db, sender,
+            Configuration(("PasswordRecovery:FrontendBaseUrl", "https://app.omnistock.test")));
 
         var result = await service.ApproveAsync(21, approverUserId: 99);
 
