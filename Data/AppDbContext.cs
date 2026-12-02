@@ -120,8 +120,6 @@ namespace InventoryAPI.Data
             modelBuilder.Entity<CompanySettings>(e =>
             {
                 e.Property(x => x.ApplyLateFee).HasDefaultValue(false);
-                e.Property(x => x.SmtpEmail).HasMaxLength(254);
-                e.Property(x => x.SmtpApproverEmail).HasMaxLength(254);
                 e.HasIndex(x => x.CompanyId)
                     .IsUnique()
                     .HasDatabaseName("IX_CompanySettings_CompanyId");
