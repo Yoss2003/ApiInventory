@@ -1,44 +1,26 @@
-﻿using InventoryAPI.Data;
+using System.Security.Cryptography;
+using System.Text;
+using InventoryAPI.Data;
 using InventoryAPI.Models;
 using InventoryAPI.Repositories.IRepositories;
 using InventoryAPI.Security;
 using InventoryAPI.Services.IServices;
 using Microsoft.EntityFrameworkCore;
-using System.Net;
-using System.Net.Mail;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace InventoryAPI.Services;
 
-public sealed class PasswordRecoveryService(AppDbContext db, IPessimisticLockRepository locks, IConfiguration config) : IPasswordRecoveryService
+public sealed class PasswordRecoveryService(
+    AppDbContext db,
+    IPessimisticLockRepository locks,
+    IConfiguration config,
+    IEmailSender emailSender,
+    ILogger<PasswordRecoveryService> logger) : IPasswordRecoveryService
 {
     private static string HashToken(string token) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
-    private async Task SendEmailAsync(string to, string subject, string body)
-    {
-        var host = config["PasswordRecovery:SmtpHost"];
-        var from = config["PasswordRecovery:SenderEmail"];
-        var smtpUser = config["PasswordRecovery:SmtpUser"];
-        var smtpPass = config["PasswordRecovery:SmtpPassword"];
-        if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(from) ||
-            string.IsNullOrWhiteSpace(smtpUser) || string.IsNullOrWhiteSpace(smtpPass))
-            throw new InvalidOperationException("SMTP de recuperación no configurado.");
-
-        using var smtp = new SmtpClient(host, int.TryParse(config["PasswordRecovery:SmtpPort"], out var port) ? port : 587)
-        {
-            EnableSsl = true,
-            Credentials = new NetworkCredential(smtpUser, smtpPass)
-        };
-        using var message = new MailMessage(new MailAddress(from, "OmniStock"), new MailAddress(to))
-        {
-            Subject = subject,
-            Body = body,
-            IsBodyHtml = false
-        };
-        await smtp.SendMailAsync(message);
-    }
+    private Task SendEmailAsync(string to, string subject, string body) =>
+        emailSender.SendAsync(new OutboundEmail(to, subject, body));
 
     public async Task<object> RequestResetAsync(PasswordRecoveryRequestDto input)
     {
@@ -64,10 +46,16 @@ public sealed class PasswordRecoveryService(AppDbContext db, IPessimisticLockRep
         {
             try
             {
-                await SendEmailAsync(developerMail, "OmniStock: solicitud de recuperación",
-                    $"Solicitud #{request.Id} pendiente de revisión. Ingresa a Gestión Dev para aprobarla. No responda con contraseñas.");
+                await SendEmailAsync(developerMail,
+                    "OmniStock: solicitud de recuperación",
+                    $"Solicitud #{request.Id} pendiente de revisión. Ingresa a Gestión Dev para aprobarla. No respondas con contraseñas.");
             }
-            catch { }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "No se pudo notificar la solicitud de recuperación {RequestId} al correo de desarrollo.",
+                    request.Id);
+            }
         }
         return reply;
     }
@@ -94,16 +82,18 @@ public sealed class PasswordRecoveryService(AppDbContext db, IPessimisticLockRep
         if (request is null || request.Rejected || request.ApprovedAt != null || request.CompletedAt != null)
             return ServiceResult.Conflict("Solicitud inexistente o ya procesada.");
 
-        var target = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == request.UserId && u.CompanyId == request.CompanyId);
+        var target = await db.Users.AsNoTracking().FirstOrDefaultAsync(u =>
+            u.Id == request.UserId && u.CompanyId == request.CompanyId);
         if (target is null || !target.IsActive || string.IsNullOrWhiteSpace(target.Email))
             return ServiceResult.Conflict("El usuario no está activo o no tiene correo registrado.");
 
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var frontend = config["PasswordRecovery:FrontendBaseUrl"]?.TrimEnd('/');
-        if (string.IsNullOrWhiteSpace(frontend) || !Uri.TryCreate(frontend, UriKind.Absolute, out var url) ||
+        if (string.IsNullOrWhiteSpace(frontend) ||
+            !Uri.TryCreate(frontend, UriKind.Absolute, out var url) ||
             (url.Scheme != Uri.UriSchemeHttps && url.Host != "localhost"))
             return ServiceResult.ServiceUnavailable("Configura FrontendBaseUrl con HTTPS.");
 
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var link = frontend + "/reset-password?token=" + Uri.EscapeDataString(token);
         request.ApprovedAt = DateTime.UtcNow;
         request.ApprovedByUserId = approverUserId;
@@ -116,14 +106,18 @@ public sealed class PasswordRecoveryService(AppDbContext db, IPessimisticLockRep
             await SendEmailAsync(target.Email, "Recuperación aprobada - OmniStock",
                 $"Se aprobó tu solicitud. En los próximos 30 minutos, establece tu propia contraseña mediante este enlace de un solo uso:\n{link}\nSi no lo solicitaste, comunícate con el administrador.");
         }
-        catch
+        catch (Exception ex)
         {
+            logger.LogWarning(ex,
+                "No se pudo enviar el enlace de recuperación para la solicitud {RequestId}.",
+                request.Id);
             request.ApprovedAt = null;
             request.ApprovedByUserId = null;
             request.ExpiresAt = null;
             request.TokenHash = null;
             await db.SaveChangesAsync();
-            return ServiceResult.ServiceUnavailable("No fue posible enviar el correo. Revisa SMTP y vuelve a aprobar.");
+            return ServiceResult.ServiceUnavailable(
+                "No fue posible enviar el correo mediante el servicio global. Vuelve a intentar cuando se restablezca el servicio.");
         }
 
         return ServiceResult.Ok(new { message = "Aprobado. Se envió un enlace temporal al correo registrado." });
@@ -131,9 +125,9 @@ public sealed class PasswordRecoveryService(AppDbContext db, IPessimisticLockRep
 
     public async Task<ServiceResult> RejectAsync(int id)
     {
-        var r = await db.PasswordRecoveryRequests.FirstOrDefaultAsync(x => x.Id == id && x.ApprovedAt == null);
-        if (r is null) return ServiceResult.NotFound();
-        r.Rejected = true;
+        var request = await db.PasswordRecoveryRequests.FirstOrDefaultAsync(x => x.Id == id && x.ApprovedAt == null);
+        if (request is null) return ServiceResult.NotFound();
+        request.Rejected = true;
         await db.SaveChangesAsync();
         return ServiceResult.NoContent();
     }
@@ -146,21 +140,21 @@ public sealed class PasswordRecoveryService(AppDbContext db, IPessimisticLockRep
 
         var hash = HashToken(input.Token);
         await using var transaction = await db.Database.BeginTransactionAsync();
-        var r = await locks.LockPasswordRecoveryByHashAsync(hash);
-        if (r is null || r.ApprovedAt is null || r.CompletedAt != null || r.ExpiresAt <= DateTime.UtcNow)
+        var request = await locks.LockPasswordRecoveryByHashAsync(hash);
+        if (request is null || request.ApprovedAt is null || request.CompletedAt != null || request.ExpiresAt <= DateTime.UtcNow)
             return ServiceResult.BadRequest("Enlace inválido, utilizado o expirado.");
 
-        var user = await locks.LockUserAsync(r.UserId);
-        if (user is null || !user.IsActive || user.CompanyId != r.CompanyId)
+        var user = await locks.LockUserAsync(request.UserId);
+        if (user is null || !user.IsActive || user.CompanyId != request.CompanyId)
             return ServiceResult.BadRequest("Cuenta no disponible.");
 
         user.Password = PasswordHashService.HashPassword(input.NewPassword);
         user.MustChangePassword = false;
-        r.CompletedAt = DateTime.UtcNow;
-        r.TokenHash = null;
+        request.CompletedAt = DateTime.UtcNow;
+        request.TokenHash = null;
 
         var others = await db.PasswordRecoveryRequests
-            .Where(x => x.UserId == r.UserId && x.Id != r.Id && x.CompletedAt == null)
+            .Where(x => x.UserId == request.UserId && x.Id != request.Id && x.CompletedAt == null)
             .ToListAsync();
         foreach (var other in others)
         {
