@@ -90,7 +90,7 @@ public sealed class ManagedUserRegistration(
             await db.SaveChangesAsync();
             await tx.CommitAsync();
 
-            // Correo después del commit: un fallo SMTP no revierte un alta válida.
+            // Correo después del commit: un fallo del servicio global no revierte un alta válida.
             // Se permite corregir el email y reenviar una credencial nueva desde Gestión.
             var delivery = await mailer.SendAsync(companyId, email, firstName, candidate, temporaryPassword);
             return (true, null, new
