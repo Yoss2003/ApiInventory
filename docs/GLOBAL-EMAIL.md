@@ -22,6 +22,8 @@ Claves preferidas:
 
 Para no romper el despliegue actual, durante esta transición se aceptan como fallback las claves `PasswordRecovery__SmtpHost`, `PasswordRecovery__SmtpPort`, `PasswordRecovery__SenderEmail`, `PasswordRecovery__SmtpUser` y `PasswordRecovery__SmtpPassword`. `PasswordRecovery__EnableSsl` también se acepta como fallback. Una clave `Email__*` no vacía tiene prioridad sobre la correspondiente `PasswordRecovery__*`.
 
+El transporte integrado usa STARTTLS con `System.Net.Mail.SmtpClient`; configura el puerto STARTTLS del proveedor (habitualmente 587), no un endpoint que requiera TLS implícito. El puerto se valida y, si se omite, se usa 587.
+
 Las variables `PasswordRecovery__DeveloperEmail` y `PasswordRecovery__FrontendBaseUrl` siguen siendo necesarias para las notificaciones y enlaces del proceso de recuperación. No contienen credenciales SMTP.
 
 No guardar valores reales en `appsettings.json`, archivos versionados ni Angular. Configurar secretos mediante variables de entorno o el almacén de secretos del hosting. Las claves antiguas pueden mantenerse sin cambios hasta completar la prueba real y el cambio del despliegue.
