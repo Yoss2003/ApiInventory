@@ -102,9 +102,12 @@ namespace InventoryAPI.Data
             });
             modelBuilder.Entity<UserPreference>(e =>
             {
+                e.Property(x => x.ShowThumbnails).HasDefaultValue(true);
+                e.Property(x => x.CompactView).HasDefaultValue(false);
                 e.HasIndex(x => new { x.CompanyId, x.UserId })
                     .IsUnique()
                     .HasDatabaseName("IX_UserPreferences_CompanyId_UserId");
+                e.HasIndex(x => x.UserId);
                 e.HasOne<User>().WithMany()
                     .HasForeignKey(x => x.UserId)
                     .OnDelete(DeleteBehavior.Cascade);
