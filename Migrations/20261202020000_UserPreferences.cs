@@ -52,6 +52,11 @@ public partial class UserPreferences : Migration
             columns: new[] { "CompanyId", "UserId" },
             unique: true);
 
+        migrationBuilder.CreateIndex(
+            name: "IX_UserPreferences_UserId",
+            table: "UserPreferences",
+            column: "UserId");
+
         // Solo se trasladan preferencias cuando existe un único perfil legacy
         // para el usuario y la empresa. Perfiles duplicados quedan sin consolidar
         // para no elegir arbitrariamente una configuración potencialmente distinta.
