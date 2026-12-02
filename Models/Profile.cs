@@ -11,11 +11,13 @@ namespace InventoryAPI.Models
         public int? ThemeId { get; set; }
         public int? NotificationId { get; set; }
         public int? DateFormatId { get; set; }
+        public int? TimeZoneId { get; set; }
+
+        // Columnas legacy retenidas temporalmente para no descartar valores existentes.
+        // No forman parte del contrato API ni deben volver a mapearse en ProfileService.
         public int? CurrencyId { get; set; }
         public int? MeasurementUnitId { get; set; }
-        public int? TimeZoneId { get; set; }
         public int? SalesModeId { get; set; }
-
         public bool UseAuthentication { get; set; }
         public bool SharedActivity { get; set; }
         public bool UseBarcodes { get; set; }
