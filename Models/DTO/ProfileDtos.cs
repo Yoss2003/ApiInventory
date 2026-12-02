@@ -12,11 +12,6 @@ public sealed record ProfileReadDto(
     int? MeasurementUnitId,
     int? TimeZoneId,
     int? SalesModeId,
-    bool UseAuthentication,
-    bool SharedActivity,
-    bool UseBarcodes,
-    bool CalculateDevaluation,
-    bool GenerateCodes,
     bool ApplyLateFee,
     float? LateFeePercentage,
     int? GraceDays,
@@ -37,11 +32,6 @@ public sealed class ProfileWriteDto
     public int? MeasurementUnitId { get; set; }
     public int? TimeZoneId { get; set; }
     public int? SalesModeId { get; set; }
-    public bool UseAuthentication { get; set; }
-    public bool SharedActivity { get; set; }
-    public bool UseBarcodes { get; set; }
-    public bool CalculateDevaluation { get; set; }
-    public bool GenerateCodes { get; set; }
     public bool ApplyLateFee { get; set; }
     public float? LateFeePercentage { get; set; }
     public int? GraceDays { get; set; }
