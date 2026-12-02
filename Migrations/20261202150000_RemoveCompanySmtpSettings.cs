@@ -1,13 +1,10 @@
 using InventoryAPI.Data;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
 namespace InventoryAPI.Migrations;
 
-[DbContext(typeof(AppDbContext))]
-[Migration("20261202150000_RemoveCompanySmtpSettings")]
 public partial class RemoveCompanySmtpSettings : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
