@@ -13,7 +13,7 @@ public sealed class CompanySettingsController(
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> GetRegional()
     {
-        // Solo expone formato de fecha y zona horaria, nunca SMTP ni QR.
+        // Esta ruta solo expone el formato de fecha y la zona horaria.
         // El ámbito procede exclusivamente del claim autenticado.
         var companyId = ObtenerEmpresaSegura();
         if (companyId <= 0) return Unauthorized();
