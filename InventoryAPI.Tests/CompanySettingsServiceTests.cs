@@ -137,6 +137,24 @@ public sealed class CompanySettingsServiceTests
     }
 
     [Fact]
+    public async Task SaveAsync_RejectsUnknownRegionalCatalogValues()
+    {
+        await using var db = CreateContext();
+        db.Companies.Add(new Company { Id = 7, BusinessName = "Empresa 7", Ruc = "20111111111" });
+        await db.SaveChangesAsync();
+
+        var service = CreateService(db);
+        var result = await service.SaveAsync(7, new CompanySettingsWriteDto
+        {
+            DateFormatId = 999,
+            TimeZoneId = 999
+        });
+
+        Assert.Equal(ServiceStatus.BadRequest, result.Status);
+        Assert.Empty(await db.CompanySettings.ToListAsync());
+    }
+
+    [Fact]
     public async Task SaveAsync_EncryptsNewPasswordAndSupportsExplicitRemoval()
     {
         await using var db = CreateContext();
@@ -197,7 +215,9 @@ public sealed class CompanySettingsServiceTests
             GraceDays = 4,
             SmtpEmail = "current@empresa.test",
             SmtpPassword = Protector.Protect("current-secret"),
-            SmtpApproverEmail = "approver@empresa.test"
+            SmtpApproverEmail = "approver@empresa.test",
+            DateFormatId = 2,
+            TimeZoneId = 3
         });
         await db.SaveChangesAsync();
 
@@ -208,6 +228,8 @@ public sealed class CompanySettingsServiceTests
         Assert.Equal("company", result.ConfigurationSource);
         Assert.False(result.RequiresLegacyReview);
         Assert.Equal("current@empresa.test", result.SmtpEmail);
+        Assert.Equal(2, result.DateFormatId);
+        Assert.Equal(3, result.TimeZoneId);
         Assert.True(result.HasSmtpPassword);
 
         var credentials = await service.GetSmtpCredentialsAsync(7);
