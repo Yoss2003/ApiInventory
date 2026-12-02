@@ -199,4 +199,24 @@ public sealed class ProfileSecurityTests
         Assert.Empty(await db.UserPreferences.ToListAsync());
         Assert.Empty(await db.Profiles.ToListAsync());
     }
+
+    [Fact]
+    public void ProfileApiDtos_DoNotExposeUnimplementedLegacyFlags()
+    {
+        var legacyFlags = new[]
+        {
+            "UseAuthentication",
+            "SharedActivity",
+            "UseBarcodes",
+            "CalculateDevaluation",
+            "GenerateCodes"
+        };
+
+        foreach (var flag in legacyFlags)
+        {
+            Assert.Null(typeof(ProfileReadDto).GetProperty(flag));
+            Assert.Null(typeof(ProfileWriteDto).GetProperty(flag));
+        }
+    }
+
 }
