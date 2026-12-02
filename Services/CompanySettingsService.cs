@@ -6,9 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace InventoryAPI.Services;
 
-public sealed class CompanySettingsService(
-    AppDbContext db,
-    AppDbContext db) : ICompanySettingsService
+public sealed class CompanySettingsService(AppDbContext db) : ICompanySettingsService
 {
     public async Task<CompanyRegionalSettingsDto?> GetRegionalAsync(int companyId)
     {
@@ -51,12 +49,11 @@ public sealed class CompanySettingsService(
 
     public async Task<CompanySettingsReadDto?> GetAsync(int companyId)
     {
-        if (companyId <= 0 || !await db.Companies.AsNoTracking().AnyAsync(c => c.Id == companyId))
+        if (companyId <= 0 || !await db.Companies.AsNoTracking().AnyAsync(company => company.Id == companyId))
             return null;
 
         var settings = await db.CompanySettings.AsNoTracking()
             .SingleOrDefaultAsync(item => item.CompanyId == companyId);
-
         var legacyCount = await db.Profiles.AsNoTracking()
             .CountAsync(profile => profile.CompanyId == companyId);
 
@@ -70,7 +67,9 @@ public sealed class CompanySettingsService(
             return ToReadDto(legacy, "legacy-single-profile", legacyCount, requiresReview: false);
         }
 
-        return Empty(companyId, legacyCount,
+        return Empty(
+            companyId,
+            legacyCount,
             legacyCount > 1 ? "legacy-review" : "not-configured");
     }
 
@@ -96,14 +95,13 @@ public sealed class CompanySettingsService(
             (!float.IsFinite(request.LateFeePercentage.Value) || request.LateFeePercentage.Value < 0))
             return ServiceResult.BadRequest("El porcentaje de mora debe ser un número válido igual o mayor que cero.");
 
-        var settings = await db.CompanySettings        var settings = await db.CompanySettings
+        var settings = await db.CompanySettings
             .SingleOrDefaultAsync(item => item.CompanyId == companyId);
 
         if (settings is null)
         {
             settings = new CompanySettings { CompanyId = companyId };
-
-            db.CompanySettings.Add(settings);            db.CompanySettings.Add(settings);
+            db.CompanySettings.Add(settings);
         }
 
         settings.ApplyLateFee = request.ApplyLateFee;
@@ -117,7 +115,7 @@ public sealed class CompanySettingsService(
         return ServiceResult.NoContent();
     }
 
-    public async Task<CompanyLateFeeSettings> GetLateFeeSettingsAsync    public async Task<CompanyLateFeeSettings> GetLateFeeSettingsAsync(int companyId)
+    public async Task<CompanyLateFeeSettings> GetLateFeeSettingsAsync(int companyId)
     {
         if (companyId <= 0) return DisabledLateFee();
 
@@ -126,7 +124,9 @@ public sealed class CompanySettingsService(
 
         if (settings is not null)
             return new CompanyLateFeeSettings(
-                settings.ApplyLateFee, settings.LateFeePercentage, settings.GraceDays);
+                settings.ApplyLateFee,
+                settings.LateFeePercentage,
+                settings.GraceDays);
 
         var legacyCount = await db.Profiles.AsNoTracking()
             .CountAsync(profile => profile.CompanyId == companyId);
@@ -135,10 +135,12 @@ public sealed class CompanySettingsService(
         var legacy = await db.Profiles.AsNoTracking()
             .SingleAsync(profile => profile.CompanyId == companyId);
         return new CompanyLateFeeSettings(
-            legacy.ApplyLateFee, legacy.LateFeePercentage, legacy.GraceDays);
+            legacy.ApplyLateFee,
+            legacy.LateFeePercentage,
+            legacy.GraceDays);
     }
 
-    private CompanySettingsReadDto ToReadDto    private CompanySettingsReadDto ToReadDto(
+    private static CompanySettingsReadDto ToReadDto(
         CompanySettings settings,
         string source,
         int legacyCount,
@@ -155,7 +157,7 @@ public sealed class CompanySettingsService(
             legacyCount,
             requiresReview);
 
-    private CompanySettingsReadDto ToReadDto(
+    private static CompanySettingsReadDto ToReadDto(
         Profile legacy,
         string source,
         int legacyCount,
@@ -172,7 +174,7 @@ public sealed class CompanySettingsService(
             legacyCount,
             requiresReview);
 
-    private static CompanySettingsReadDto Empty    private static CompanySettingsReadDto Empty(
+    private static CompanySettingsReadDto Empty(
         int companyId,
         int legacyCount,
         string source) =>
