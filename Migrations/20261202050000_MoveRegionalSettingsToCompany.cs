@@ -84,7 +84,13 @@ public partial class MoveRegionalSettingsToCompany : Migration
                 ON profile."CompanyId" = users."CompanyId"
                AND LOWER(BTRIM(profile."Username")) = LOWER(BTRIM(users."Username"))
             WHERE preferences."UserId" = users."Id"
-              AND preferences."CompanyId" = users."CompanyId";
+              AND preferences."CompanyId" = users."CompanyId"
+              AND (
+                  SELECT COUNT(*)
+                  FROM "Profiles" AS candidate
+                  WHERE candidate."CompanyId" = users."CompanyId"
+                    AND LOWER(BTRIM(candidate."Username")) = LOWER(BTRIM(users."Username"))
+              ) = 1;
             """);
 
         migrationBuilder.DropColumn(
