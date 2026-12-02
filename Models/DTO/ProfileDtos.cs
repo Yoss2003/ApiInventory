@@ -10,9 +10,6 @@ public sealed record ProfileReadDto(
     bool ApplyLateFee,
     float? LateFeePercentage,
     int? GraceDays,
-    string? SmtpEmail,
-    bool HasSmtpPassword,
-    string? SmtpApproverEmail,
     string? QrBilletera);
 
 public sealed class ProfileWriteDto
@@ -25,8 +22,5 @@ public sealed class ProfileWriteDto
     public bool ApplyLateFee { get; set; }
     public float? LateFeePercentage { get; set; }
     public int? GraceDays { get; set; }
-    public string? SmtpEmail { get; set; }
-    public string? SmtpPassword { get; set; }
-    public string? SmtpApproverEmail { get; set; }
     public string? QrBilletera { get; set; }
 }
