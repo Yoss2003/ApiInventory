@@ -37,9 +37,6 @@ public sealed class ManagedUserRegistration(
             !new EmailAddressAttribute().IsValid(email) || email.Length > 254 ||
             (!string.IsNullOrEmpty(dni) && (dni.Length != 8 || !dni.All(char.IsDigit))))
             return (false, "Nombre, apellidos, correo o DNI inválidos.", null);
-        if (!await mailer.IsConfiguredAsync(companyId))
-            return (false, "El servicio global de correo no está configurado en el servidor. Contacta al administrador de OmniStock.", null);
-
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         try
         {
