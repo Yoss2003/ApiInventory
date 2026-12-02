@@ -2,13 +2,11 @@ using InventoryAPI.Models.DTO;
 using InventoryAPI.Security;
 using InventoryAPI.Services.IServices;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 
 namespace InventoryAPI.Controllers;
 
 public sealed class CompanySettingsController(
     ICompanySettingsService companySettings,
-    IUserService userService,
     InventoryAccessPolicy access) : BaseApiController
 {
     [HttpGet("regional")]
@@ -48,20 +46,5 @@ public sealed class CompanySettingsController(
         return FromServiceResult(await companySettings.SaveAsync(companyId, request));
     }
 
-    [HttpPost("test-smtp")]
-    [EnableRateLimiting("auth")]
-    public async Task<IActionResult> TestSmtp([FromBody] CompanySmtpTestRequest request)
-    {
-        if (!await access.HasAsync(User, InventoryPermissionCodes.ManageMaster)) return Forbid();
-        if (!ModelState.IsValid) return BadRequest(ModelState);
-        if (ObtenerEmpresaSegura() <= 0) return Unauthorized();
 
-        var (success, message) = await userService.TestEmailConnectionAsync(
-            request.Email.Trim(), request.Password);
-
-        return success
-            ? Ok(new { message })
-            : StatusCode(StatusCodes.Status502BadGateway,
-                new { error = "No se pudo verificar la conexión SMTP. Revisa el correo, la contraseña y los registros de la API." });
-    }
 }
