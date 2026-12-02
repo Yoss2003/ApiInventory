@@ -208,6 +208,11 @@ public sealed class CompanySettingsService(
             legacyCount,
             requiresReview);
 
+    private bool HasValidSmtpPassword(string? storedPassword) =>
+        !string.IsNullOrEmpty(storedPassword) &&
+        secretProtector.TryUnprotect(storedPassword, out var password) &&
+        !string.IsNullOrEmpty(password);
+
     private static CompanySettingsReadDto Empty(
         int companyId,
         int legacyCount,
