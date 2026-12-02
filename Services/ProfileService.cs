@@ -2,13 +2,12 @@
 using InventoryAPI.Models.DTO;
 using InventoryAPI.Repositories;
 using InventoryAPI.Repositories.IRepositories;
-using InventoryAPI.Security;
 using InventoryAPI.Services.IServices;
 using Microsoft.EntityFrameworkCore;
 
 namespace InventoryAPI.Services
 {
-    public class ProfileService(IWorkFlow workFlow, ISecretProtector secretProtector) : WorkContainer<Profile>(workFlow), IProfileService
+    public class ProfileService(IWorkFlow workFlow) : WorkContainer<Profile>(workFlow), IProfileService
     {
         private static ProfileReadDto ToReadDto(Profile p) => new(
             p.Id,
@@ -20,9 +19,6 @@ namespace InventoryAPI.Services
             p.ApplyLateFee,
             p.LateFeePercentage,
             p.GraceDays,
-            p.SmtpEmail,
-            !string.IsNullOrWhiteSpace(p.SmtpPassword),
-            p.SmtpApproverEmail,
             p.QrBilletera);
 
         public async Task<List<ProfileReadDto>> GetProfilesByCompanyAsync(int companyId)
@@ -159,9 +155,6 @@ namespace InventoryAPI.Services
                 ApplyLateFee = dto.ApplyLateFee,
                 LateFeePercentage = dto.LateFeePercentage,
                 GraceDays = dto.GraceDays,
-                SmtpEmail = dto.SmtpEmail?.Trim(),
-                SmtpPassword = string.IsNullOrWhiteSpace(dto.SmtpPassword) ? null : secretProtector.Protect(dto.SmtpPassword),
-                SmtpApproverEmail = dto.SmtpApproverEmail?.Trim(),
                 QrBilletera = dto.QrBilletera
             };
 
@@ -189,12 +182,7 @@ namespace InventoryAPI.Services
             existingProfile.ApplyLateFee = dto.ApplyLateFee;
             existingProfile.LateFeePercentage = dto.LateFeePercentage;
             existingProfile.GraceDays = dto.GraceDays;
-            existingProfile.SmtpEmail = dto.SmtpEmail?.Trim();
-            existingProfile.SmtpApproverEmail = dto.SmtpApproverEmail?.Trim();
-            existingProfile.QrBilletera = dto.QrBilletera;
-
-            if (!string.IsNullOrWhiteSpace(dto.SmtpPassword))
-                existingProfile.SmtpPassword = secretProtector.Protect(dto.SmtpPassword);
+            existingProfile.QrBilletera = dto.QrBilletera
 
             _workFlow.Repository<Profile>().Update(existingProfile);
             await _workFlow.CompleteAsync();
