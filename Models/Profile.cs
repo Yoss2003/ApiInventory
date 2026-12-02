@@ -27,9 +27,6 @@ namespace InventoryAPI.Models
 
         public float? LateFeePercentage { get; set; }
         public int? GraceDays { get; set; }
-        public string? SmtpEmail { get; set; }
-        public string? SmtpPassword { get; set; }
-        public string? SmtpApproverEmail { get; set; }
         public int CompanyId { get; set; }
         public string? QrBilletera { get; set; }
     }
