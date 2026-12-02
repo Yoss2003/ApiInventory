@@ -201,7 +201,7 @@ public sealed class ProfileSecurityTests
     }
 
     [Fact]
-    public void ProfileApiDtos_DoNotExposeUnimplementedLegacyFlags
+    public void ProfileApiDtos_DoNotExposeUnimplementedLegacyFlags()
     {
         var legacyFlags = new[]
         {
