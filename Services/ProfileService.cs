@@ -72,30 +72,26 @@ namespace InventoryAPI.Services
         {
             if (userId <= 0 || companyId <= 0) return null;
 
-            var user = await _workFlow.Repository<User>()
+            var userExists = await _workFlow.Repository<User>()
                 .Query(asNoTracking: true)
-                .FirstOrDefaultAsync(u => u.Id == userId && u.CompanyId == companyId);
+                .AnyAsync(user => user.Id == userId && user.CompanyId == companyId);
 
-            if (user is null || string.IsNullOrWhiteSpace(user.Username))
-                return null;
+            if (!userExists) return null;
 
-            var normalized = user.Username.Trim().ToLowerInvariant();
-            var profile = await _workFlow.Repository<Profile>()
+            var preferences = await _workFlow.Repository<UserPreference>()
                 .Query(asNoTracking: true)
-                .Where(p => p.CompanyId == companyId && p.Username.ToLower() == normalized)
-                .OrderBy(p => p.Id)
-                .FirstOrDefaultAsync();
+                .FirstOrDefaultAsync(item => item.UserId == userId && item.CompanyId == companyId);
 
-            return profile is null
+            return preferences is null
                 ? new UserPreferencesDto(null, null, null, null, null, true, false)
                 : new UserPreferencesDto(
-                    profile.LanguageId,
-                    profile.ThemeId,
-                    profile.NotificationId,
-                    profile.DateFormatId,
-                    profile.TimeZoneId,
-                    profile.ShowThumbnails,
-                    profile.CompactView);
+                    preferences.LanguageId,
+                    preferences.ThemeId,
+                    preferences.NotificationId,
+                    preferences.DateFormatId,
+                    preferences.TimeZoneId,
+                    preferences.ShowThumbnails,
+                    preferences.CompactView);
         }
 
         public async Task<ServiceResult> UpdateUserPreferencesAsync(
@@ -112,12 +108,11 @@ namespace InventoryAPI.Services
                 return ServiceResult.BadRequest(
                     "Debes enviar las preferencias de miniaturas y densidad de vista.");
 
-            var user = await _workFlow.Repository<User>()
+            var userExists = await _workFlow.Repository<User>()
                 .Query(asNoTracking: true)
-                .FirstOrDefaultAsync(u => u.Id == userId && u.CompanyId == companyId);
+                .AnyAsync(user => user.Id == userId && user.CompanyId == companyId);
 
-            if (user is null || string.IsNullOrWhiteSpace(user.Username))
-                return ServiceResult.NotFound();
+            if (!userExists) return ServiceResult.NotFound();
 
             if (dto.LanguageId.HasValue &&
                 !await _workFlow.Repository<Language>().Query()
@@ -144,37 +139,33 @@ namespace InventoryAPI.Services
                     .AnyAsync(item => item.Id == dto.TimeZoneId.Value))
                 return ServiceResult.BadRequest("La zona horaria seleccionada no existe.");
 
-            var normalizedUsername = user.Username.Trim().ToLowerInvariant();
-            var profiles = _workFlow.Repository<Profile>();
-            var profile = await profiles.Query(asNoTracking: false)
-                .Where(item => item.CompanyId == companyId &&
-                    item.Username.ToLower() == normalizedUsername)
-                .OrderBy(item => item.Id)
-                .FirstOrDefaultAsync();
+            var preferencesRepository = _workFlow.Repository<UserPreference>();
+            var preferences = await preferencesRepository.Query(asNoTracking: false)
+                .FirstOrDefaultAsync(item => item.UserId == userId && item.CompanyId == companyId);
 
-            var isNewProfile = profile is null;
-            if (isNewProfile)
+            var isNew = preferences is null;
+            if (isNew)
             {
-                profile = new Profile
+                preferences = new UserPreference
                 {
-                    CompanyId = companyId,
-                    Username = user.Username.Trim()
+                    UserId = userId,
+                    CompanyId = companyId
                 };
-                await profiles.AddAsync(profile);
+                await preferencesRepository.AddAsync(preferences);
             }
 
-            // Este endpoint modifica únicamente las preferencias personales.
-            // No acepta ni sobrescribe campos de alcance empresarial del perfil legacy.
-            profile.LanguageId = dto.LanguageId;
-            profile.ThemeId = dto.ThemeId;
-            profile.NotificationId = dto.NotificationId;
-            profile.DateFormatId = dto.DateFormatId;
-            profile.TimeZoneId = dto.TimeZoneId;
-            profile.ShowThumbnails = dto.ShowThumbnails.Value;
-            profile.CompactView = dto.CompactView.Value;
+            // Este agregado contiene exclusivamente las preferencias del usuario.
+            // No lee ni modifica Profile ni configuraciones empresariales legacy.
+            preferences.LanguageId = dto.LanguageId;
+            preferences.ThemeId = dto.ThemeId;
+            preferences.NotificationId = dto.NotificationId;
+            preferences.DateFormatId = dto.DateFormatId;
+            preferences.TimeZoneId = dto.TimeZoneId;
+            preferences.ShowThumbnails = dto.ShowThumbnails.Value;
+            preferences.CompactView = dto.CompactView.Value;
 
-            if (!isNewProfile)
-                profiles.Update(profile);
+            if (!isNew)
+                preferencesRepository.Update(preferences);
 
             await _workFlow.CompleteAsync();
             return ServiceResult.NoContent();
