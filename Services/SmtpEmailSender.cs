@@ -62,16 +62,25 @@ public sealed class SmtpEmailSender(
             return null;
 
         var portValue = Read("Email:SmtpPort", "PasswordRecovery:SmtpPort");
-        var port = string.IsNullOrWhiteSpace(portValue)
-            ? 587
-            : int.TryParse(portValue, out var parsedPort) ? parsedPort : 0;
-
-        if (port is < 1 or > 65535)
+        var port = 587;
+        if (!string.IsNullOrWhiteSpace(portValue) &&
+            (!int.TryParse(portValue, out port) || port is < 1 or > 65535))
             return null;
 
         var enableSslValue = Read("Email:EnableSsl", "PasswordRecovery:EnableSsl");
-        var enableSsl = string.IsNullOrWhiteSpace(enableSslValue) ||
-            !bool.TryParse(enableSslValue, out var parsedSsl) || parsedSsl;
+        var enableSsl = true;
+        if (!string.IsNullOrWhiteSpace(enableSslValue) &&
+            !bool.TryParse(enableSslValue, out enableSsl))
+            return null;
+
+        try
+        {
+            _ = new MailAddress(sender);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
 
         var senderName = Read("Email:SenderName", "PasswordRecovery:SenderName");
         return new SmtpServerOptions(
@@ -84,6 +93,11 @@ public sealed class SmtpEmailSender(
             enableSsl);
     }
 
-    private string? Read(string preferredKey, string legacyKey) =>
-        configuration[preferredKey] ?? configuration[legacyKey];
+    private string? Read(string preferredKey, string legacyKey)
+    {
+        var preferred = configuration[preferredKey];
+        return string.IsNullOrWhiteSpace(preferred)
+            ? configuration[legacyKey]
+            : preferred;
+    }
 }
