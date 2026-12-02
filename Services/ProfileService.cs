@@ -118,7 +118,7 @@ namespace InventoryAPI.Services
                 .FirstOrDefaultAsync(item => item.UserId == userId && item.CompanyId == companyId);
 
             var isNew = preferences is null;
-            if (isNew)
+            if (preferences is null)
             {
                 preferences = new UserPreference
                 {
