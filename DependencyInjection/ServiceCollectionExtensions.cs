@@ -67,6 +67,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IParametersService, ParametersService>();
         services.AddScoped<IPermissionService, PermissionService>();
         services.AddScoped<IProfileService, ProfileService>();
+        services.AddScoped<ICompanySettingsService, CompanySettingsService>();
         services.AddScoped<IRecoveryAttemptService, RecoveryAttemptService>();
         services.AddScoped<IRoleService, RoleService>();
         services.AddScoped<ISaleService, SaleService>();

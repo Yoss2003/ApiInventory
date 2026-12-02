@@ -817,6 +817,51 @@ namespace InventoryAPI.Migrations
                     b.ToTable("ImportBatches");
                 });
 
+            modelBuilder.Entity("InventoryAPI.Models.CompanySettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("ApplyLateFee")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("GraceDays")
+                        .HasColumnType("integer");
+
+                    b.Property<float?>("LateFeePercentage")
+                        .HasColumnType("real");
+
+                    b.Property<string>("QrBilletera")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SmtpApproverEmail")
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)");
+
+                    b.Property<string>("SmtpEmail")
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)");
+
+                    b.Property<string>("SmtpPassword")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_CompanySettings_CompanyId");
+
+                    b.ToTable("CompanySettings");
+                });
+
             modelBuilder.Entity("InventoryAPI.Models.UserPreference", b =>
                 {
                     b.Property<int>("Id")
@@ -2295,6 +2340,15 @@ namespace InventoryAPI.Migrations
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("InventoryAPI.Models.CompanySettings", b =>
+                {
+                    b.HasOne("InventoryAPI.Models.Company", null)
+                        .WithOne()
+                        .HasForeignKey("InventoryAPI.Models.CompanySettings", "CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

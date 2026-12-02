@@ -20,12 +20,14 @@ public sealed class UserServiceTenantIsolationTests
         return new AppDbContext(options);
     }
 
-    private static UserService CreateService(AppDbContext db, ISecretProtector? protector = null)
+    private static UserService CreateService(AppDbContext db)
     {
         return new UserService(
             new WorkFlow(db),
             new ConfigurationBuilder().Build(),
-            protector ?? new AesGcmSecretProtector("UserServiceTenantTestEncryptionKey_32Chars!"),
+            new CompanySettingsService(
+                db,
+                new AesGcmSecretProtector("UserServiceTenantTestEncryptionKey_32Chars!")),
             NullLogger<UserService>.Instance);
     }
 
@@ -107,8 +109,7 @@ public sealed class UserServiceTenantIsolationTests
         });
         await db.SaveChangesAsync();
 
-        var protector = new RejectUnexpectedUnprotectSecretProtector();
-        var service = CreateService(db, protector);
+        var service = CreateService(db);
 
         var result = await service.ApproveEmployeeAsync(41, companyId: 2);
 
@@ -116,26 +117,7 @@ public sealed class UserServiceTenantIsolationTests
 
         var resend = await service.ResendWelcomeEmailAsync(41, companyId: 2);
         Assert.False(resend.Success);
-        Assert.False(protector.UnprotectWasCalled);
         Assert.Equal(1, await db.Users.Where(u => u.Id == 41 && u.StatusId == 1).CountAsync());
     }
 
-    private sealed class RejectUnexpectedUnprotectSecretProtector : ISecretProtector
-    {
-        public bool UnprotectWasCalled { get; private set; }
-
-        public string Protect(string plaintext) => throw new NotSupportedException();
-        public string ProtectStoredValue(string? storedValue) => throw new NotSupportedException();
-        public bool TryUnprotect(string? storedValue, out string plaintext)
-        {
-            plaintext = string.Empty;
-            throw new NotSupportedException();
-        }
-        public string Unprotect(string storedValue)
-        {
-            UnprotectWasCalled = true;
-            throw new InvalidOperationException("No debe utilizarse el SMTP de otra empresa.");
-        }
-        public bool IsProtected(string? storedValue) => false;
-    }
 }

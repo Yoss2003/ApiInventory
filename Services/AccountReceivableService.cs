@@ -10,7 +10,8 @@ namespace InventoryAPI.Services
     public class AccountReceivableService(
         IWorkFlow workFlow,
         AppDbContext db,
-        IInventoryScopeService inventoryScope) : WorkContainer<AccountReceivable>(workFlow), IAccountReceivableService
+        IInventoryScopeService inventoryScope,
+        ICompanySettingsService companySettings) : WorkContainer<AccountReceivable>(workFlow), IAccountReceivableService
     {
         private IQueryable<int> AllowedMovementIds(int companyId, int userId, bool isDeveloper)
         {
@@ -40,15 +41,15 @@ namespace InventoryAPI.Services
         public override async Task<IEnumerable<AccountReceivable>> GetAllByCompanyIdAsync(int companyId)
         {
             var cuentas = (await base.GetAllByCompanyIdAsync(companyId)).ToList();
-            var perfil = await _workFlow.Repository<Profile>().GetByIdAsync(companyId);
+            var settings = await companySettings.GetLateFeeSettingsAsync(companyId);
 
-            if (perfil == null || !perfil.ApplyLateFee)
+            if (!settings.ApplyLateFee)
             {
                 return cuentas;
             }
 
-            int diasGracia = perfil.GraceDays ?? 0;
-            decimal porcentajeMoraDiaria = (decimal)(perfil.LateFeePercentage ?? 0f);
+            int diasGracia = settings.GraceDays ?? 0;
+            decimal porcentajeMoraDiaria = (decimal)(settings.LateFeePercentage ?? 0f);
             DateTime hoy = DateTime.UtcNow.Date;
 
             foreach (var cuenta in cuentas.Where(c => c.Status == "Pending"))

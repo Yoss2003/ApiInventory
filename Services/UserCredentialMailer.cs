@@ -1,7 +1,4 @@
-using InventoryAPI.Data;
-using InventoryAPI.Security;
 using InventoryAPI.Services.IServices;
-using Microsoft.EntityFrameworkCore;
 using System.Net;
 using System.Net.Mail;
 using System.Net.Sockets;
@@ -10,11 +7,10 @@ using System.Security.Cryptography;
 
 namespace InventoryAPI.Services;
 
-/// <summary>Correo de bienvenida siguiendo la plantilla de MAUI; no registra ni devuelve claves al administrador.</summary>
+/// <summary>Correo de bienvenida con credenciales temporales; no registra ni devuelve claves al administrador.</summary>
 public sealed class UserCredentialMailer(
-    AppDbContext db,
+    ICompanySettingsService companySettings,
     IConfiguration config,
-    ISecretProtector secretProtector,
     ILogger<UserCredentialMailer> logger) : IUserCredentialMailer
 {
     public static string NewTemporaryPassword() =>
@@ -39,27 +35,14 @@ public sealed class UserCredentialMailer(
             return new SmtpConfig(host, int.TryParse(config["PasswordRecovery:SmtpPort"], out var port) ? port : 587,
                 sender, username, password);
 
-        // Las credenciales almacenadas en perfiles pertenecen exclusivamente a su empresa.
-        // No se permite usar el SMTP de la empresa central como fallback de otro tenant.
-        var profile = await db.Profiles.AsNoTracking().Where(p =>
-            p.CompanyId == companyId &&
-            p.SmtpEmail != null && p.SmtpPassword != null &&
-            p.SmtpEmail != "" && p.SmtpPassword != "")
-            .FirstOrDefaultAsync();
-
-        if (profile is null)
+        // El servicio resuelve CompanySettings y solo permite fallback legacy
+        // cuando existe exactamente un perfil para la empresa.
+        var credentials = await companySettings.GetSmtpCredentialsAsync(companyId);
+        if (credentials is null)
             return null;
-
-        if (!secretProtector.TryUnprotect(profile.SmtpPassword, out var smtpPassword))
-        {
-            logger.LogWarning(
-                "No se pudo descifrar SmtpPassword del perfil {ProfileId} en empresa {CompanyId}.",
-                profile.Id, profile.CompanyId);
-            return null;
-        }
 
         return new SmtpConfig("smtp.gmail.com", 587,
-            profile.SmtpEmail!, profile.SmtpEmail!, smtpPassword);
+            credentials.Email, credentials.Email, credentials.Password);
     }
 
     public async Task<(bool Sent, string Message)> SendAsync(

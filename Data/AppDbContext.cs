@@ -28,6 +28,7 @@ namespace InventoryAPI.Data
         public DbSet<Customer> Customers { get; set; }
         public DbSet<Profile> Profiles { get; set; }
         public DbSet<UserPreference> UserPreferences { get; set; }
+        public DbSet<CompanySettings> CompanySettings { get; set; }
         public DbSet<Company> Companies { get; set; }
         public DbSet<Movement> Movements { get; set; }
         public DbSet<AccountReceivable> AccountsReceivables { get; set; }
@@ -113,6 +114,19 @@ namespace InventoryAPI.Data
                     .OnDelete(DeleteBehavior.Cascade);
                 e.HasOne<Company>().WithMany()
                     .HasForeignKey(x => x.CompanyId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<CompanySettings>(e =>
+            {
+                e.Property(x => x.ApplyLateFee).HasDefaultValue(false);
+                e.Property(x => x.SmtpEmail).HasMaxLength(254);
+                e.Property(x => x.SmtpApproverEmail).HasMaxLength(254);
+                e.HasIndex(x => x.CompanyId)
+                    .IsUnique()
+                    .HasDatabaseName("IX_CompanySettings_CompanyId");
+                e.HasOne<Company>().WithOne()
+                    .HasForeignKey<CompanySettings>(x => x.CompanyId)
                     .OnDelete(DeleteBehavior.Restrict);
             });
 

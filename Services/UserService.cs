@@ -20,7 +20,7 @@ namespace InventoryAPI.Services
     public class UserService(
         IWorkFlow workFlow,
         IConfiguration configuration,
-        ISecretProtector secretProtector,
+        ICompanySettingsService companySettings,
         ILogger<UserService> logger) : WorkContainer<User>(workFlow), IUserService
     {
         public async Task<IEnumerable<UserDTO>> GetUsersDtoByCompanyAsync(int companyId)
@@ -132,10 +132,8 @@ namespace InventoryAPI.Services
                 return (false, new { mensaje = "Este usuario fue un trabajador, por lo que no puedes agregarlo." }, "Duplicado");
             }
 
-            var perfilConfigurado = await _workFlow.Repository<Profile>()
-                .Query(asNoTracking: true)
-                .FirstOrDefaultAsync(p => p.CompanyId == companyId && !string.IsNullOrEmpty(p.SmtpEmail) && !string.IsNullOrEmpty(p.SmtpPassword));
-            if (perfilConfigurado == null)
+            var smtpConfiguration = await companySettings.GetSmtpCredentialsAsync(companyId);
+            if (smtpConfiguration is null)
             {
                 return (false, new { requiresSmtpConfiguration = true, mensaje = "El sistema requiere que configures el correo emisario (SMTP) en los Ajustes antes de registrar personal." }, "SMTP no configurado.");
             }
@@ -219,9 +217,11 @@ namespace InventoryAPI.Services
                 await _workFlow.CommitTransactionAsync();
 
                 string nombreFiltro = $"{user.Employee.FirstName} {user.Employee.LastName}".Trim();
-                string smtpPassword = secretProtector.Unprotect(perfilConfigurado.SmtpPassword!);
-                _ = EnviarCorreoAprobacionAsync(user, nombreFiltro, perfilConfigurado.SmtpEmail!, smtpPassword, perfilConfigurado.SmtpApproverEmail!);
-                _ = EnviarCorreoBienvenidaAsync(user, clavePlana, perfilConfigurado.SmtpEmail!, smtpPassword);
+                _ = EnviarCorreoAprobacionAsync(
+                    user, nombreFiltro, smtpConfiguration.Email, smtpConfiguration.Password,
+                    smtpConfiguration.ApproverEmail ?? smtpConfiguration.Email);
+                _ = EnviarCorreoBienvenidaAsync(
+                    user, clavePlana, smtpConfiguration.Email, smtpConfiguration.Password);
 
                 return (true, user, "Usuario creado exitosamente.");
             }
@@ -410,16 +410,12 @@ namespace InventoryAPI.Services
 
             await _workFlow.CompleteAsync();
 
-            var configuracion = await _workFlow.Repository<Profile>()
-                .Query(asNoTracking: true)
-                .FirstOrDefaultAsync(p => p.CompanyId == companyId &&
-                    !string.IsNullOrEmpty(p.SmtpEmail) &&
-                    !string.IsNullOrEmpty(p.SmtpPassword));
+            var smtpConfiguration = await companySettings.GetSmtpCredentialsAsync(companyId);
 
-            if (configuracion != null && !string.IsNullOrEmpty(configuracion.SmtpPassword) && !string.IsNullOrEmpty(user.Email))
+            if (smtpConfiguration is not null && !string.IsNullOrEmpty(user.Email))
             {
-                string smtpPassword = secretProtector.Unprotect(configuracion.SmtpPassword);
-                _ = EnviarCorreoActivacionExitosaAsync(user, configuracion.SmtpEmail!, smtpPassword);
+                _ = EnviarCorreoActivacionExitosaAsync(
+                    user, smtpConfiguration.Email, smtpConfiguration.Password);
             }
 
             return (true, "El colaborador ha sido activado exitosamente y ya puede ingresar al sistema.");
@@ -641,13 +637,9 @@ namespace InventoryAPI.Services
             if (userDb == null) return (false, "Usuario no encontrado.");
             if (string.IsNullOrWhiteSpace(userDb.Email)) return (false, "El usuario no tiene un correo asignado.");
 
-            var perfilConfigurado = await _workFlow.Repository<Profile>()
-                .Query(asNoTracking: true)
-                .FirstOrDefaultAsync(p => p.CompanyId == companyId &&
-                    !string.IsNullOrEmpty(p.SmtpEmail) &&
-                    !string.IsNullOrEmpty(p.SmtpPassword));
+            var smtpConfiguration = await companySettings.GetSmtpCredentialsAsync(companyId);
 
-            if (perfilConfigurado == null) return (false, "El servidor de correos SMTP no está configurado.");
+            if (smtpConfiguration is null) return (false, "El servidor de correos SMTP no está configurado.");
 
             string nuevaClavePlana = Guid.NewGuid().ToString("N")[..8];
 
@@ -655,8 +647,8 @@ namespace InventoryAPI.Services
             userDb.MustChangePassword = true;
             await _workFlow.CompleteAsync();
 
-            string smtpPassword = secretProtector.Unprotect(perfilConfigurado.SmtpPassword!);
-            _ = EnviarCorreoBienvenidaAsync(userDb, nuevaClavePlana, perfilConfigurado.SmtpEmail!, smtpPassword);
+            _ = EnviarCorreoBienvenidaAsync(
+                userDb, nuevaClavePlana, smtpConfiguration.Email, smtpConfiguration.Password);
 
             return (true, "Nuevas credenciales generadas y enviadas con éxito.");
         }

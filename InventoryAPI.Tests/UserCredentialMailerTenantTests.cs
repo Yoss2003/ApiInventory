@@ -40,15 +40,44 @@ public sealed class UserCredentialMailerTenantTests
         });
         await db.SaveChangesAsync();
 
+        var settings = new CompanySettingsService(db, new TestProtector());
         var mailer = new UserCredentialMailer(
-            db,
+            settings,
             new ConfigurationBuilder().Build(),
-            new TestProtector(),
             NullLogger<UserCredentialMailer>.Instance);
 
         Assert.True(await mailer.IsConfiguredAsync(1));
         Assert.False(await mailer.IsConfiguredAsync(2));
         Assert.False(await mailer.IsConfiguredAsync(0));
+    }
+
+    [Fact]
+    public async Task IsConfiguredAsync_DoesNotChooseBetweenMultipleLegacyProfiles()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var db = new AppDbContext(options);
+        db.Profiles.AddRange(
+            new Profile
+            {
+                Id = 11, CompanyId = 3, Username = "admin-one",
+                SmtpEmail = "one@example.test", SmtpPassword = "secret-one"
+            },
+            new Profile
+            {
+                Id = 12, CompanyId = 3, Username = "admin-two",
+                SmtpEmail = "two@example.test", SmtpPassword = "secret-two"
+            });
+        await db.SaveChangesAsync();
+
+        var settings = new CompanySettingsService(db, new TestProtector());
+        var mailer = new UserCredentialMailer(
+            settings,
+            new ConfigurationBuilder().Build(),
+            NullLogger<UserCredentialMailer>.Instance);
+
+        Assert.False(await mailer.IsConfiguredAsync(3));
     }
 
     [Fact]
@@ -68,10 +97,10 @@ public sealed class UserCredentialMailerTenantTests
         });
         await db.SaveChangesAsync();
 
+        var settings = new CompanySettingsService(db, new TestProtector());
         var mailer = new UserCredentialMailer(
-            db,
+            settings,
             new ConfigurationBuilder().Build(),
-            new TestProtector(),
             NullLogger<UserCredentialMailer>.Instance);
 
         Assert.True(await mailer.IsConfiguredAsync(2));
