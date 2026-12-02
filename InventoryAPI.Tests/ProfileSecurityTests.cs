@@ -201,10 +201,13 @@ public sealed class ProfileSecurityTests
     }
 
     [Fact]
-    public void ProfileApiDtos_DoNotExposeUnimplementedLegacyFlags()
+    public void ProfileApiDtos_DoNotExposeRetiredLegacyFields()
     {
-        var legacyFlags = new[]
+        var legacyFields = new[]
         {
+            "CurrencyId",
+            "MeasurementUnitId",
+            "SalesModeId",
             "UseAuthentication",
             "SharedActivity",
             "UseBarcodes",
@@ -212,11 +215,52 @@ public sealed class ProfileSecurityTests
             "GenerateCodes"
         };
 
-        foreach (var flag in legacyFlags)
+        foreach (var field in legacyFields)
         {
-            Assert.Null(typeof(ProfileReadDto).GetProperty(flag));
-            Assert.Null(typeof(ProfileWriteDto).GetProperty(flag));
+            Assert.Null(typeof(ProfileReadDto).GetProperty(field));
+            Assert.Null(typeof(ProfileWriteDto).GetProperty(field));
+            Assert.NotNull(typeof(Profile).GetProperty(field));
         }
+    }
+
+    [Fact]
+    public async Task UpdateProfileAsync_PreservesRetiredLegacyFieldValues()
+    {
+        await using var db = CreateContext();
+        db.Profiles.Add(new Profile
+        {
+            Id = 7,
+            CompanyId = 20,
+            Username = "legacy",
+            CurrencyId = 2,
+            MeasurementUnitId = 4,
+            SalesModeId = 3,
+            UseAuthentication = true,
+            SharedActivity = true,
+            UseBarcodes = true,
+            CalculateDevaluation = true,
+            GenerateCodes = true
+        });
+        await db.SaveChangesAsync();
+
+        var service = new ProfileService(new WorkFlow(db), Protector);
+        var result = await service.UpdateProfileAsync(7, new ProfileWriteDto
+        {
+            Id = 7,
+            Username = "legacy",
+            ApplyLateFee = true
+        }, companyId: 20);
+
+        Assert.Equal(ServiceStatus.NoContent, result.Status);
+        var saved = await db.Profiles.AsNoTracking().SingleAsync(item => item.Id == 7);
+        Assert.Equal(2, saved.CurrencyId);
+        Assert.Equal(4, saved.MeasurementUnitId);
+        Assert.Equal(3, saved.SalesModeId);
+        Assert.True(saved.UseAuthentication);
+        Assert.True(saved.SharedActivity);
+        Assert.True(saved.UseBarcodes);
+        Assert.True(saved.CalculateDevaluation);
+        Assert.True(saved.GenerateCodes);
     }
 
 }
