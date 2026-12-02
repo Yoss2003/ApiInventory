@@ -1,57 +1,32 @@
-using InventoryAPI.Services.IServices;
 using System.Net;
-using System.Net.Mail;
-using System.Net.Sockets;
-using System.Security.Authentication;
-using System.Security.Cryptography;
+using InventoryAPI.Services.IServices;
 
 namespace InventoryAPI.Services;
 
-/// <summary>Correo de bienvenida con credenciales temporales; no registra ni devuelve claves al administrador.</summary>
+/// <summary>Envío de credenciales temporales por el transporte global de OmniStock.</summary>
 public sealed class UserCredentialMailer(
-    ICompanySettingsService companySettings,
-    IConfiguration config,
+    IEmailSender emailSender,
     ILogger<UserCredentialMailer> logger) : IUserCredentialMailer
 {
     public static string NewTemporaryPassword() =>
-        Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
 
-    private sealed record SmtpConfig(string Host, int Port, string Sender, string Username, string Password);
-
-    public async Task<bool> IsConfiguredAsync(int companyId)
-        => companyId > 0 && await ConfigurationAsync(companyId) is not null;
-
-    private async Task<SmtpConfig?> ConfigurationAsync(int companyId)
-    {
-        if (companyId <= 0) return null;
-
-        // La configuración de entorno es una configuración global explícita del sistema.
-        var host = config["PasswordRecovery:SmtpHost"];
-        var sender = config["PasswordRecovery:SenderEmail"];
-        var username = config["PasswordRecovery:SmtpUser"];
-        var password = config["PasswordRecovery:SmtpPassword"];
-        if (!string.IsNullOrWhiteSpace(host) && !string.IsNullOrWhiteSpace(sender) &&
-            !string.IsNullOrWhiteSpace(username) && !string.IsNullOrWhiteSpace(password))
-            return new SmtpConfig(host, int.TryParse(config["PasswordRecovery:SmtpPort"], out var port) ? port : 587,
-                sender, username, password);
-
-        // El servicio resuelve CompanySettings y solo permite fallback legacy
-        // cuando existe exactamente un perfil para la empresa.
-        var credentials = await companySettings.GetSmtpCredentialsAsync(companyId);
-        if (credentials is null)
-            return null;
-
-        return new SmtpConfig("smtp.gmail.com", 587,
-            credentials.Email, credentials.Email, credentials.Password);
-    }
+    public Task<bool> IsConfiguredAsync(int companyId) =>
+        Task.FromResult(companyId > 0 && emailSender.IsConfigured);
 
     public async Task<(bool Sent, string Message)> SendAsync(
-        int companyId, string recipientEmail, string firstName, string username,
+        int companyId,
+        string recipientEmail,
+        string firstName,
+        string username,
         string password)
     {
-        var smtpConfig = await ConfigurationAsync(companyId);
-        if (smtpConfig is null) return (false, "SMTP no está configurado para esta empresa; configura el remitente antes de registrar personal.");
-        if (string.IsNullOrWhiteSpace(recipientEmail)) return (false, "El usuario debe tener un correo válido.");
+        if (companyId <= 0)
+            return (false, "La empresa indicada no es válida.");
+        if (string.IsNullOrWhiteSpace(recipientEmail))
+            return (false, "El usuario debe tener un correo válido.");
+        if (!emailSender.IsConfigured)
+            return (false, "El servicio global de correo no está configurado en el servidor.");
 
         var safeName = WebUtility.HtmlEncode(firstName);
         var safeUser = WebUtility.HtmlEncode(username);
@@ -73,61 +48,44 @@ public sealed class UserCredentialMailer(
             <p style="font-size:12px;color:#748390;text-align:center">Correo automático de OmniStock.</p>
           </div>
           """;
+
         try
         {
-            using var smtp = new SmtpClient(smtpConfig.Host, smtpConfig.Port)
-            {
-                EnableSsl = true,
-                Credentials = new NetworkCredential(smtpConfig.Username, smtpConfig.Password),
-                Timeout = 20000
-            };
-            using var mail = new MailMessage(new MailAddress(smtpConfig.Sender, "OmniStock"),
-                new MailAddress(recipientEmail.Trim()))
-            {
-                Subject = "Bienvenido a OmniStock — credenciales temporales",
-                Body = html,
-                IsBodyHtml = true
-            };
-            await smtp.SendMailAsync(mail);
+            await emailSender.SendAsync(new OutboundEmail(
+                recipientEmail.Trim(),
+                "Bienvenido a OmniStock — credenciales temporales",
+                html,
+                IsHtml: true));
             return (true, "Se enviaron las credenciales al correo del usuario.");
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex,
-                "Fallo al enviar credenciales por SMTP en empresa {CompanyId} (tipo {ErrorType})",
-                companyId, ex.GetType().Name);
-            return (false, DescribeSmtpFailure(ex));
+            logger.LogWarning(
+                ex,
+                "Fallo al enviar credenciales por correo global para empresa {CompanyId} (tipo {ErrorType})",
+                companyId,
+                ex.GetType().Name);
+            return (false, DescribeDeliveryFailure(ex));
         }
     }
 
-    private static string DescribeSmtpFailure(Exception error)
+    private static string DescribeDeliveryFailure(Exception error)
     {
-        const string retry = " El usuario y su inventario sí se guardaron. Corrige SMTP y usa Reenviar credenciales.";
-        if (error is SmtpFailedRecipientException)
+        const string retry =
+            " La cuenta y su inventario siguen creados. Corrige el correo del servidor y vuelve a enviar las credenciales.";
+        if (error is System.Net.Mail.SmtpFailedRecipientException)
             return "El servidor de correo rechazó al destinatario. Revisa que el correo sea correcto." + retry;
 
-        if (error is SmtpException smtp)
+        if (error is System.Net.Mail.SmtpException smtp)
         {
             var raw = smtp.Message ?? string.Empty;
             if (raw.Contains("5.7.8", StringComparison.OrdinalIgnoreCase) ||
                 raw.Contains("5.7.9", StringComparison.OrdinalIgnoreCase) ||
                 raw.Contains("authentication", StringComparison.OrdinalIgnoreCase) ||
                 raw.Contains("credentials", StringComparison.OrdinalIgnoreCase))
-                return "SMTP rechazó la autenticación. Verifica el remitente y la contraseña de aplicación." + retry;
-
-            if (smtp.StatusCode is SmtpStatusCode.MustIssueStartTlsFirst)
-                return "El servidor requiere TLS/STARTTLS. Revisa el host, puerto y seguridad SMTP." + retry;
-
-            if (smtp.InnerException is SocketException or AuthenticationException ||
-                smtp.StatusCode is SmtpStatusCode.ServiceNotAvailable)
-                return "No se pudo conectar de forma segura al servidor SMTP. Revisa red, host y puerto." + retry;
-
-            return "SMTP no confirmó el envío. Verifica el remitente, las credenciales y la configuración de correo." + retry;
+                return "El servidor de correo rechazó la autenticación. Revisa las credenciales globales del servidor." + retry;
         }
 
-        if (error is SocketException or AuthenticationException)
-            return "No se pudo establecer una conexión segura con SMTP. Revisa host, puerto y red." + retry;
-
-        return "No se confirmó el envío del correo por SMTP. Revisa los registros de la API." + retry;
+        return "No se confirmó el envío del correo. Revisa la configuración y los registros de la API." + retry;
     }
 }
