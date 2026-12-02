@@ -48,6 +48,14 @@ public sealed class CompanySettingsService(
         if (request.GraceDays < 0)
             return ServiceResult.BadRequest("Los días de gracia no pueden ser negativos.");
 
+        if (request.DateFormatId.HasValue &&
+            !await db.DateFormats.AsNoTracking().AnyAsync(item => item.Id == request.DateFormatId.Value))
+            return ServiceResult.BadRequest("El formato de fecha seleccionado no existe.");
+
+        if (request.TimeZoneId.HasValue &&
+            !await db.TimeZones.AsNoTracking().AnyAsync(item => item.Id == request.TimeZoneId.Value))
+            return ServiceResult.BadRequest("La zona horaria seleccionada no existe.");
+
         if (request.LateFeePercentage.HasValue &&
             (!float.IsFinite(request.LateFeePercentage.Value) || request.LateFeePercentage.Value < 0))
             return ServiceResult.BadRequest("El porcentaje de mora debe ser un número válido igual o mayor que cero.");
@@ -102,6 +110,8 @@ public sealed class CompanySettingsService(
         settings.ApplyLateFee = request.ApplyLateFee;
         settings.LateFeePercentage = request.LateFeePercentage;
         settings.GraceDays = request.GraceDays;
+        settings.DateFormatId = request.DateFormatId;
+        settings.TimeZoneId = request.TimeZoneId;
         settings.SmtpEmail = smtpEmail;
         settings.SmtpApproverEmail = approverEmail;
         settings.QrBilletera = NormalizeOptional(request.QrBilletera);
@@ -182,6 +192,8 @@ public sealed class CompanySettingsService(
             settings.ApplyLateFee,
             settings.LateFeePercentage,
             settings.GraceDays,
+            settings.DateFormatId,
+            settings.TimeZoneId,
             settings.SmtpEmail,
             HasValidSmtpPassword(settings.SmtpPassword),
             settings.SmtpApproverEmail,
@@ -200,6 +212,8 @@ public sealed class CompanySettingsService(
             legacy.ApplyLateFee,
             legacy.LateFeePercentage,
             legacy.GraceDays,
+            legacy.DateFormatId,
+            legacy.TimeZoneId,
             legacy.SmtpEmail,
             HasValidSmtpPassword(legacy.SmtpPassword),
             legacy.SmtpApproverEmail,
@@ -222,6 +236,8 @@ public sealed class CompanySettingsService(
             ApplyLateFee: false,
             LateFeePercentage: null,
             GraceDays: 0,
+            DateFormatId: null,
+            TimeZoneId: null,
             SmtpEmail: null,
             HasSmtpPassword: false,
             SmtpApproverEmail: null,
