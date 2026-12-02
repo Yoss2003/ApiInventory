@@ -8,10 +8,7 @@ public sealed record ProfileReadDto(
     int? ThemeId,
     int? NotificationId,
     int? DateFormatId,
-    int? CurrencyId,
-    int? MeasurementUnitId,
     int? TimeZoneId,
-    int? SalesModeId,
     bool ApplyLateFee,
     float? LateFeePercentage,
     int? GraceDays,
@@ -28,10 +25,7 @@ public sealed class ProfileWriteDto
     public int? ThemeId { get; set; }
     public int? NotificationId { get; set; }
     public int? DateFormatId { get; set; }
-    public int? CurrencyId { get; set; }
-    public int? MeasurementUnitId { get; set; }
     public int? TimeZoneId { get; set; }
-    public int? SalesModeId { get; set; }
     public bool ApplyLateFee { get; set; }
     public float? LateFeePercentage { get; set; }
     public int? GraceDays { get; set; }

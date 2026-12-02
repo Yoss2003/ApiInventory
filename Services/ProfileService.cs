@@ -18,10 +18,7 @@ namespace InventoryAPI.Services
             p.ThemeId,
             p.NotificationId,
             p.DateFormatId,
-            p.CurrencyId,
-            p.MeasurementUnitId,
             p.TimeZoneId,
-            p.SalesModeId,
             p.ApplyLateFee,
             p.LateFeePercentage,
             p.GraceDays,
@@ -176,10 +173,7 @@ namespace InventoryAPI.Services
                 ThemeId = dto.ThemeId,
                 NotificationId = dto.NotificationId,
                 DateFormatId = dto.DateFormatId,
-                CurrencyId = dto.CurrencyId,
-                MeasurementUnitId = dto.MeasurementUnitId,
                 TimeZoneId = dto.TimeZoneId,
-                SalesModeId = dto.SalesModeId,
                 ApplyLateFee = dto.ApplyLateFee,
                 LateFeePercentage = dto.LateFeePercentage,
                 GraceDays = dto.GraceDays,
@@ -211,10 +205,7 @@ namespace InventoryAPI.Services
             existingProfile.ThemeId = dto.ThemeId;
             existingProfile.NotificationId = dto.NotificationId;
             existingProfile.DateFormatId = dto.DateFormatId;
-            existingProfile.CurrencyId = dto.CurrencyId;
-            existingProfile.MeasurementUnitId = dto.MeasurementUnitId;
             existingProfile.TimeZoneId = dto.TimeZoneId;
-            existingProfile.SalesModeId = dto.SalesModeId;
             existingProfile.ApplyLateFee = dto.ApplyLateFee;
             existingProfile.LateFeePercentage = dto.LateFeePercentage;
             existingProfile.GraceDays = dto.GraceDays;
