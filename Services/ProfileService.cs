@@ -22,11 +22,6 @@ namespace InventoryAPI.Services
             p.MeasurementUnitId,
             p.TimeZoneId,
             p.SalesModeId,
-            p.UseAuthentication,
-            p.SharedActivity,
-            p.UseBarcodes,
-            p.CalculateDevaluation,
-            p.GenerateCodes,
             p.ApplyLateFee,
             p.LateFeePercentage,
             p.GraceDays,
@@ -185,11 +180,6 @@ namespace InventoryAPI.Services
                 MeasurementUnitId = dto.MeasurementUnitId,
                 TimeZoneId = dto.TimeZoneId,
                 SalesModeId = dto.SalesModeId,
-                UseAuthentication = dto.UseAuthentication,
-                SharedActivity = dto.SharedActivity,
-                UseBarcodes = dto.UseBarcodes,
-                CalculateDevaluation = dto.CalculateDevaluation,
-                GenerateCodes = dto.GenerateCodes,
                 ApplyLateFee = dto.ApplyLateFee,
                 LateFeePercentage = dto.LateFeePercentage,
                 GraceDays = dto.GraceDays,
@@ -225,11 +215,6 @@ namespace InventoryAPI.Services
             existingProfile.MeasurementUnitId = dto.MeasurementUnitId;
             existingProfile.TimeZoneId = dto.TimeZoneId;
             existingProfile.SalesModeId = dto.SalesModeId;
-            existingProfile.UseAuthentication = dto.UseAuthentication;
-            existingProfile.SharedActivity = dto.SharedActivity;
-            existingProfile.UseBarcodes = dto.UseBarcodes;
-            existingProfile.CalculateDevaluation = dto.CalculateDevaluation;
-            existingProfile.GenerateCodes = dto.GenerateCodes;
             existingProfile.ApplyLateFee = dto.ApplyLateFee;
             existingProfile.LateFeePercentage = dto.LateFeePercentage;
             existingProfile.GraceDays = dto.GraceDays;
