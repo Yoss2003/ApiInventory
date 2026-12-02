@@ -862,6 +862,8 @@ namespace InventoryAPI.Migrations
                         .IsUnique()
                         .HasDatabaseName("IX_UserPreferences_CompanyId_UserId");
 
+                    b.HasIndex("UserId");
+
                     b.ToTable("UserPreferences");
                 });
 
