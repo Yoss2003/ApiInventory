@@ -137,7 +137,8 @@ public sealed class ProfileSecurityTests
         Assert.True(saved.ShowThumbnails);
         Assert.False(saved.CompactView);
         Assert.Equal("smtp@empresa.test", saved.SmtpEmail);
-        Assert.Equal(Protector.Protect("SMTP-secret"), saved.SmtpPassword);
+        Assert.True(Protector.TryUnprotect(saved.SmtpPassword, out var storedSmtpPassword));
+        Assert.Equal("SMTP-secret", storedSmtpPassword);
         Assert.True(saved.ApplyLateFee);
         Assert.Equal(7, saved.GraceDays);
         Assert.Equal(1.5f, saved.LateFeePercentage);
