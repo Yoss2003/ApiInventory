@@ -199,8 +199,9 @@ public sealed class ProfileSecurityTests
         Assert.Empty(await db.UserPreferences.ToListAsync());
         Assert.Empty(await db.Profiles.ToListAsync());
     }
+
     [Fact]
-    public void ProfileApiDtos_DoNotExposeUnimplementedLegacyFlags()
+    public void ProfileApiDtos_DoNotExposeUnimplementedLegacyFlags
     {
         var legacyFlags = new[]
         {
