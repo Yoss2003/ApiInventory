@@ -50,12 +50,13 @@ public sealed class SmtpEmailSender(
         // Email:* es el nombre de configuración preferido. Se mantienen las claves
         // PasswordRecovery:* como alias para no obligar a rotar variables existentes
         // en el entorno desplegado durante esta migración.
-        var host = Read("Email:SmtpHost", "PasswordRecovery:SmtpHost");
-        var sender = Read("Email:SenderEmail", "PasswordRecovery:SenderEmail");
+        var host = Read("Email:SmtpHost", "PasswordRecovery:SmtpHost")?.Trim();
+        var sender = Read("Email:SenderEmail", "PasswordRecovery:SenderEmail")?.Trim();
         var username = Read("Email:SmtpUser", "PasswordRecovery:SmtpUser");
         var password = Read("Email:SmtpPassword", "PasswordRecovery:SmtpPassword");
 
         if (string.IsNullOrWhiteSpace(host) ||
+            Uri.CheckHostName(host) == UriHostNameType.Unknown ||
             string.IsNullOrWhiteSpace(sender) ||
             string.IsNullOrWhiteSpace(username) ||
             string.IsNullOrWhiteSpace(password))
@@ -73,9 +74,10 @@ public sealed class SmtpEmailSender(
             !bool.TryParse(enableSslValue, out enableSsl))
             return null;
 
+        MailAddress senderAddress;
         try
         {
-            _ = new MailAddress(sender);
+            senderAddress = new MailAddress(sender);
         }
         catch (FormatException)
         {
@@ -84,9 +86,9 @@ public sealed class SmtpEmailSender(
 
         var senderName = Read("Email:SenderName", "PasswordRecovery:SenderName");
         return new SmtpServerOptions(
-            host.Trim(),
+            host,
             port,
-            sender.Trim(),
+            senderAddress.Address,
             string.IsNullOrWhiteSpace(senderName) ? "OmniStock" : senderName.Trim(),
             username.Trim(),
             password,
