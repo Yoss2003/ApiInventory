@@ -61,9 +61,114 @@ namespace InventoryAPI.Services
 
             var profile = await _workFlow.Repository<Profile>()
                 .Query(asNoTracking: true)
-                .FirstOrDefaultAsync(p => p.CompanyId == companyId && p.Username != null && p.Username.ToLower() == normalized);
+                .Where(p => p.CompanyId == companyId && p.Username != null && p.Username.ToLower() == normalized)
+                .OrderBy(p => p.Id)
+                .FirstOrDefaultAsync();
 
             return profile is null ? null : ToReadDto(profile);
+        }
+
+        public async Task<UserPreferencesDto?> GetUserPreferencesAsync(int userId, int companyId)
+        {
+            if (userId <= 0 || companyId <= 0) return null;
+
+            var userExists = await _workFlow.Repository<User>()
+                .Query(asNoTracking: true)
+                .AnyAsync(user => user.Id == userId && user.CompanyId == companyId);
+
+            if (!userExists) return null;
+
+            var preferences = await _workFlow.Repository<UserPreference>()
+                .Query(asNoTracking: true)
+                .FirstOrDefaultAsync(item => item.UserId == userId && item.CompanyId == companyId);
+
+            return preferences is null
+                ? new UserPreferencesDto(null, null, null, null, null, true, false)
+                : new UserPreferencesDto(
+                    preferences.LanguageId,
+                    preferences.ThemeId,
+                    preferences.NotificationId,
+                    preferences.DateFormatId,
+                    preferences.TimeZoneId,
+                    preferences.ShowThumbnails,
+                    preferences.CompactView);
+        }
+
+        public async Task<ServiceResult> UpdateUserPreferencesAsync(
+            int userId,
+            int companyId,
+            UserPreferencesWriteDto dto)
+        {
+            ArgumentNullException.ThrowIfNull(dto);
+
+            if (userId <= 0 || companyId <= 0)
+                return ServiceResult.NotFound();
+
+            if (dto.ShowThumbnails is null || dto.CompactView is null)
+                return ServiceResult.BadRequest(
+                    "Debes enviar las preferencias de miniaturas y densidad de vista.");
+
+            var userExists = await _workFlow.Repository<User>()
+                .Query(asNoTracking: true)
+                .AnyAsync(user => user.Id == userId && user.CompanyId == companyId);
+
+            if (!userExists) return ServiceResult.NotFound();
+
+            if (dto.LanguageId.HasValue &&
+                !await _workFlow.Repository<Language>().Query()
+                    .AnyAsync(item => item.Id == dto.LanguageId.Value))
+                return ServiceResult.BadRequest("El idioma seleccionado no existe.");
+
+            if (dto.ThemeId.HasValue &&
+                !await _workFlow.Repository<Theme>().Query()
+                    .AnyAsync(item => item.Id == dto.ThemeId.Value))
+                return ServiceResult.BadRequest("El tema seleccionado no existe.");
+
+            if (dto.NotificationId.HasValue &&
+                !await _workFlow.Repository<Notification>().Query()
+                    .AnyAsync(item => item.Id == dto.NotificationId.Value && item.CompanyId == companyId))
+                return ServiceResult.BadRequest("El canal de notificación no pertenece a la empresa actual.");
+
+            if (dto.DateFormatId.HasValue &&
+                !await _workFlow.Repository<DateFormat>().Query()
+                    .AnyAsync(item => item.Id == dto.DateFormatId.Value))
+                return ServiceResult.BadRequest("El formato de fecha seleccionado no existe.");
+
+            if (dto.TimeZoneId.HasValue &&
+                !await _workFlow.Repository<TimeZoneItem>().Query()
+                    .AnyAsync(item => item.Id == dto.TimeZoneId.Value))
+                return ServiceResult.BadRequest("La zona horaria seleccionada no existe.");
+
+            var preferencesRepository = _workFlow.Repository<UserPreference>();
+            var preferences = await preferencesRepository.Query(asNoTracking: false)
+                .FirstOrDefaultAsync(item => item.UserId == userId && item.CompanyId == companyId);
+
+            var isNew = preferences is null;
+            if (isNew)
+            {
+                preferences = new UserPreference
+                {
+                    UserId = userId,
+                    CompanyId = companyId
+                };
+                await preferencesRepository.AddAsync(preferences);
+            }
+
+            // Este agregado contiene exclusivamente las preferencias del usuario.
+            // No lee ni modifica Profile ni configuraciones empresariales legacy.
+            preferences.LanguageId = dto.LanguageId;
+            preferences.ThemeId = dto.ThemeId;
+            preferences.NotificationId = dto.NotificationId;
+            preferences.DateFormatId = dto.DateFormatId;
+            preferences.TimeZoneId = dto.TimeZoneId;
+            preferences.ShowThumbnails = dto.ShowThumbnails.Value;
+            preferences.CompactView = dto.CompactView.Value;
+
+            if (!isNew)
+                preferencesRepository.Update(preferences);
+
+            await _workFlow.CompleteAsync();
+            return ServiceResult.NoContent();
         }
 
         public async Task<ServiceResult> CreateProfileAsync(ProfileWriteDto dto, int companyId)
