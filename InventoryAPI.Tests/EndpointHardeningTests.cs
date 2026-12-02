@@ -1,4 +1,5 @@
 using InventoryAPI.Controllers;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Reflection;
 
@@ -19,13 +20,29 @@ public sealed class EndpointHardeningTests
     [Fact]
     public void SensitiveUserOperations_UseAuthenticationRateLimitPolicy()
     {
-        AssertRateLimited(nameof(UsersController.Enable2FA));
-        AssertRateLimited(nameof(UsersController.TestEmailConfiguration));
+        AssertRateLimited(typeof(UsersController), nameof(UsersController.Enable2FA));
+        AssertRateLimited(typeof(EmailController), nameof(EmailController.Test));
     }
 
-    private static void AssertRateLimited(string methodName)
+    [Fact]
+    public void EmailDiagnostic_InheritsAuthenticationRequirement()
     {
-        var method = typeof(UsersController).GetMethod(methodName);
+        var authorization = typeof(EmailController).BaseType?
+            .GetCustomAttribute<AuthorizeAttribute>();
+
+        Assert.NotNull(authorization);
+    }
+
+    [Fact]
+    public void TenantSuppliedSmtpEndpoints_AreNoLongerExposed()
+    {
+        Assert.Null(typeof(UsersController).GetMethod("TestEmailConfiguration"));
+        Assert.Null(typeof(CompanySettingsController).GetMethod("TestSmtp"));
+    }
+
+    private static void AssertRateLimited(Type controller, string methodName)
+    {
+        var method = controller.GetMethod(methodName);
         Assert.NotNull(method);
         var attribute = method!.GetCustomAttribute<EnableRateLimitingAttribute>();
         Assert.NotNull(attribute);
