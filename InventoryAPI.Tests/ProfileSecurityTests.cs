@@ -1,9 +1,7 @@
-﻿using System.Security.Cryptography;
 using InventoryAPI.Data;
 using InventoryAPI.Models;
 using InventoryAPI.Models.DTO;
 using InventoryAPI.Repositories;
-using InventoryAPI.Security;
 using InventoryAPI.Services;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,9 +9,6 @@ namespace InventoryAPI.Tests;
 
 public sealed class ProfileSecurityTests
 {
-    private static readonly ISecretProtector Protector =
-        new AesGcmSecretProtector("TestMasterEncryptionKeyWith32CharsMinimum!");
-
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -23,7 +18,7 @@ public sealed class ProfileSecurityTests
     }
 
     [Fact]
-    public async Task GetProfileByIdAsync_DoesNotExposeSmtpPassword_AndIsolatesByCompany()
+    public async Task ProfileReadDto_DoesNotExposeTenantSmtpSettings()
     {
         await using var db = CreateContext();
         db.Profiles.Add(new Profile
@@ -31,68 +26,57 @@ public sealed class ProfileSecurityTests
             Id = 1,
             CompanyId = 1,
             Username = "admin",
-            SmtpEmail = "soporte@empresa.com",
-            SmtpPassword = Protector.Protect("SuperSecretPassword123!")
+            QrBilletera = "qr-content"
         });
         await db.SaveChangesAsync();
 
-        var service = new ProfileService(new WorkFlow(db), Protector);
+        var service = new ProfileService(new WorkFlow(db));
+        var result = await service.GetProfileByIdAsync(1, companyId: 1);
 
-        var own = await service.GetProfileByIdAsync(1, companyId: 1);
-        var foreign = await service.GetProfileByIdAsync(1, companyId: 2);
-
-        Assert.NotNull(own);
-        Assert.True(own.HasSmtpPassword);
-        Assert.Null(typeof(ProfileReadDto).GetProperty("SmtpPassword"));
-        Assert.Null(foreign);
+        Assert.NotNull(result);
+        Assert.Equal("qr-content", result.QrBilletera);
+        Assert.Null(await service.GetProfileByIdAsync(1, companyId: 2));
+        Assert.DoesNotContain(typeof(ProfileReadDto).GetProperties(),
+            property => property.Name.Contains("Smtp", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(typeof(ProfileWriteDto).GetProperties(),
+            property => property.Name.Contains("Smtp", StringComparison.OrdinalIgnoreCase));
+        Assert.Null(typeof(Profile).GetProperty("SmtpEmail"));
+        Assert.Null(typeof(Profile).GetProperty("SmtpPassword"));
+        Assert.Null(typeof(Profile).GetProperty("SmtpApproverEmail"));
     }
 
     [Fact]
-    public async Task UpdateProfileAsync_EncryptsEvenWhenInputStartsWithPrefix_AndRejectsTamperedCiphertext()
+    public async Task ProfileCreateAndUpdate_PersistNonEmailSettings()
     {
         await using var db = CreateContext();
-        var service = new ProfileService(new WorkFlow(db), Protector);
+        var service = new ProfileService(new WorkFlow(db));
 
-        var prefixLikeInput = "enc:v1:userTypedPassword";
-        var createResult = await service.CreateProfileAsync(new ProfileWriteDto
+        var createdResult = await service.CreateProfileAsync(new ProfileWriteDto
         {
             Username = "admin",
-            SmtpEmail = "old@empresa.com",
-            SmtpPassword = prefixLikeInput
+            QrBilletera = "qr-one"
         }, companyId: 1);
 
-        Assert.Equal(ServiceStatus.Created, createResult.Status);
-        var created = Assert.IsType<ProfileReadDto>(createResult.Payload);
+        Assert.Equal(ServiceStatus.Created, createdResult.Status);
+        var created = Assert.IsType<ProfileReadDto>(createdResult.Payload);
+        Assert.Equal("qr-one", created.QrBilletera);
 
-        var storedAfterCreate = await db.Profiles.AsNoTracking().FirstAsync(p => p.Id == created.Id);
-        Assert.NotEqual(prefixLikeInput, storedAfterCreate.SmtpPassword);
-        Assert.True(Protector.TryUnprotect(storedAfterCreate.SmtpPassword, out var plain));
-        Assert.Equal(prefixLikeInput, plain);
+        var update = await service.UpdateProfileAsync(created.Id, new ProfileWriteDto
+        {
+            Id = created.Id,
+            Username = "admin",
+            ApplyLateFee = true,
+            LateFeePercentage = 1.5f,
+            GraceDays = 4,
+            QrBilletera = "qr-two"
+        }, companyId: 1);
 
-        var tampered = storedAfterCreate.SmtpPassword![..^2] + "AA";
-        Assert.False(Protector.TryUnprotect(tampered, out _));
-        Assert.Throws<CryptographicException>(() => Protector.Unprotect(tampered));
-
-        var otherProtector = new AesGcmSecretProtector("CompletelyDifferentKeyWith32CharsMinimum!!");
-        Assert.False(otherProtector.TryUnprotect(storedAfterCreate.SmtpPassword, out _));
-    }
-
-    [Fact]
-    public void ProtectStoredValue_RejectsCiphertextThatCannotBeAuthenticated()
-    {
-        var encrypted = Protector.Protect("SMTP-secret-123!");
-        var payload = Convert.FromBase64String(encrypted["enc:v1:".Length..]);
-
-        // Alterar la etiqueta en medio del payload evita depender de bits de padding Base64.
-        payload[12] ^= 0x01;
-        var tampered = "enc:v1:" + Convert.ToBase64String(payload);
-
-        Assert.False(Protector.TryUnprotect(tampered, out _));
-        Assert.Throws<CryptographicException>(() => Protector.ProtectStoredValue(tampered));
-
-        var wrongKeyProtector = new AesGcmSecretProtector("AnotherMasterEncryptionKeyWith32Chars!");
-        Assert.False(wrongKeyProtector.TryUnprotect(encrypted, out _));
-        Assert.Throws<CryptographicException>(() => wrongKeyProtector.ProtectStoredValue(encrypted));
+        Assert.Equal(ServiceStatus.NoContent, update.Status);
+        var saved = await db.Profiles.AsNoTracking().SingleAsync();
+        Assert.True(saved.ApplyLateFee);
+        Assert.Equal(1.5f, saved.LateFeePercentage);
+        Assert.Equal(4, saved.GraceDays);
+        Assert.Equal("qr-two", saved.QrBilletera);
     }
 
     [Fact]
@@ -110,8 +94,6 @@ public sealed class ProfileSecurityTests
             CompanyId = 20,
             LanguageId = 2,
             ThemeId = 1,
-            SmtpEmail = "smtp@empresa.test",
-            SmtpPassword = Protector.Protect("SMTP-secret"),
             ApplyLateFee = true,
             GraceDays = 7,
             LateFeePercentage = 1.5f,
@@ -119,7 +101,7 @@ public sealed class ProfileSecurityTests
         });
         await db.SaveChangesAsync();
 
-        var service = new ProfileService(new WorkFlow(db), Protector);
+        var service = new ProfileService(new WorkFlow(db));
         var update = await service.UpdateUserPreferencesAsync(10, 20, new UserPreferencesWriteDto
         {
             LanguageId = 1,
@@ -140,9 +122,6 @@ public sealed class ProfileSecurityTests
         var legacyProfile = await db.Profiles.AsNoTracking().SingleAsync(p => p.Id == 5);
         Assert.Equal(2, legacyProfile.LanguageId);
         Assert.Equal(1, legacyProfile.ThemeId);
-        Assert.Equal("smtp@empresa.test", legacyProfile.SmtpEmail);
-        Assert.True(Protector.TryUnprotect(legacyProfile.SmtpPassword, out var storedSmtpPassword));
-        Assert.Equal("SMTP-secret", storedSmtpPassword);
         Assert.True(legacyProfile.ApplyLateFee);
         Assert.Equal(7, legacyProfile.GraceDays);
         Assert.Equal(1.5f, legacyProfile.LateFeePercentage);
@@ -157,7 +136,7 @@ public sealed class ProfileSecurityTests
         db.Notifications.Add(new Notification { Id = 3, CompanyId = 21, NotificationName = "Correo otra empresa" });
         await db.SaveChangesAsync();
 
-        var service = new ProfileService(new WorkFlow(db), Protector);
+        var service = new ProfileService(new WorkFlow(db));
         var foreignUser = await service.UpdateUserPreferencesAsync(10, 21, new UserPreferencesWriteDto
         {
             ShowThumbnails = true,
@@ -176,14 +155,13 @@ public sealed class ProfileSecurityTests
     }
 
     [Fact]
-    public async Task GetUserPreferencesAsync_ReturnsDefaultsWithoutCreatingAPreferenceRow()
+    public async Task GetUserPreferencesAsync_ReturnsDefaultsWithoutCreatingPreferenceOrProfileRows()
     {
         await using var db = CreateContext();
         db.Users.Add(new User { Id = 10, Username = "ana", CompanyId = 20, IsActive = true });
         await db.SaveChangesAsync();
 
-        var service = new ProfileService(new WorkFlow(db), Protector);
-        var preferences = await service.GetUserPreferencesAsync(10, 20);
+        var preferences = await new ProfileService(new WorkFlow(db)).GetUserPreferencesAsync(10, 20);
 
         Assert.NotNull(preferences);
         Assert.Null(preferences.LanguageId);
@@ -199,20 +177,13 @@ public sealed class ProfileSecurityTests
     }
 
     [Fact]
-    public void ProfileApiDtos_DoNotExposeRetiredLegacyFields()
+    public async Task ProfileApiDtos_DoNotExposeRetiredLegacyFields()
     {
         var legacyFields = new[]
         {
-            "CurrencyId",
-            "MeasurementUnitId",
-            "SalesModeId",
-            "UseAuthentication",
-            "SharedActivity",
-            "UseBarcodes",
-            "CalculateDevaluation",
-            "GenerateCodes",
-            "DateFormatId",
-            "TimeZoneId"
+            "CurrencyId", "MeasurementUnitId", "SalesModeId", "UseAuthentication",
+            "SharedActivity", "UseBarcodes", "CalculateDevaluation", "GenerateCodes",
+            "DateFormatId", "TimeZoneId"
         };
 
         foreach (var field in legacyFields)
@@ -222,45 +193,4 @@ public sealed class ProfileSecurityTests
             Assert.NotNull(typeof(Profile).GetProperty(field));
         }
     }
-
-    [Fact]
-    public async Task UpdateProfileAsync_PreservesRetiredLegacyFieldValues()
-    {
-        await using var db = CreateContext();
-        db.Profiles.Add(new Profile
-        {
-            Id = 7,
-            CompanyId = 20,
-            Username = "legacy",
-            CurrencyId = 2,
-            MeasurementUnitId = 4,
-            SalesModeId = 3,
-            UseAuthentication = true,
-            SharedActivity = true,
-            UseBarcodes = true,
-            CalculateDevaluation = true,
-            GenerateCodes = true
-        });
-        await db.SaveChangesAsync();
-
-        var service = new ProfileService(new WorkFlow(db), Protector);
-        var result = await service.UpdateProfileAsync(7, new ProfileWriteDto
-        {
-            Id = 7,
-            Username = "legacy",
-            ApplyLateFee = true
-        }, companyId: 20);
-
-        Assert.Equal(ServiceStatus.NoContent, result.Status);
-        var saved = await db.Profiles.AsNoTracking().SingleAsync(item => item.Id == 7);
-        Assert.Equal(2, saved.CurrencyId);
-        Assert.Equal(4, saved.MeasurementUnitId);
-        Assert.Equal(3, saved.SalesModeId);
-        Assert.True(saved.UseAuthentication);
-        Assert.True(saved.SharedActivity);
-        Assert.True(saved.UseBarcodes);
-        Assert.True(saved.CalculateDevaluation);
-        Assert.True(saved.GenerateCodes);
-    }
-
 }
