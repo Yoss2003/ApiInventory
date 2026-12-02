@@ -32,7 +32,7 @@ public sealed class EmailController(
             await emailSender.SendAsync(new OutboundEmail(
                 request.Email.Trim(),
                 "Prueba del servicio de correo - OmniStock",
-                "El servicio global de correo de OmniStock está enviando mensajes correctamente."));
+                "El servicio global de correo de OmniStock está enviando mensajes correctamente."), cancellationToken);
 
             return Ok(new { message = "El servidor SMTP aceptó el correo de prueba." });
         }
