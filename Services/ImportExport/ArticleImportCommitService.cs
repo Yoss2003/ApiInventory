@@ -634,6 +634,25 @@ public sealed class ArticleImportCommitService(
         var byRow = new Dictionary<int, CategoryPlan>();
         var rootsByKey = new Dictionary<string, Category>(StringComparer.Ordinal);
 
+        var companyCategories = await db.Categories.AsNoTracking()
+            .Where(item => item.CompanyId == companyId && item.IsActive)
+            .ToListAsync(cancellationToken);
+
+        var categoriesById = companyCategories.ToDictionary(item => item.Id);
+        foreach (var rootItem in companyCategories.Where(item =>
+                     item.InventoryId == masterInventoryId && item.ParentCategoryId == null))
+        {
+            rootsByKey.TryAdd(CatalogNames.Key(rootItem.Name), rootItem);
+        }
+
+        var unitLinks = await db.CategoryMeasurementUnits.AsNoTracking()
+            .Where(link => link.CompanyId == companyId)
+            .ToListAsync(cancellationToken);
+
+        var unitIdsByCategoryId = unitLinks
+            .GroupBy(link => link.CategoryId)
+            .ToDictionary(group => group.Key, group => group.Select(link => link.MeasurementUnitId).ToHashSet());
+
         foreach (var row in data.Articles)
         {
             var previewRow = FindPreviewRow(snapshot, row.RowNumber);
@@ -642,25 +661,15 @@ public sealed class ArticleImportCommitService(
             if (IsExisting(reference))
             {
                 var id = reference.ResolvedId!.Value;
-                var category = await db.Categories.AsNoTracking().FirstOrDefaultAsync(item =>
-                    item.Id == id &&
-                    item.CompanyId == companyId &&
-                    item.IsActive &&
-                    item.ParentCategoryId.HasValue &&
-                    (item.InventoryId == inventoryId ||
-                     (masterInventoryId > 0 && item.InventoryId == masterInventoryId)),
-                    cancellationToken);
-
-                if (category is null)
+                if (!categoriesById.TryGetValue(id, out var category) ||
+                    !category.ParentCategoryId.HasValue ||
+                    (category.InventoryId != inventoryId &&
+                     (masterInventoryId <= 0 || category.InventoryId != masterInventoryId)))
                     throw new ArticleImportValidationException(
                         "category_no_longer_available",
                         $"La categoría de la fila {row.RowNumber} ya no está activa o no pertenece al inventario.");
 
-                var allowed = await db.CategoryMeasurementUnits.AsNoTracking()
-                    .Where(link => link.CategoryId == category.Id && link.CompanyId == companyId)
-                    .Select(link => link.MeasurementUnitId)
-                    .ToListAsync(cancellationToken);
-
+                var allowed = unitIdsByCategoryId.GetValueOrDefault(category.Id) ?? [];
                 byRow[row.RowNumber] = new CategoryPlan(category, false, category.Name, allowed.ToHashSet());
                 continue;
             }
@@ -725,44 +734,29 @@ public sealed class ArticleImportCommitService(
             var rootKey = CatalogNames.Key(rootName);
             if (!rootsByKey.TryGetValue(rootKey, out var root))
             {
-                root = await db.Categories.AsNoTracking().FirstOrDefaultAsync(item =>
-                    item.CompanyId == companyId &&
-                    item.InventoryId == masterInventoryId &&
-                    item.IsActive &&
-                    item.ParentCategoryId == null &&
-                    item.NameKey == rootKey,
-                    cancellationToken);
-
-                if (root is null)
+                root = new Category
                 {
-                    root = new Category
-                    {
-                        InventoryId = masterInventoryId,
-                        ParentCategoryId = null,
-                        TrackingMode = null,
-                        NamingMethod = null,
-                        Name = rootName,
-                        NameKey = rootKey,
-                        IsReturnable = false,
-                        CreationDate = now,
-                        CreationUser = username,
-                        IsActive = true,
-                        CompanyId = companyId
-                    };
-                }
-
+                    InventoryId = masterInventoryId,
+                    ParentCategoryId = null,
+                    TrackingMode = null,
+                    NamingMethod = null,
+                    Name = rootName,
+                    NameKey = rootKey,
+                    IsReturnable = false,
+                    CreationDate = now,
+                    CreationUser = username,
+                    IsActive = true,
+                    CompanyId = companyId
+                };
                 rootsByKey[rootKey] = root;
             }
 
             var childKey = CatalogNames.Key(childName);
             var existingChild = root.Id > 0
-                ? await db.Categories.AsNoTracking().FirstOrDefaultAsync(item =>
-                    item.CompanyId == companyId &&
+                ? companyCategories.FirstOrDefault(item =>
                     item.InventoryId == masterInventoryId &&
                     item.ParentCategoryId == root.Id &&
-                    item.IsActive &&
-                    item.NameKey == childKey,
-                    cancellationToken)
+                    item.NameKey == childKey)
                 : null;
 
             if (existingChild is not null)
@@ -775,11 +769,7 @@ public sealed class ArticleImportCommitService(
                         "category_created_since_preview",
                         $"La categoría «{reference.SubmittedValue}» se creó mientras revisabas el lote, pero su configuración es diferente. Actualiza la vista previa.");
 
-                var existingUnits = await db.CategoryMeasurementUnits.AsNoTracking()
-                    .Where(link => link.CategoryId == existingChild.Id && link.CompanyId == companyId)
-                    .Select(link => link.MeasurementUnitId)
-                    .ToListAsync(cancellationToken);
-
+                var existingUnits = unitIdsByCategoryId.GetValueOrDefault(existingChild.Id) ?? [];
                 var existingPlan = new CategoryPlan(
                     existingChild, false, reference.SubmittedValue, existingUnits.ToHashSet());
                 byPath[pathKey] = existingPlan;
@@ -804,24 +794,14 @@ public sealed class ArticleImportCommitService(
                         "category_template_not_allowed",
                         $"La categoría modelo seleccionada para «{reference.SubmittedValue}» ya no forma parte de las opciones de este lote.");
 
-                var template = await db.Categories.AsNoTracking().FirstOrDefaultAsync(item =>
-                    item.Id == reference.TemplateId.Value &&
-                    item.CompanyId == companyId &&
-                    item.InventoryId == masterInventoryId &&
-                    item.ParentCategoryId.HasValue &&
-                    item.IsActive,
-                    cancellationToken);
-
-                if (template is null)
+                if (!categoriesById.TryGetValue(reference.TemplateId.Value, out var template) ||
+                    template.InventoryId != masterInventoryId ||
+                    !template.ParentCategoryId.HasValue)
                     throw new ArticleImportValidationException(
                         "category_template_not_available",
                         $"La categoría modelo de «{reference.SubmittedValue}» ya no está disponible en el catálogo maestro.");
 
-                unitIds = (await db.CategoryMeasurementUnits.AsNoTracking()
-                    .Where(link => link.CategoryId == template.Id && link.CompanyId == companyId)
-                    .Select(link => link.MeasurementUnitId)
-                    .ToListAsync(cancellationToken)).ToHashSet();
-
+                unitIds = (unitIdsByCategoryId.GetValueOrDefault(template.Id) ?? []).ToHashSet();
                 templateId = template.Id;
                 newCategory = new Category
                 {
@@ -905,7 +885,7 @@ public sealed class ArticleImportCommitService(
             var plan = new CategoryPlan(
                 newCategory,
                 true,
-                reference.SubmittedValue,
+                reference.SubmittedValue!,
                 unitIds,
                 templateId,
                 root,

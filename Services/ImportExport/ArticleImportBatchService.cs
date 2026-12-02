@@ -1497,14 +1497,46 @@ public sealed class ArticleImportBatchService(
     {
         var masterInventoryId = await inventoryScope.GetActiveMasterInventoryIdAsync(
             companyId, cancellationToken) ?? 0;
+
         var parameters = await db.Parameters.AsNoTracking()
             .Where(parameter => parameter.CompanyId == companyId &&
                 (parameter.InventoryId == 0 ||
                  (masterInventoryId > 0 && parameter.InventoryId == masterInventoryId)))
             .ToListAsync(cancellationToken);
+
         var parametersByTypeAndName = parameters
             .GroupBy(item => $"{NormalizeParameterType(item.ParameterType)}|{CatalogNames.Key(item.Name)}")
             .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
+
+        var activeBrands = await db.Brands.AsNoTracking()
+            .Where(brand => brand.CompanyId == companyId && brand.IsActive)
+            .OrderBy(brand => brand.Name)
+            .ToListAsync(cancellationToken);
+
+        var brandsByCategoryId = activeBrands
+            .GroupBy(brand => brand.CategoryId)
+            .ToDictionary(group => group.Key, group => group.ToList());
+
+        var categories = await db.Categories.AsNoTracking()
+            .Where(category => category.CompanyId == companyId && category.IsActive)
+            .ToListAsync(cancellationToken);
+
+        var categoriesById = categories.ToDictionary(category => category.Id);
+
+        var categoryUnits = await db.CategoryMeasurementUnits.AsNoTracking()
+            .Where(link => link.CompanyId == companyId)
+            .ToListAsync(cancellationToken);
+
+        var allowedUnitsByCategoryId = categoryUnits
+            .GroupBy(link => link.CategoryId)
+            .ToDictionary(group => group.Key, group => group.Select(link => link.MeasurementUnitId).ToHashSet());
+
+        var articlesByRowNumber = data.Articles.ToDictionary(item => item.RowNumber);
+        var seriesByArticleCode = data.Series
+            .Where(item => !string.IsNullOrWhiteSpace(item.ArticleCode))
+            .GroupBy(item => CatalogNames.Key(item.ArticleCode), StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
+
         var serialsInWorkbook = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var rowIndex in Enumerable.Range(0, rows.Count))
@@ -1541,17 +1573,10 @@ public sealed class ArticleImportBatchService(
                 if (categoryReference.Status == "resolved_existing" &&
                     categoryReference.ResolvedId is int categoryId)
                 {
-                    var brands = await db.Brands.AsNoTracking()
-                        .Where(brand =>
-                            brand.CompanyId == companyId &&
-                            brand.CategoryId == categoryId &&
-                            brand.IsActive)
-                        .OrderBy(brand => brand.Name)
-                        .Take(100)
-                        .ToListAsync(cancellationToken);
-
+                    var brands = brandsByCategoryId.GetValueOrDefault(categoryId) ?? [];
                     var exact = brands.FirstOrDefault(brand =>
                         CatalogNames.Key(brand.Name) == CatalogNames.Key(brandReference.SubmittedValue));
+
                     if (exact is not null)
                     {
                         references[brandIndex] = brandReference with
@@ -1567,7 +1592,7 @@ public sealed class ArticleImportBatchService(
                     {
                         var similar = brands.Where(brand =>
                             CatalogNames.Similar(brand.Name, brandReference.SubmittedValue)).ToList();
-                        var candidates = (similar.Count > 0 ? similar : brands)
+                        var candidates = (similar.Count > 0 ? similar : brands.Take(100).ToList())
                             .Select(brand => new ArticleImportReferenceCandidate(
                                 brand.Id, brand.Name, categoryReference.MatchedValue))
                             .ToArray();
@@ -1624,26 +1649,27 @@ public sealed class ArticleImportBatchService(
                 }
             }
 
-            var categoryForValidation = categoryReference.Status == "resolved_existing"
-                ? await db.Categories.AsNoTracking().FirstOrDefaultAsync(category =>
-                    category.Id == categoryReference.ResolvedId &&
-                    category.CompanyId == companyId &&
-                    category.IsActive,
-                    cancellationToken)
-                : categoryReference.TemplateId.HasValue
-                    ? await db.Categories.AsNoTracking().FirstOrDefaultAsync(category =>
-                        category.Id == categoryReference.TemplateId.Value &&
-                        category.CompanyId == companyId &&
-                        category.InventoryId == masterInventoryId &&
-                        category.IsActive &&
-                        category.ParentCategoryId.HasValue,
-                        cancellationToken)
-                    : categoryReference.CategoryCreationMode == "scratch" &&
-                      IsSupportedTrackingMode(categoryReference.TrackingMode)
-                        ? new Category { TrackingMode = categoryReference.TrackingMode }
-                        : null;
+            Category? categoryForValidation = null;
+            if (categoryReference.Status == "resolved_existing" && categoryReference.ResolvedId is int resolvedCatId)
+            {
+                categoriesById.TryGetValue(resolvedCatId, out categoryForValidation);
+            }
+            else if (categoryReference.TemplateId is int tplId && tplId > 0)
+            {
+                if (categoriesById.TryGetValue(tplId, out var tpl) &&
+                    tpl.InventoryId == masterInventoryId &&
+                    tpl.ParentCategoryId.HasValue)
+                {
+                    categoryForValidation = tpl;
+                }
+            }
+            else if (categoryReference.CategoryCreationMode == "scratch" &&
+                     IsSupportedTrackingMode(categoryReference.TrackingMode))
+            {
+                categoryForValidation = new Category { TrackingMode = categoryReference.TrackingMode };
+            }
 
-            var sourceArticle = data.Articles.FirstOrDefault(item => item.RowNumber == row.RowNumber);
+            articlesByRowNumber.TryGetValue(row.RowNumber, out var sourceArticle);
             if (categoryForValidation is null || sourceArticle is null)
             {
                 issues.Add(new ArticleImportDiagnostic(
@@ -1653,10 +1679,9 @@ public sealed class ArticleImportBatchService(
             }
             else
             {
-                var selectedSeries = data.Series.Where(item =>
-                    CatalogNames.Key(item.ArticleCode) == CatalogNames.Key(sourceArticle.Code)).ToList();
-
+                var selectedSeries = seriesByArticleCode.GetValueOrDefault(CatalogNames.Key(sourceArticle.Code)) ?? [];
                 var tracking = ParseTrackingMode(categoryForValidation.TrackingMode);
+
                 if (tracking == TrackingMode.Serialized)
                 {
                     if (sourceArticle.Stock is null || sourceArticle.Stock.Value < 1 ||
@@ -1697,21 +1722,13 @@ public sealed class ArticleImportBatchService(
                         row.RowNumber);
                 }
 
-                var allowedUnitIds = categoryReference.Status == "resolved_existing"
-                    ? await db.CategoryMeasurementUnits.AsNoTracking()
-                        .Where(link => link.CategoryId == categoryForValidation.Id &&
-                            link.CompanyId == companyId)
-                        .Select(link => link.MeasurementUnitId)
-                        .ToListAsync(cancellationToken)
-                    : categoryReference.TemplateId.HasValue
-                        ? await db.CategoryMeasurementUnits.AsNoTracking()
-                            .Where(link => link.CategoryId == categoryReference.TemplateId.Value &&
-                                link.CompanyId == companyId)
-                            .Select(link => link.MeasurementUnitId)
-                            .ToListAsync(cancellationToken)
-                        : [];
+                HashSet<int>? allowedUnitIds = null;
+                if (categoryReference.Status == "resolved_existing" && categoryForValidation.Id > 0)
+                    allowedUnitsByCategoryId.TryGetValue(categoryForValidation.Id, out allowedUnitIds);
+                else if (categoryReference.TemplateId is int templateId && templateId > 0)
+                    allowedUnitsByCategoryId.TryGetValue(templateId, out allowedUnitIds);
 
-                if (allowedUnitIds.Count > 0)
+                if (allowedUnitIds is { Count: > 0 })
                 {
                     foreach (var unitReferenceType in new[] { "acquisitionUnit", "saleUnit" })
                     {
