@@ -76,6 +76,7 @@ public sealed class ProfileSecurityTests
         var otherProtector = new AesGcmSecretProtector("CompletelyDifferentKeyWith32CharsMinimum!!");
         Assert.False(otherProtector.TryUnprotect(storedAfterCreate.SmtpPassword, out _));
     }
+
     [Fact]
     public void ProtectStoredValue_RejectsCiphertextThatCannotBeAuthenticated()
     {
@@ -88,4 +89,102 @@ public sealed class ProfileSecurityTests
         Assert.Throws<CryptographicException>(() => wrongKeyProtector.ProtectStoredValue(encrypted));
     }
 
+    [Fact]
+    public async Task UpdateUserPreferencesAsync_ChangesOnlyPersonalPreferences()
+    {
+        await using var db = CreateContext();
+        db.Users.Add(new User { Id = 10, Username = "ana", CompanyId = 20, IsActive = true });
+        db.Languages.Add(new Language { Id = 1, LanguageName = "Español" });
+        db.Themes.Add(new Theme { Id = 2, ThemeName = "Claro" });
+        db.Notifications.Add(new Notification { Id = 3, CompanyId = 20, NotificationName = "Correo" });
+        db.DateFormats.Add(new DateFormat { Id = 1, FormatName = "dd/MM/yyyy" });
+        db.TimeZones.Add(new TimeZoneItem { Id = 1, TimeZoneName = "America/Lima" });
+        db.Profiles.Add(new Profile
+        {
+            Id = 5,
+            Username = "Ana",
+            CompanyId = 20,
+            SmtpEmail = "smtp@empresa.test",
+            SmtpPassword = Protector.Protect("SMTP-secret"),
+            ApplyLateFee = true,
+            GraceDays = 7,
+            LateFeePercentage = 1.5f,
+            QrBilletera = "private-qr",
+            ShowThumbnails = false,
+            CompactView = true
+        });
+        await db.SaveChangesAsync();
+
+        var service = new ProfileService(new WorkFlow(db), Protector);
+        var update = await service.UpdateUserPreferencesAsync(10, 20, new UserPreferencesWriteDto
+        {
+            LanguageId = 1,
+            ThemeId = 2,
+            NotificationId = 3,
+            DateFormatId = 1,
+            TimeZoneId = 1,
+            ShowThumbnails = true,
+            CompactView = false
+        });
+
+        Assert.Equal(ServiceStatus.NoContent, update.Status);
+        var saved = await db.Profiles.AsNoTracking().SingleAsync(p => p.Id == 5);
+        Assert.Equal(1, saved.LanguageId);
+        Assert.Equal(2, saved.ThemeId);
+        Assert.Equal(3, saved.NotificationId);
+        Assert.Equal(1, saved.DateFormatId);
+        Assert.Equal(1, saved.TimeZoneId);
+        Assert.True(saved.ShowThumbnails);
+        Assert.False(saved.CompactView);
+        Assert.Equal("smtp@empresa.test", saved.SmtpEmail);
+        Assert.Equal(Protector.Protect("SMTP-secret"), saved.SmtpPassword);
+        Assert.True(saved.ApplyLateFee);
+        Assert.Equal(7, saved.GraceDays);
+        Assert.Equal(1.5f, saved.LateFeePercentage);
+        Assert.Equal("private-qr", saved.QrBilletera);
+    }
+
+    [Fact]
+    public async Task UpdateUserPreferencesAsync_RejectsAnotherCompanyAndInvalidCompanyNotification()
+    {
+        await using var db = CreateContext();
+        db.Users.Add(new User { Id = 10, Username = "ana", CompanyId = 20, IsActive = true });
+        db.Notifications.Add(new Notification { Id = 3, CompanyId = 21, NotificationName = "Correo otra empresa" });
+        await db.SaveChangesAsync();
+
+        var service = new ProfileService(new WorkFlow(db), Protector);
+        var foreignUser = await service.UpdateUserPreferencesAsync(10, 21, new UserPreferencesWriteDto
+        {
+            ShowThumbnails = true,
+            CompactView = false
+        });
+        var foreignNotification = await service.UpdateUserPreferencesAsync(10, 20, new UserPreferencesWriteDto
+        {
+            NotificationId = 3,
+            ShowThumbnails = true,
+            CompactView = false
+        });
+
+        Assert.Equal(ServiceStatus.NotFound, foreignUser.Status);
+        Assert.Equal(ServiceStatus.BadRequest, foreignNotification.Status);
+        Assert.Empty(await db.Profiles.ToListAsync());
+    }
+
+    [Fact]
+    public async Task GetUserPreferencesAsync_ReturnsDefaultsWithoutCreatingAProfile()
+    {
+        await using var db = CreateContext();
+        db.Users.Add(new User { Id = 10, Username = "ana", CompanyId = 20, IsActive = true });
+        await db.SaveChangesAsync();
+
+        var service = new ProfileService(new WorkFlow(db), Protector);
+        var preferences = await service.GetUserPreferencesAsync(10, 20);
+
+        Assert.NotNull(preferences);
+        Assert.Null(preferences.LanguageId);
+        Assert.Null(preferences.ThemeId);
+        Assert.True(preferences.ShowThumbnails);
+        Assert.False(preferences.CompactView);
+        Assert.Empty(await db.Profiles.ToListAsync());
+    }
 }
