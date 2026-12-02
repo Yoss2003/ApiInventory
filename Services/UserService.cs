@@ -7,10 +7,8 @@ using InventoryAPI.Services.IServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using OtpNet;
-using System.Diagnostics;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
-using System.Net.Mail;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -20,7 +18,7 @@ namespace InventoryAPI.Services
     public class UserService(
         IWorkFlow workFlow,
         IConfiguration configuration,
-        ICompanySettingsService companySettings,
+        IEmailSender emailSender,
         ILogger<UserService> logger) : WorkContainer<User>(workFlow), IUserService
     {
         public async Task<IEnumerable<UserDTO>> GetUsersDtoByCompanyAsync(int companyId)
@@ -119,121 +117,6 @@ namespace InventoryAPI.Services
             catch (Exception ex)
             {
                 return (false, ex.InnerException?.Message ?? ex.Message);
-            }
-        }
-
-        public async Task<(bool Success, object Data, string Message)> CreateUserAsync(User user, int companyId, string contentRootPath)
-        {
-            var existeUsuario = await _workFlow.Repository<User>()
-                .Query(asNoTracking: true)
-                .AnyAsync(u => u.Username == user.Username);
-            if (existeUsuario)
-            {
-                return (false, new { mensaje = "Este usuario fue un trabajador, por lo que no puedes agregarlo." }, "Duplicado");
-            }
-
-            var smtpConfiguration = await companySettings.GetSmtpCredentialsAsync(companyId);
-            if (smtpConfiguration is null)
-            {
-                return (false, new { requiresSmtpConfiguration = true, mensaje = "El sistema requiere que configures el correo emisario (SMTP) en los Ajustes antes de registrar personal." }, "SMTP no configurado.");
-            }
-
-            user.Employee ??= new Employee();
-            user.Employee.JobPositionId = (user.Employee.JobPositionId == null || user.Employee.JobPositionId <= 0) ? 1 : user.Employee.JobPositionId;
-            user.Employee.AreaId = (user.Employee.AreaId == null || user.Employee.AreaId <= 0) ? 1 : user.Employee.AreaId;
-            user.Employee.ContractTypeId = (user.Employee.ContractTypeId == null || user.Employee.ContractTypeId <= 0) ? 1 : user.Employee.ContractTypeId;
-            user.Employee.Age = user.Employee.Age ?? 0;
-            user.IsActive = true;
-            user.StatusId = 2;
-            user.Employee.StatusId = 2;
-            user.Role = null;
-            user.CompanyId = companyId;
-            user.Employee.CompanyId = companyId;
-
-            string clavePlana = user.Password!;
-            user.Password = PasswordHashService.HashPassword(clavePlana);
-
-            if (!string.IsNullOrEmpty(user.ProfilePictureUrl) && user.ProfilePictureUrl.Length > 500)
-            {
-                try
-                {
-                    string base64Data = user.ProfilePictureUrl;
-                    if (base64Data.Contains(','))
-                    {
-                        base64Data = base64Data[(base64Data.IndexOf(',') + 1)..];
-                    }
-                    string uploadsFolder = Path.Combine(contentRootPath, "wwwroot", "images", "profiles");
-                    if (!Directory.Exists(uploadsFolder)) Directory.CreateDirectory(uploadsFolder);
-                    string uniqueFileName = Guid.NewGuid().ToString() + ".jpg";
-                    string filePath = Path.Combine(uploadsFolder, uniqueFileName);
-                    byte[] imageBytes = Convert.FromBase64String(base64Data);
-                    await File.WriteAllBytesAsync(filePath, imageBytes);
-                    user.ProfilePictureUrl = $"http://db-inventario-api.somee.com/images/profiles/{uniqueFileName}";
-                }
-                catch (Exception ex)
-                {
-                    logger.LogWarning(
-                        ex,
-                        "No se pudo guardar la imagen de perfil del usuario {UserId} en la empresa {CompanyId}.",
-                        user.Id,
-                        companyId);
-                    return (false, new { mensaje = "No fue posible guardar la imagen. Intenta nuevamente." }, "No fue posible guardar la imagen.");
-                }
-            }
-
-            try
-            {
-                await _workFlow.BeginTransactionAsync();
-
-                await _workFlow.Repository<User>().AddAsync(user);
-                await _workFlow.CompleteAsync();
-
-                var personal = InventoryProvisioner.NewPersonal(user);
-                await _workFlow.Repository<Inventory>().AddAsync(personal);
-                await _workFlow.CompleteAsync();
-
-                if (user.AssignedInventoryId.HasValue && user.AssignedInventoryId.Value > 0)
-                {
-                    var permitted = await _workFlow.Repository<Inventory>()
-                        .Query(asNoTracking: true)
-                        .AnyAsync(i => i.Id == user.AssignedInventoryId.Value &&
-                                       i.CompanyId == user.CompanyId && i.IsActive && !i.IsMaster);
-                    if (!permitted)
-                        throw new InvalidOperationException("El inventario asignado no pertenece a la empresa o es un maestro.");
-
-                    var nuevoAcceso = new SharedInventory
-                    {
-                        InventoryId = user.AssignedInventoryId.Value,
-                        UserId = user.Id,
-                        AccessLevel = user.RoleId == 5 ? SharedInventory.AccessMode.Lector : SharedInventory.AccessMode.Editor,
-                        SharedDate = DateTime.UtcNow,
-                        CompanyId = user.CompanyId!.Value
-                    };
-
-                    await _workFlow.Repository<SharedInventory>().AddAsync(nuevoAcceso);
-                    await _workFlow.CompleteAsync();
-                }
-
-                await _workFlow.CommitTransactionAsync();
-
-                string nombreFiltro = $"{user.Employee.FirstName} {user.Employee.LastName}".Trim();
-                _ = EnviarCorreoAprobacionAsync(
-                    user, nombreFiltro, smtpConfiguration.Email, smtpConfiguration.Password,
-                    smtpConfiguration.ApproverEmail ?? smtpConfiguration.Email);
-                _ = EnviarCorreoBienvenidaAsync(
-                    user, clavePlana, smtpConfiguration.Email, smtpConfiguration.Password);
-
-                return (true, user, "Usuario creado exitosamente.");
-            }
-            catch (Exception ex)
-            {
-                await _workFlow.RollbackTransactionAsync();
-                logger.LogError(
-                    ex,
-                    "No se pudo registrar el usuario {Username} en la empresa {CompanyId}.",
-                    user.Username,
-                    companyId);
-                return (false, new { mensaje = "No fue posible registrar el usuario. Verifica los datos e inténtalo nuevamente." }, "Error interno al registrar usuario.");
             }
         }
 
@@ -407,180 +290,38 @@ namespace InventoryAPI.Services
 
             user.StatusId = 1;
             if (user.Employee is not null) user.Employee.StatusId = 1;
-
             await _workFlow.CompleteAsync();
 
-            var smtpConfiguration = await companySettings.GetSmtpCredentialsAsync(companyId);
-
-            if (smtpConfiguration is not null && !string.IsNullOrEmpty(user.Email))
+            var message = "El colaborador ha sido activado exitosamente y ya puede ingresar al sistema.";
+            if (!string.IsNullOrWhiteSpace(user.Email) && emailSender.IsConfigured)
             {
-                _ = EnviarCorreoActivacionExitosaAsync(
-                    user, smtpConfiguration.Email, smtpConfiguration.Password);
-            }
-
-            return (true, "El colaborador ha sido activado exitosamente y ya puede ingresar al sistema.");
-        }
-
-        public async Task<(bool Success, string Message)> TestEmailConnectionAsync(string email, string password)
-        {
-            try
-            {
-                var smtpClient = new SmtpClient("smtp.gmail.com")
-                {
-                    Port = 587,
-                    Credentials = new NetworkCredential(email, password),
-                    EnableSsl = true,
-                };
-                var mailMessage = new MailMessage
-                {
-                    From = new MailAddress(email, "OmniStock - Pruebas"),
-                    Subject = "✅ Prueba de Conexión Exitosa",
-                    Body = "<div style='font-family: Arial; padding: 20px; border: 1px solid #ddd; border-radius: 10px; text-align: center;'><h2 style='color: #2ECC71;'>¡Conexión Exitosa!</h2><p>El sistema tiene acceso para enviar alertas.</p></div>",
-                    IsBodyHtml = true,
-                };
-                mailMessage.To.Add(email);
-                await smtpClient.SendMailAsync(mailMessage);
-                return (true, "Correo enviado con éxito.");
-            }
-            catch (Exception ex)
-            {
-                return (false, ex.InnerException?.Message ?? ex.Message);
-            }
-        }
-
-        private static async Task EnviarCorreoAprobacionAsync(User user, string nombreCompleto, string remitente, string passwordApp, string approverEmail)
-        {
-            try
-            {
-                var smtpClient = new SmtpClient("smtp.gmail.com")
-                {
-                    Port = 587,
-                    Credentials = new NetworkCredential(remitente, passwordApp),
-                    EnableSsl = true,
-                };
-
-                string linkAprobacion = $"http://db-inventario-api.somee.com/api/Users/ApproveAccount/{user.Id}";
-
-                string htmlBody = $@"
-                <div style='font-family: ""Segoe UI"", Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e0e0e0; padding: 30px; border-radius: 12px; background-color: #ffffff; color: #333333; box-shadow: 0 4px 6px rgba(0,0,0,0.05);'>
-                    <div style='text-align: center; margin-bottom: 20px;'>
-                        <h2 style='color: #E74C3C; margin: 0;'>⚠️ Aprobación de Cuenta Requerida</h2>
+                var safeName = WebUtility.HtmlEncode(user.Employee?.FirstName ?? user.Username ?? "Usuario");
+                var html = $"""
+                    <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:auto;padding:24px">
+                      <h2>¡Tu cuenta de OmniStock ha sido activada!</h2>
+                      <p>Hola <strong>{safeName}</strong>, la administración aprobó tu acceso.</p>
+                      <p>Ya puedes iniciar sesión en OmniStock.</p>
                     </div>
-                    <p style='font-size: 16px; line-height: 1.5;'>Hola Administrador,</p>
-                    <p style='font-size: 15px; line-height: 1.5; color: #555;'>Se ha registrado un nuevo colaborador en la plataforma y requiere tu autorización para activar su acceso.</p>
-                    <div style='background-color: #f8f9fa; padding: 15px; border-left: 4px solid #E74C3C; margin: 20px 0;'>
-                        <h3 style='margin-top: 0; color: #2c3e50; font-size: 16px;'>Detalles del Registro:</h3>
-                        <ul style='list-style: none; padding-left: 0; margin: 0; font-size: 14px;'>
-                            <li style='margin-bottom: 8px;'><strong>Colaborador:</strong> {nombreCompleto}</li>
-                            <li style='margin-bottom: 8px;'><strong>Usuario:</strong> {user.Username}</li>
-                            <li style='margin-bottom: 8px;'><strong>Fecha de Alta:</strong> {DateTime.Now:dd/MM/yyyy HH:mm}</li>
-                        </ul>
-                    </div>
-                    <p style='font-size: 14px; color: #666; margin-bottom: 25px;'><strong>Atención:</strong> La cuenta está actualmente en estado <em>Pendiente de Validación</em>. El usuario no podrá iniciar sesión hasta que apruebes esta solicitud.</p>
-                    <div style='text-align: center;'>
-                        <a href='{linkAprobacion}' style='background-color: #2ECC71; color: white; padding: 14px 35px; text-decoration: none; font-weight: bold; border-radius: 6px; font-size: 16px; display: inline-block; box-shadow: 0 2px 4px rgba(46, 204, 113, 0.3);'>Aprobar y Activar Cuenta</a>
-                    </div>
-                    <hr style='border: none; border-top: 1px solid #eee; margin: 30px 0;' />
-                    <p style='font-size: 12px; color: #999; text-align: center;'>Este es un mensaje automático del OmniStock. Por favor no responder a este correo.</p>
-                </div>";
-
-                var mailMessage = new MailMessage
+                    """;
+                try
                 {
-                    From = new MailAddress(remitente, "OmniStock - Seguridad"),
-                    Subject = "URGENTE: Validación de nuevo empleado requerida",
-                    Body = htmlBody,
-                    IsBodyHtml = true,
-                };
-
-                string destinatarioFinal = !string.IsNullOrWhiteSpace(approverEmail) ? approverEmail.Trim() : remitente;
-                mailMessage.To.Add(destinatarioFinal);
-
-                await smtpClient.SendMailAsync(mailMessage);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[EMAIL ERROR]: {ex.Message}");
-            }
-        }
-
-        private static async Task EnviarCorreoBienvenidaAsync(User user, string clavePlana, string remitente, string passwordApp)
-        {
-            try
-            {
-                if (string.IsNullOrWhiteSpace(user.Email)) return;
-
-                var smtpClient = new SmtpClient("smtp.gmail.com")
+                    await emailSender.SendAsync(new OutboundEmail(
+                        user.Email.Trim(),
+                        "¡Cuenta activada! - OmniStock",
+                        html,
+                        IsHtml: true));
+                }
+                catch (Exception ex)
                 {
-                    Port = 587,
-                    Credentials = new NetworkCredential(remitente, passwordApp),
-                    EnableSsl = true,
-                };
-
-                string htmlBody = $@"
-                <div style='font-family: ""Segoe UI"", Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e0e0e0; padding: 30px; border-radius: 12px; background-color: #f9fbfd; color: #333333; box-shadow: 0 4px 6px rgba(0,0,0,0.05);'>
-                    <div style='text-align: center; margin-bottom: 25px;'>
-                        <h2 style='color: #2980b9; margin: 0; font-size: 24px;'>¡Bienvenido al Equipo, {user.Employee?.FirstName}!</h2>
-                    </div>
-                    <p style='font-size: 16px; line-height: 1.6;'>Tu cuenta corporativa ha sido creada exitosamente. A continuación, te proporcionamos tus credenciales de acceso temporal:</p>
-                    <div style='background-color: #ffffff; padding: 20px; border-radius: 8px; border: 1px solid #e1e8ed; margin: 25px 0; text-align: center;'>
-                        <p style='margin: 5px 0; font-size: 16px;'><strong>Usuario:</strong> <span style='color: #2980b9; font-size: 18px;'>{user.Username}</span></p>
-                        <p style='margin: 5px 0; font-size: 16px;'><strong>Contraseña temporal:</strong> <span style='font-family: monospace; background-color: #f1f2f6; padding: 4px 8px; border-radius: 4px; font-size: 16px; letter-spacing: 1px;'>{clavePlana}</span></p>
-                    </div>
-                    <div style='background-color: #fff3cd; color: #856404; padding: 15px; border-left: 4px solid #ffeeba; border-radius: 4px; margin-bottom: 20px;'>
-                        <h4 style='margin-top: 0; margin-bottom: 10px; font-size: 15px;'>🔒 Recomendaciones de Seguridad:</h4>
-                        <ul style='margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.5;'>
-                            <li>Por tu seguridad, <strong>el sistema te pedirá cambiar esta contraseña</strong> obligatoriamente la primera vez que inicies sesión.</li>
-                            <li>No compartas tus credenciales con nadie.</li>
-                            <li>Si no reconoces este registro, contacta a tu administrador inmediatamente.</li>
-                        </ul>
-                    </div>
-                    <p style='font-size: 14px; color: #555;'><em>Nota: Tu cuenta está siendo validada por la administración. Podrás ingresar al sistema una vez que sea aprobada.</em></p>
-                    <hr style='border: none; border-top: 1px solid #eee; margin: 30px 0;' />
-                    <p style='font-size: 12px; color: #999; text-align: center;'>Este es un mensaje automático. Por favor no responder a este correo.</p>
-                </div>";
-
-                var mailMessage = new MailMessage
-                {
-                    From = new MailAddress(remitente, "OmniStock - Recursos Humanos"),
-                    Subject = "Bienvenido - Tus credenciales de acceso",
-                    Body = htmlBody,
-                    IsBodyHtml = true,
-                };
-
-                mailMessage.To.Add(user.Email.Trim());
-                await smtpClient.SendMailAsync(mailMessage);
+                    logger.LogWarning(ex,
+                        "La cuenta {UserId} de empresa {CompanyId} fue activada, pero no se pudo enviar la notificación.",
+                        id,
+                        companyId);
+                    message += " No se pudo enviar la notificación por correo.";
+                }
             }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[EMAIL ERROR]: {ex.Message}");
-            }
-        }
 
-        private static async Task EnviarCorreoActivacionExitosaAsync(User user, string remitente, string passwordApp)
-        {
-            try
-            {
-                var smtpClient = new SmtpClient("smtp.gmail.com")
-                {
-                    Port = 587,
-                    Credentials = new NetworkCredential(remitente, passwordApp),
-                    EnableSsl = true,
-                };
-                string htmlBody = $@"<div style='font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #ddd; padding: 20px; border-radius: 10px; text-align: center;'><h2 style='color: #2ECC71;'>¡Tu cuenta ha sido activada! 🎉</h2><p>Hola <b>{user.Employee?.FirstName}</b>, Gerencia ha aprobado tu perfil.</p></div>";
-                var mailMessage = new MailMessage
-                {
-                    From = new MailAddress(remitente, "OmniStock - RRHH"),
-                    Subject = "¡Cuenta Activada! Ya puedes ingresar",
-                    Body = htmlBody,
-                    IsBodyHtml = true,
-                };
-                mailMessage.To.Add(user.Email!.Trim());
-                await smtpClient.SendMailAsync(mailMessage);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[EMAIL ERROR]: {ex.Message}");
-            }
+            return (true, message);
         }
 
         private string GenerarTokenJWT(User user, int selectedCompanyId)
@@ -623,34 +364,6 @@ namespace InventoryAPI.Services
                 await _workFlow.CompleteAsync();
             }
             return true;
-        }
-
-        public async Task<(bool Success, string Message)> ResendWelcomeEmailAsync(int id, int companyId)
-        {
-            if (companyId <= 0) return (false, "La empresa indicada no es válida.");
-
-            var userDb = await _workFlow.Repository<User>()
-                .Query(asNoTracking: false)
-                .Include(u => u.Employee)
-                .FirstOrDefaultAsync(u => u.Id == id && u.CompanyId == companyId);
-
-            if (userDb == null) return (false, "Usuario no encontrado.");
-            if (string.IsNullOrWhiteSpace(userDb.Email)) return (false, "El usuario no tiene un correo asignado.");
-
-            var smtpConfiguration = await companySettings.GetSmtpCredentialsAsync(companyId);
-
-            if (smtpConfiguration is null) return (false, "El servidor de correos SMTP no está configurado.");
-
-            string nuevaClavePlana = Guid.NewGuid().ToString("N")[..8];
-
-            userDb.Password = PasswordHashService.HashPassword(nuevaClavePlana);
-            userDb.MustChangePassword = true;
-            await _workFlow.CompleteAsync();
-
-            _ = EnviarCorreoBienvenidaAsync(
-                userDb, nuevaClavePlana, smtpConfiguration.Email, smtpConfiguration.Password);
-
-            return (true, "Nuevas credenciales generadas y enviadas con éxito.");
         }
 
         public async Task<bool> DeleteUserInCompanyAsync(int id, int companyId, string deletedBy = "Sistema")
