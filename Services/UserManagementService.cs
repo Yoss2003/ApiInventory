@@ -144,7 +144,11 @@ public sealed class UserManagementService(
         if (await db.Users.AnyAsync(u => u.Id != target.Id && u.Email != null && u.Email.ToLower() == email.ToLower()))
             return ServiceResult.Conflict("El correo ya pertenece a otro usuario.");
         if (!await mailer.IsConfiguredAsync(companyId))
-            return ServiceResult.ServiceUnavailable("SMTP no configurado. Revisa Ajustes antes de reenviar.");
+            return ServiceResult.ServiceUnavailable("El servicio global de correo no está configurado en el servidor.");
+
+        var oldEmail = target.Email;
+        var oldPassword = target.Password;
+        var oldMustChangePassword = target.MustChangePassword;
 
         var generated = UserCredentialMailer.NewTemporaryPassword();
         target.Email = email;
@@ -156,12 +160,20 @@ public sealed class UserManagementService(
             target.Employee?.FirstName ?? target.Username ?? "Usuario",
             target.Username ?? string.Empty, generated);
 
+        if (!delivered.Sent)
+        {
+            // El usuario no debe perder acceso por un envío que no fue confirmado.
+            target.Email = oldEmail;
+            target.Password = oldPassword;
+            target.MustChangePassword = oldMustChangePassword;
+            await db.SaveChangesAsync();
+            return ServiceResult.ServiceUnavailable(delivered.Message);
+        }
+
         return ServiceResult.Ok(new
         {
-            emailSent = delivered.Sent,
-            message = delivered.Sent
-                ? "Nuevas credenciales enviadas. La contraseña anterior ya no funciona."
-                : delivered.Message,
+            emailSent = true,
+            message = "Nuevas credenciales enviadas. La contraseña anterior ya no funciona.",
             email
         });
     }
