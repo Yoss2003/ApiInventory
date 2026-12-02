@@ -1,109 +1,87 @@
-using InventoryAPI.Data;
-using InventoryAPI.Models;
-using InventoryAPI.Security;
 using InventoryAPI.Services;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
+using InventoryAPI.Services.IServices;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace InventoryAPI.Tests;
 
 public sealed class UserCredentialMailerTenantTests
 {
-    private sealed class TestProtector : ISecretProtector
+    private sealed class FakeEmailSender(bool configured = true) : IEmailSender
     {
-        public string Protect(string plaintext) => plaintext;
-        public string ProtectStoredValue(string? storedValue) => storedValue ?? string.Empty;
-        public bool TryUnprotect(string? storedValue, out string plaintext)
+        public bool IsConfigured { get; } = configured;
+        public OutboundEmail? LastMessage { get; private set; }
+        public Exception? Failure { get; set; }
+
+        public Task SendAsync(OutboundEmail email, CancellationToken cancellationToken = default)
         {
-            plaintext = storedValue ?? string.Empty;
-            return !string.IsNullOrWhiteSpace(storedValue);
+            if (Failure is not null) throw Failure;
+            LastMessage = email;
+            return Task.CompletedTask;
         }
-        public string Unprotect(string storedValue) => storedValue;
-        public bool IsProtected(string? storedValue) => !string.IsNullOrWhiteSpace(storedValue);
     }
 
     [Fact]
-    public async Task IsConfiguredAsync_DoesNotUseCentralCompanyProfileAsTenantFallback()
+    public async Task IsConfiguredAsync_UsesOnlyTheGlobalSenderForEveryValidCompany()
     {
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
-        await using var db = new AppDbContext(options);
-        db.Profiles.Add(new Profile
-        {
-            Id = 1,
-            CompanyId = 1,
-            Username = "central-admin",
-            SmtpEmail = "central@example.test",
-            SmtpPassword = "central-secret"
-        });
-        await db.SaveChangesAsync();
-
-        var settings = new CompanySettingsService(db, new TestProtector());
-        var mailer = new UserCredentialMailer(
-            settings,
-            new ConfigurationBuilder().Build(),
-            NullLogger<UserCredentialMailer>.Instance);
+        var sender = new FakeEmailSender();
+        var mailer = new UserCredentialMailer(sender, NullLogger<UserCredentialMailer>.Instance);
 
         Assert.True(await mailer.IsConfiguredAsync(1));
-        Assert.False(await mailer.IsConfiguredAsync(2));
+        Assert.True(await mailer.IsConfiguredAsync(82));
         Assert.False(await mailer.IsConfiguredAsync(0));
     }
 
     [Fact]
-    public async Task IsConfiguredAsync_DoesNotChooseBetweenMultipleLegacyProfiles()
+    public async Task SendAsync_UsesGlobalSenderAndEncodesCredentialValuesAsHtml()
     {
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
-        await using var db = new AppDbContext(options);
-        db.Profiles.AddRange(
-            new Profile
-            {
-                Id = 11, CompanyId = 3, Username = "admin-one",
-                SmtpEmail = "one@example.test", SmtpPassword = "secret-one"
-            },
-            new Profile
-            {
-                Id = 12, CompanyId = 3, Username = "admin-two",
-                SmtpEmail = "two@example.test", SmtpPassword = "secret-two"
-            });
-        await db.SaveChangesAsync();
+        var sender = new FakeEmailSender();
+        var mailer = new UserCredentialMailer(sender, NullLogger<UserCredentialMailer>.Instance);
 
-        var settings = new CompanySettingsService(db, new TestProtector());
-        var mailer = new UserCredentialMailer(
-            settings,
-            new ConfigurationBuilder().Build(),
-            NullLogger<UserCredentialMailer>.Instance);
+        var result = await mailer.SendAsync(
+            7,
+            "employee@example.test",
+            "<script>alert(1)</script>",
+            "<b>employee</b>",
+            "a&b<secret>");
 
-        Assert.False(await mailer.IsConfiguredAsync(3));
+        Assert.True(result.Sent);
+        Assert.NotNull(sender.LastMessage);
+        Assert.Equal("employee@example.test", sender.LastMessage.Recipient);
+        Assert.True(sender.LastMessage.IsHtml);
+        Assert.Contains("&lt;script&gt;", sender.LastMessage.Body);
+        Assert.Contains("&lt;b&gt;employee&lt;/b&gt;", sender.LastMessage.Body);
+        Assert.Contains("a&amp;b&lt;secret&gt;", sender.LastMessage.Body);
+        Assert.DoesNotContain("<script>", sender.LastMessage.Body);
     }
 
     [Fact]
-    public async Task IsConfiguredAsync_AllowsTheTenantOwnSmtpProfile()
+    public async Task SendAsync_WhenGlobalSenderIsNotConfigured_DoesNotAttemptDelivery()
     {
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
-        await using var db = new AppDbContext(options);
-        db.Profiles.Add(new Profile
+        var sender = new FakeEmailSender(configured: false);
+        var mailer = new UserCredentialMailer(sender, NullLogger<UserCredentialMailer>.Instance);
+
+        var configured = await mailer.IsConfiguredAsync(5);
+        var result = await mailer.SendAsync(5, "user@example.test", "User", "user", "temporary");
+
+        Assert.False(configured);
+        Assert.False(result.Sent);
+        Assert.Contains("servicio global", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(sender.LastMessage);
+    }
+
+    [Fact]
+    public async Task SendAsync_WhenTransportFails_ReturnsSafeRetryMessage()
+    {
+        var sender = new FakeEmailSender
         {
-            Id = 2,
-            CompanyId = 2,
-            Username = "tenant-admin",
-            SmtpEmail = "tenant@example.test",
-            SmtpPassword = "tenant-secret"
-        });
-        await db.SaveChangesAsync();
+            Failure = new InvalidOperationException("private server diagnostic")
+        };
+        var mailer = new UserCredentialMailer(sender, NullLogger<UserCredentialMailer>.Instance);
 
-        var settings = new CompanySettingsService(db, new TestProtector());
-        var mailer = new UserCredentialMailer(
-            settings,
-            new ConfigurationBuilder().Build(),
-            NullLogger<UserCredentialMailer>.Instance);
+        var result = await mailer.SendAsync(5, "user@example.test", "User", "user", "temporary");
 
-        Assert.True(await mailer.IsConfiguredAsync(2));
-        Assert.False(await mailer.IsConfiguredAsync(1));
+        Assert.False(result.Sent);
+        Assert.Contains("revisa", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("private server diagnostic", result.Message);
     }
 }
