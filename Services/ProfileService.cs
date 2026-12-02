@@ -182,7 +182,7 @@ namespace InventoryAPI.Services
             existingProfile.ApplyLateFee = dto.ApplyLateFee;
             existingProfile.LateFeePercentage = dto.LateFeePercentage;
             existingProfile.GraceDays = dto.GraceDays;
-            existingProfile.QrBilletera = dto.QrBilletera
+            existingProfile.QrBilletera = dto.QrBilletera;
 
             _workFlow.Repository<Profile>().Update(existingProfile);
             await _workFlow.CompleteAsync();
