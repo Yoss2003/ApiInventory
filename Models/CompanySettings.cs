@@ -17,14 +17,5 @@ public sealed class CompanySettings
     public float? LateFeePercentage { get; set; }
     public int? GraceDays { get; set; }
 
-    [MaxLength(254)]
-    public string? SmtpEmail { get; set; }
-
-    // Se almacena protegido con ISecretProtector. Nunca se incluye en DTO de lectura.
-    public string? SmtpPassword { get; set; }
-
-    [MaxLength(254)]
-    public string? SmtpApproverEmail { get; set; }
-
-    public string? QrBilletera { get; set; }
+    public string? QrBilletera    public string? QrBilletera { get; set; }
 }
