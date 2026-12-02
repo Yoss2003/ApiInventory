@@ -3,6 +3,7 @@ using InventoryAPI.Data;
 using InventoryAPI.Repositories;
 using InventoryAPI.Repositories.IRepositories;
 using InventoryAPI.Services;
+using InventoryAPI.Security;
 using InventoryAPI.Services.ImportExport;
 using InventoryAPI.Services.IServices;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -30,8 +31,7 @@ public static class ServiceCollectionExtensions
     }
 
     public static IServiceCollection AddInventoryApplicationServices(
-        this IServiceCollection services,
-        )
+        this IServiceCollection services)
     {
         services.AddHostedService<ApprovalCleanupService>();
         services.AddHostedService<ImportBatchCleanupService>();
