@@ -682,7 +682,8 @@ public sealed class ArticleImportCommitService(
                     "master_inventory_missing",
                     "No existe un inventario maestro activo para crear la categoría.");
 
-            var segments = (reference.SubmittedValue ?? string.Empty)
+            var submittedCategoryPath = reference.SubmittedValue ?? string.Empty;
+            var segments = submittedCategoryPath
                 .Split('/', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
             string rootName;
@@ -771,7 +772,7 @@ public sealed class ArticleImportCommitService(
 
                 var existingUnits = unitIdsByCategoryId.GetValueOrDefault(existingChild.Id) ?? [];
                 var existingPlan = new CategoryPlan(
-                    existingChild, false, reference.SubmittedValue, existingUnits.ToHashSet());
+                    existingChild, false, submittedCategoryPath, existingUnits.ToHashSet());
                 byPath[pathKey] = existingPlan;
                 byRow[row.RowNumber] = existingPlan;
                 continue;
@@ -885,7 +886,7 @@ public sealed class ArticleImportCommitService(
             var plan = new CategoryPlan(
                 newCategory,
                 true,
-                reference.SubmittedValue!,
+                submittedCategoryPath,
                 unitIds,
                 templateId,
                 root,
