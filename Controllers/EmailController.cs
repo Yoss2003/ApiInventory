@@ -19,7 +19,7 @@ public sealed class EmailController(
 
     [HttpPost("test")]
     [EnableRateLimiting("auth")]
-    public async Task<IActionResult> Test([FromBody] EmailTestRequest request)
+    public async Task<IActionResult> Test([FromBody] EmailTestRequest request, CancellationToken cancellationToken)
     {
         if (!EsDesarrollador) return Forbid();
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
