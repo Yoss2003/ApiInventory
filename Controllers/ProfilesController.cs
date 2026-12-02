@@ -31,6 +31,26 @@ namespace InventoryAPI.Controllers
             return profile is null ? NotFound() : Ok(profile);
         }
 
+        [HttpGet("me/preferences")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> GetMyPreferences()
+        {
+            if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
+            var preferences = await profileService.GetUserPreferencesAsync(userId, companyId);
+            return preferences is null ? NotFound() : Ok(preferences);
+        }
+
+        [HttpPut("me/preferences")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> UpdateMyPreferences([FromBody] UserPreferencesWriteDto request)
+        {
+            if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+
+            return FromServiceResult(
+                await profileService.UpdateUserPreferencesAsync(userId, companyId, request));
+        }
+
         [HttpPut("{id:int}")]
         public async Task<IActionResult> PutProfile(int id, [FromBody] ProfileWriteDto profile)
         {
