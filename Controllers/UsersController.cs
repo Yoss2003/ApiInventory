@@ -12,7 +12,6 @@ namespace InventoryAPI.Controllers
         IUserService userService,
         IWebHostEnvironment env,
         IFcmNotificationService fcmNotificationService,
-        ICompanyLicenseService licenseService,
         InventoryAccessPolicy access,
         IUserSessionService sessionService,
         IConfiguration configuration) : BaseApiController
@@ -75,42 +74,8 @@ namespace InventoryAPI.Controllers
         }
 
         [HttpPost]
-        public async Task<IActionResult> PostUser([FromBody] UserCreateAdminDto dto)
-        {
-            if (!ModelState.IsValid) return BadRequest(ModelState);
-            if (!await access.HasAsync(User, InventoryPermissionCodes.ManageUsers)) return Forbid();
-            if (dto.RoleId is 1 or 2)
-                return Conflict(new { error = "Usa Gestión Dev para registrar el administrador inicial. El rol desarrollador está protegido." });
-            if (!await access.CanAssignRoleAsync(User, dto.RoleId)) return Forbid();
-
-            int companyId = ObtenerEmpresaSegura();
-
-            var (allowed, licenseError) = await licenseService.CanCreateUserAsync(companyId);
-            if (!allowed) return Conflict(new { error = licenseError });
-
-            var user = new User
-            {
-                Username = dto.Username.Trim(),
-                Email = dto.Email.Trim(),
-                Password = dto.Password,
-                RoleId = dto.RoleId,
-                CompanyId = companyId
-            };
-
-            var result = await userService.CreateUserAsync(user, companyId, env.ContentRootPath);
-            if (!result.Success) return BadRequest(result.Data);
-
-            var created = (User)result.Data;
-            return CreatedAtAction(nameof(GetUser), new { id = created.Id }, new
-            {
-                created.Id,
-                created.Username,
-                created.Email,
-                created.RoleId,
-                created.CompanyId,
-                personalInventoryProvisioned = true
-            });
-        }
+        public IActionResult LegacyCreateDisabled() =>
+            StatusCode(410, new { error = "Utiliza POST /api/UserManagement/users para registrar personal." });
 
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteUser(int id)
@@ -306,18 +271,6 @@ namespace InventoryAPI.Controllers
             return await userService.Disable2FAAsync(id, ObtenerEmpresaSegura()) ? Ok(new { mensaje = "Desactivado" }) : NotFound();
         }
 
-        [EnableRateLimiting("auth")]
-        [HttpPost("TestEmailConfiguration")]
-        public async Task<IActionResult> TestEmailConfiguration([FromBody] SmtpTestRequest request)
-        {
-            if (!EsDesarrollador) return Forbid();
-            if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
-                return BadRequest(new { mensaje = "El correo y la contraseña son obligatorios." });
-
-            var (Success, Message) = await userService.TestEmailConnectionAsync(request.Email, request.Password);
-            return Success ? Ok(new { mensaje = Message }) : StatusCode(502, new { error = "No fue posible completar la prueba SMTP. Verifica la configuración y los registros del servidor." });
-        }
-
         [HttpGet("ApproveAccount/{id:int}")]
         [AllowAnonymous]
         public IActionResult LegacyApproveDisabled(int id) =>
@@ -372,12 +325,6 @@ namespace InventoryAPI.Controllers
         {
             if (!await userService.UserBelongsToCompanyAsync(id, ObtenerEmpresaSegura())) return false;
             return id == ObtenerUsuarioSeguro() || await access.HasAsync(User, InventoryPermissionCodes.ManageUsers);
-        }
-
-        public class SmtpTestRequest
-        {
-            public string Email { get; set; } = string.Empty;
-            public string Password { get; set; } = string.Empty;
         }
 
         public class PhotoUpdateDTO
