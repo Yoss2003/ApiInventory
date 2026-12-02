@@ -2,7 +2,6 @@ using System.Text;
 using InventoryAPI.Data;
 using InventoryAPI.Repositories;
 using InventoryAPI.Repositories.IRepositories;
-using InventoryAPI.Security;
 using InventoryAPI.Services;
 using InventoryAPI.Services.ImportExport;
 using InventoryAPI.Services.IServices;
@@ -32,12 +31,11 @@ public static class ServiceCollectionExtensions
 
     public static IServiceCollection AddInventoryApplicationServices(
         this IServiceCollection services,
-        string encryptionKey)
+        )
     {
         services.AddHostedService<ApprovalCleanupService>();
         services.AddHostedService<ImportBatchCleanupService>();
         services.AddHttpClient();
-        services.AddSingleton<ISecretProtector>(new AesGcmSecretProtector(encryptionKey));
         services.AddSingleton<ExcelWorkbookBuilder>();
 
         services.AddScoped<IDecolectaTokenProvider, DecolectaTokenProvider>();
@@ -87,6 +85,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IEmployeePermissionService, EmployeePermissionService>();
         services.AddScoped<IFcmNotificationService, FcmNotificationService>();
         services.AddScoped<IInventoryScopeService, InventoryScopeService>();
+        services.AddScoped<ISmtpTransport, SystemNetSmtpTransport>();
+        services.AddScoped<IEmailSender, SmtpEmailSender>();
         services.AddScoped<IManagedUserRegistration, ManagedUserRegistration>();
         services.AddScoped<IUserCredentialMailer, UserCredentialMailer>();
         services.AddScoped<ILegacyMediaMigrator, LegacyMediaMigrator>();
