@@ -5,6 +5,7 @@ using InventoryAPI.Data;
 using InventoryAPI.DependencyInjection;
 using InventoryAPI.Models;
 using InventoryAPI.Services;
+using InventoryAPI.Security;
 using InventoryAPI.Services.IServices;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
