@@ -81,12 +81,18 @@ public sealed class ProfileSecurityTests
     public void ProtectStoredValue_RejectsCiphertextThatCannotBeAuthenticated()
     {
         var encrypted = Protector.Protect("SMTP-secret-123!");
-        var tampered = encrypted[..^2] + "AA";
+        var payload = Convert.FromBase64String(encrypted["enc:v1:".Length..]);
 
+        // Alterar la etiqueta en medio del payload evita depender de bits de padding Base64.
+        payload[12] ^= 0x01;
+        var tampered = "enc:v1:" + Convert.ToBase64String(payload);
+
+        Assert.False(Protector.TryUnprotect(tampered, out _));
         Assert.Throws<CryptographicException>(() => Protector.ProtectStoredValue(tampered));
 
         var wrongKeyProtector = new AesGcmSecretProtector("AnotherMasterEncryptionKeyWith32Chars!");
-        Assert.Throws<CryptographicException>(() => Protector.ProtectStoredValue(encrypted));
+        Assert.False(wrongKeyProtector.TryUnprotect(encrypted, out _));
+        Assert.Throws<CryptographicException>(() => wrongKeyProtector.ProtectStoredValue(encrypted));
     }
 
     [Fact]
