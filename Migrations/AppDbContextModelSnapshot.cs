@@ -848,17 +848,6 @@ namespace InventoryAPI.Migrations
                     b.Property<string>("QrBilletera")
                         .HasColumnType("text");
 
-                    b.Property<string>("SmtpApproverEmail")
-                        .HasMaxLength(254)
-                        .HasColumnType("character varying(254)");
-
-                    b.Property<string>("SmtpEmail")
-                        .HasMaxLength(254)
-                        .HasColumnType("character varying(254)");
-
-                    b.Property<string>("SmtpPassword")
-                        .HasColumnType("text");
-
                     b.HasKey("Id");
 
                     b.HasIndex("CompanyId")
@@ -1619,15 +1608,6 @@ namespace InventoryAPI.Migrations
 
                     b.Property<bool>("SharedActivity")
                         .HasColumnType("boolean");
-
-                    b.Property<string>("SmtpApproverEmail")
-                        .HasColumnType("text");
-
-                    b.Property<string>("SmtpEmail")
-                        .HasColumnType("text");
-
-                    b.Property<string>("SmtpPassword")
-                        .HasColumnType("text");
 
                     b.Property<int?>("ThemeId")
                         .HasColumnType("integer");
