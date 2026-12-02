@@ -210,7 +210,9 @@ public sealed class ProfileSecurityTests
             "SharedActivity",
             "UseBarcodes",
             "CalculateDevaluation",
-            "GenerateCodes"
+            "GenerateCodes",
+            "DateFormatId",
+            "TimeZoneId"
         };
 
         foreach (var field in legacyFields)
