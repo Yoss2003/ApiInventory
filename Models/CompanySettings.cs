@@ -17,5 +17,5 @@ public sealed class CompanySettings
     public float? LateFeePercentage { get; set; }
     public int? GraceDays { get; set; }
 
-    public string? QrBilletera    public string? QrBilletera { get; set; }
+    public string? QrBilletera { get; set; }
 }
