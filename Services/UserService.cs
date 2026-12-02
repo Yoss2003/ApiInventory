@@ -293,7 +293,11 @@ namespace InventoryAPI.Services
             await _workFlow.CompleteAsync();
 
             var message = "El colaborador ha sido activado exitosamente y ya puede ingresar al sistema.";
-            if (!string.IsNullOrWhiteSpace(user.Email) && emailSender.IsConfigured)
+            if (!string.IsNullOrWhiteSpace(user.Email) && !emailSender.IsConfigured)
+            {
+                message += " No se pudo enviar la notificación porque el servicio global de correo no está configurado.";
+            }
+            else if (!string.IsNullOrWhiteSpace(user.Email))
             {
                 var safeName = WebUtility.HtmlEncode(user.Employee?.FirstName ?? user.Username ?? "Usuario");
                 var html = $"""
