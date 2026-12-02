@@ -10,6 +10,9 @@ public sealed class CompanySettings
 
     public int CompanyId { get; set; }
 
+    public int? DateFormatId { get; set; }
+    public int? TimeZoneId { get; set; }
+
     public bool ApplyLateFee { get; set; }
     public float? LateFeePercentage { get; set; }
     public int? GraceDays { get; set; }
