@@ -13,6 +13,45 @@ public sealed class CompanySettingsService(
     AppDbContext db,
     ISecretProtector secretProtector) : ICompanySettingsService
 {
+    public async Task<CompanyRegionalSettingsDto?> GetRegionalAsync(int companyId)
+    {
+        if (companyId <= 0 ||
+            !await db.Companies.AsNoTracking().AnyAsync(company => company.Id == companyId))
+            return null;
+
+        var companySettings = await db.CompanySettings.AsNoTracking()
+            .Where(settings => settings.CompanyId == companyId)
+            .Select(settings => new CompanyRegionalSettingsDto(
+                settings.CompanyId,
+                settings.DateFormatId,
+                settings.TimeZoneId))
+            .SingleOrDefaultAsync();
+
+        if (companySettings is not null)
+            return companySettings;
+
+        // La lectura de transición solo usa el perfil legacy si es inequívoco.
+        // Con más de uno no se selecciona un registro arbitrariamente.
+        var legacyProfiles = await db.Profiles.AsNoTracking()
+            .Where(profile => profile.CompanyId == companyId)
+            .OrderBy(profile => profile.Id)
+            .Select(profile => new
+            {
+                profile.DateFormatId,
+                profile.TimeZoneId
+            })
+            .Take(2)
+            .ToListAsync();
+
+        if (legacyProfiles.Count != 1)
+            return new CompanyRegionalSettingsDto(companyId, null, null);
+
+        return new CompanyRegionalSettingsDto(
+            companyId,
+            legacyProfiles[0].DateFormatId,
+            legacyProfiles[0].TimeZoneId);
+    }
+
     public async Task<CompanySettingsReadDto?> GetAsync(int companyId)
     {
         if (companyId <= 0 || !await db.Companies.AsNoTracking().AnyAsync(c => c.Id == companyId))

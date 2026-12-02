@@ -69,3 +69,9 @@ public sealed class CompanySmtpTestRequest
     [MaxLength(1024)]
     public string Password { get; set; } = string.Empty;
 }
+
+/// <summary>Configuración regional no sensible compartida por los usuarios de una empresa.</summary>
+public sealed record CompanyRegionalSettingsDto(
+    int CompanyId,
+    int? DateFormatId,
+    int? TimeZoneId);

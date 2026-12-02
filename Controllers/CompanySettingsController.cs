@@ -11,6 +11,19 @@ public sealed class CompanySettingsController(
     IUserService userService,
     InventoryAccessPolicy access) : BaseApiController
 {
+    [HttpGet("regional")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetRegional()
+    {
+        // Solo expone formato de fecha y zona horaria, nunca SMTP ni QR.
+        // El ámbito procede exclusivamente del claim autenticado.
+        var companyId = ObtenerEmpresaSegura();
+        if (companyId <= 0) return Unauthorized();
+
+        var settings = await companySettings.GetRegionalAsync(companyId);
+        return settings is null ? NotFound() : Ok(settings);
+    }
+
     [HttpGet]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> Get()

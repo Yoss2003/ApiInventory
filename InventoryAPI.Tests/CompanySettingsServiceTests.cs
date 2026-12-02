@@ -24,6 +24,91 @@ public sealed class CompanySettingsServiceTests
         new(db, Protector);
 
     [Fact]
+    public async Task GetRegionalAsync_ReturnsOnlyCompanyRegionalFields()
+    {
+        await using var db = CreateContext();
+        db.Companies.Add(new Company { Id = 7, BusinessName = "Empresa 7", Ruc = "20111111111" });
+        db.CompanySettings.Add(new CompanySettings
+        {
+            CompanyId = 7,
+            DateFormatId = 4,
+            TimeZoneId = 5,
+            SmtpEmail = "private@empresa.test",
+            SmtpPassword = Protector.Protect("secret"),
+            SmtpApproverEmail = "approver@empresa.test",
+            QrBilletera = "private-qr"
+        });
+        await db.SaveChangesAsync();
+
+        var result = await CreateService(db).GetRegionalAsync(7);
+
+        Assert.NotNull(result);
+        Assert.Equal(7, result.CompanyId);
+        Assert.Equal(4, result.DateFormatId);
+        Assert.Equal(5, result.TimeZoneId);
+        Assert.Equal(
+            new[] { "CompanyId", "DateFormatId", "TimeZoneId" },
+            typeof(CompanyRegionalSettingsDto).GetProperties().Select(property => property.Name).ToArray());
+    }
+
+    [Fact]
+    public async Task GetRegionalAsync_UsesSingleLegacyProfileOnlyAsTransitionFallback()
+    {
+        await using var db = CreateContext();
+        db.Companies.Add(new Company { Id = 7, BusinessName = "Empresa 7", Ruc = "20111111111" });
+        db.Profiles.Add(new Profile
+        {
+            Id = 30,
+            CompanyId = 7,
+            Username = "admin",
+            DateFormatId = 4,
+            TimeZoneId = 5
+        });
+        await db.SaveChangesAsync();
+
+        var result = await CreateService(db).GetRegionalAsync(7);
+
+        Assert.NotNull(result);
+        Assert.Equal(4, result.DateFormatId);
+        Assert.Equal(5, result.TimeZoneId);
+    }
+
+    [Fact]
+    public async Task GetRegionalAsync_DoesNotChooseBetweenMultipleLegacyProfiles()
+    {
+        await using var db = CreateContext();
+        db.Companies.Add(new Company { Id = 7, BusinessName = "Empresa 7", Ruc = "20111111111" });
+        db.Profiles.AddRange(
+            new Profile { Id = 30, CompanyId = 7, Username = "admin", DateFormatId = 4, TimeZoneId = 5 },
+            new Profile { Id = 31, CompanyId = 7, Username = "manager", DateFormatId = 2, TimeZoneId = 3 });
+        await db.SaveChangesAsync();
+
+        var result = await CreateService(db).GetRegionalAsync(7);
+
+        Assert.NotNull(result);
+        Assert.Null(result.DateFormatId);
+        Assert.Null(result.TimeZoneId);
+    }
+
+    [Fact]
+    public async Task GetRegionalAsync_DoesNotReturnAnotherCompaniesSettings()
+    {
+        await using var db = CreateContext();
+        db.Companies.AddRange(
+            new Company { Id = 7, BusinessName = "Empresa 7", Ruc = "20111111111" },
+            new Company { Id = 8, BusinessName = "Empresa 8", Ruc = "20222222222" });
+        db.CompanySettings.Add(new CompanySettings { CompanyId = 7, DateFormatId = 4, TimeZoneId = 5 });
+        await db.SaveChangesAsync();
+
+        var result = await CreateService(db).GetRegionalAsync(8);
+
+        Assert.NotNull(result);
+        Assert.Equal(8, result.CompanyId);
+        Assert.Null(result.DateFormatId);
+        Assert.Null(result.TimeZoneId);
+    }
+
+    [Fact]
     public async Task GetAsync_ReturnsSingleLegacyProfileWithoutCreatingCompanySettings()
     {
         await using var db = CreateContext();
