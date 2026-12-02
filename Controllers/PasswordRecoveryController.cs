@@ -14,7 +14,7 @@ public sealed class PasswordRecoveryController(IPasswordRecoveryService recovery
     [EnableRateLimiting("auth")]
     [HttpPost("request")]
     public async Task<IActionResult> RequestReset([FromBody] PasswordRecoveryRequestDto input) =>
-        Accepted(await recoveryService.RequestResetAsync(input));
+        FromServiceResult(await recoveryService.RequestResetAsync(input));
 
     [HttpGet("pending")]
     public async Task<IActionResult> Pending()
