@@ -86,16 +86,16 @@ public sealed class ProfileSecurityTests
         Assert.Throws<CryptographicException>(() => Protector.ProtectStoredValue(tampered));
 
         var wrongKeyProtector = new AesGcmSecretProtector("AnotherMasterEncryptionKeyWith32Chars!");
-        Assert.Throws<CryptographicException>(() => wrongKeyProtector.ProtectStoredValue(encrypted));
+        Assert.Throws<CryptographicException>(() => Protector.ProtectStoredValue(encrypted));
     }
 
     [Fact]
-    public async Task UpdateUserPreferencesAsync_ChangesOnlyPersonalPreferences()
+    public async Task UpdateUserPreferencesAsync_ChangesOnlyDedicatedUserPreference()
     {
         await using var db = CreateContext();
         db.Users.Add(new User { Id = 10, Username = "ana", CompanyId = 20, IsActive = true });
         db.Languages.Add(new Language { Id = 1, LanguageName = "Español" });
-        db.Themes.Add(new Theme { Id = 2, ThemeName = "Claro" });
+        db.Themes.Add(new Theme { Id = 2, ThemeName = "Oscuro" });
         db.Notifications.Add(new Notification { Id = 3, CompanyId = 20, NotificationName = "Correo" });
         db.DateFormats.Add(new DateFormat { Id = 1, FormatName = "dd/MM/yyyy" });
         db.TimeZones.Add(new TimeZoneItem { Id = 1, TimeZoneName = "America/Lima" });
@@ -104,14 +104,14 @@ public sealed class ProfileSecurityTests
             Id = 5,
             Username = "Ana",
             CompanyId = 20,
+            LanguageId = 2,
+            ThemeId = 1,
             SmtpEmail = "smtp@empresa.test",
             SmtpPassword = Protector.Protect("SMTP-secret"),
             ApplyLateFee = true,
             GraceDays = 7,
             LateFeePercentage = 1.5f,
-            QrBilletera = "private-qr",
-            ShowThumbnails = false,
-            CompactView = true
+            QrBilletera = "private-qr"
         });
         await db.SaveChangesAsync();
 
@@ -128,7 +128,7 @@ public sealed class ProfileSecurityTests
         });
 
         Assert.Equal(ServiceStatus.NoContent, update.Status);
-        var saved = await db.Profiles.AsNoTracking().SingleAsync(p => p.Id == 5);
+        var saved = await db.UserPreferences.AsNoTracking().SingleAsync(p => p.UserId == 10 && p.CompanyId == 20);
         Assert.Equal(1, saved.LanguageId);
         Assert.Equal(2, saved.ThemeId);
         Assert.Equal(3, saved.NotificationId);
@@ -136,13 +136,17 @@ public sealed class ProfileSecurityTests
         Assert.Equal(1, saved.TimeZoneId);
         Assert.True(saved.ShowThumbnails);
         Assert.False(saved.CompactView);
-        Assert.Equal("smtp@empresa.test", saved.SmtpEmail);
-        Assert.True(Protector.TryUnprotect(saved.SmtpPassword, out var storedSmtpPassword));
+
+        var legacyProfile = await db.Profiles.AsNoTracking().SingleAsync(p => p.Id == 5);
+        Assert.Equal(2, legacyProfile.LanguageId);
+        Assert.Equal(1, legacyProfile.ThemeId);
+        Assert.Equal("smtp@empresa.test", legacyProfile.SmtpEmail);
+        Assert.True(Protector.TryUnprotect(legacyProfile.SmtpPassword, out var storedSmtpPassword));
         Assert.Equal("SMTP-secret", storedSmtpPassword);
-        Assert.True(saved.ApplyLateFee);
-        Assert.Equal(7, saved.GraceDays);
-        Assert.Equal(1.5f, saved.LateFeePercentage);
-        Assert.Equal("private-qr", saved.QrBilletera);
+        Assert.True(legacyProfile.ApplyLateFee);
+        Assert.Equal(7, legacyProfile.GraceDays);
+        Assert.Equal(1.5f, legacyProfile.LateFeePercentage);
+        Assert.Equal("private-qr", legacyProfile.QrBilletera);
     }
 
     [Fact]
@@ -168,11 +172,11 @@ public sealed class ProfileSecurityTests
 
         Assert.Equal(ServiceStatus.NotFound, foreignUser.Status);
         Assert.Equal(ServiceStatus.BadRequest, foreignNotification.Status);
-        Assert.Empty(await db.Profiles.ToListAsync());
+        Assert.Empty(await db.UserPreferences.ToListAsync());
     }
 
     [Fact]
-    public async Task GetUserPreferencesAsync_ReturnsDefaultsWithoutCreatingAProfile()
+    public async Task GetUserPreferencesAsync_ReturnsDefaultsWithoutCreatingAPreferenceRow()
     {
         await using var db = CreateContext();
         db.Users.Add(new User { Id = 10, Username = "ana", CompanyId = 20, IsActive = true });
@@ -186,6 +190,7 @@ public sealed class ProfileSecurityTests
         Assert.Null(preferences.ThemeId);
         Assert.True(preferences.ShowThumbnails);
         Assert.False(preferences.CompactView);
+        Assert.Empty(await db.UserPreferences.ToListAsync());
         Assert.Empty(await db.Profiles.ToListAsync());
     }
 }
