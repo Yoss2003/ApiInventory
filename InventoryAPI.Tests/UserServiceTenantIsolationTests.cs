@@ -1,8 +1,8 @@
 using InventoryAPI.Data;
 using InventoryAPI.Models;
 using InventoryAPI.Repositories;
-using InventoryAPI.Security;
 using InventoryAPI.Services;
+using InventoryAPI.Services.IServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -11,6 +11,20 @@ namespace InventoryAPI.Tests;
 
 public sealed class UserServiceTenantIsolationTests
 {
+    private sealed class FakeEmailSender(bool configured = true) : IEmailSender
+    {
+        public bool IsConfigured { get; } = configured;
+        public List<OutboundEmail> Messages { get; } = [];
+        public Exception? Failure { get; set; }
+
+        public Task SendAsync(OutboundEmail email, CancellationToken cancellationToken = default)
+        {
+            if (Failure is not null) throw Failure;
+            Messages.Add(email);
+            return Task.CompletedTask;
+        }
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -20,14 +34,12 @@ public sealed class UserServiceTenantIsolationTests
         return new AppDbContext(options);
     }
 
-    private static UserService CreateService(AppDbContext db)
+    private static UserService CreateService(AppDbContext db, FakeEmailSender? emailSender = null)
     {
         return new UserService(
             new WorkFlow(db),
             new ConfigurationBuilder().Build(),
-            new CompanySettingsService(
-                db,
-                new AesGcmSecretProtector("UserServiceTenantTestEncryptionKey_32Chars!")),
+            emailSender ?? new FakeEmailSender(),
             NullLogger<UserService>.Instance);
     }
 
@@ -51,7 +63,6 @@ public sealed class UserServiceTenantIsolationTests
         await db.SaveChangesAsync();
 
         var service = CreateService(db);
-
         Assert.Null(await service.GetUserDtoByIdAsync(25, companyId: 1));
 
         var update = await service.UpdateUserAsync(25, new User
@@ -71,7 +82,6 @@ public sealed class UserServiceTenantIsolationTests
         Assert.False(await service.Enable2FAAsync(25, companyId: 1, "123456"));
         Assert.False(await service.Disable2FAAsync(25, companyId: 1));
         Assert.False(await service.UpdateFcmTokenAsync(25, companyId: 1, "foreign-fid"));
-        Assert.False((await service.ResendWelcomeEmailAsync(25, companyId: 1)).Success);
         Assert.False((await service.ChangeInitialPasswordAsync(25, companyId: 1, "NewPassword123!")).Success);
         Assert.False(await service.DeleteUserInCompanyAsync(25, companyId: 1, "1"));
 
@@ -86,7 +96,7 @@ public sealed class UserServiceTenantIsolationTests
     }
 
     [Fact]
-    public async Task ApproveEmployee_DoesNotUseSmtpConfigurationFromAnotherCompany()
+    public async Task ApproveEmployee_UsesTheConfiguredGlobalEmailSender()
     {
         await using var db = CreateContext();
         db.Users.Add(new User
@@ -99,25 +109,42 @@ public sealed class UserServiceTenantIsolationTests
             IsActive = true,
             StatusId = 2
         });
-        db.Profiles.Add(new Profile
-        {
-            Id = 10,
-            Username = "company-one-admin",
-            CompanyId = 1,
-            SmtpEmail = "smtp@company-one.test",
-            SmtpPassword = "company-one-secret"
-        });
         await db.SaveChangesAsync();
 
-        var service = CreateService(db);
+        var sender = new FakeEmailSender();
+        var service = CreateService(db, sender);
 
         var result = await service.ApproveEmployeeAsync(41, companyId: 2);
 
         Assert.True(result.Success);
-
-        var resend = await service.ResendWelcomeEmailAsync(41, companyId: 2);
-        Assert.False(resend.Success);
+        Assert.Single(sender.Messages);
+        Assert.Equal("employee@company-two.test", sender.Messages[0].Recipient);
+        Assert.Equal("¡Cuenta activada! - OmniStock", sender.Messages[0].Subject);
+        Assert.True(sender.Messages[0].IsHtml);
         Assert.Equal(1, await db.Users.Where(u => u.Id == 41 && u.StatusId == 1).CountAsync());
     }
 
+    [Fact]
+    public async Task ApproveEmployee_RemainsSuccessfulWhenGlobalEmailDeliveryFails()
+    {
+        await using var db = CreateContext();
+        db.Users.Add(new User
+        {
+            Id = 42,
+            Username = "employee",
+            Email = "employee@example.test",
+            CompanyId = 2,
+            RoleId = 3,
+            IsActive = true,
+            StatusId = 2
+        });
+        await db.SaveChangesAsync();
+
+        var sender = new FakeEmailSender { Failure = new InvalidOperationException("offline") };
+        var result = await CreateService(db, sender).ApproveEmployeeAsync(42, 2);
+
+        Assert.True(result.Success);
+        Assert.Contains("no se pudo enviar", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, await db.Users.Where(u => u.Id == 42 && u.StatusId == 1).CountAsync());
+    }
 }
