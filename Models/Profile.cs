@@ -16,6 +16,10 @@ namespace InventoryAPI.Models
         public int? TimeZoneId { get; set; }
         public int? SalesModeId { get; set; }
 
+        // Preferencias de presentación persistidas por usuario.
+        public bool ShowThumbnails { get; set; } = true;
+        public bool CompactView { get; set; }
+
         public bool UseAuthentication { get; set; }
         public bool SharedActivity { get; set; }
         public bool UseBarcodes { get; set; }
