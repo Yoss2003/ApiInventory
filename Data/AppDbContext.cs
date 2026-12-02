@@ -27,6 +27,7 @@ namespace InventoryAPI.Data
         public DbSet<Employee> Employees { get; set; }
         public DbSet<Customer> Customers { get; set; }
         public DbSet<Profile> Profiles { get; set; }
+        public DbSet<UserPreference> UserPreferences { get; set; }
         public DbSet<Company> Companies { get; set; }
         public DbSet<Movement> Movements { get; set; }
         public DbSet<AccountReceivable> AccountsReceivables { get; set; }
@@ -99,6 +100,19 @@ namespace InventoryAPI.Data
                 e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
                 e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
             });
+            modelBuilder.Entity<UserPreference>(e =>
+            {
+                e.HasIndex(x => new { x.CompanyId, x.UserId })
+                    .IsUnique()
+                    .HasDatabaseName("IX_UserPreferences_CompanyId_UserId");
+                e.HasOne<User>().WithMany()
+                    .HasForeignKey(x => x.UserId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                e.HasOne<Company>().WithMany()
+                    .HasForeignKey(x => x.CompanyId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
             modelBuilder.Entity<AccountReceivable>()
                 .Property(a => a.InstallmentAmount).HasColumnType("decimal(18,2)");
 
