@@ -38,7 +38,7 @@ public sealed class ManagedUserRegistration(
             (!string.IsNullOrEmpty(dni) && (dni.Length != 8 || !dni.All(char.IsDigit))))
             return (false, "Nombre, apellidos, correo o DNI inválidos.", null);
         if (!await mailer.IsConfiguredAsync(companyId))
-            return (false, "No hay correo SMTP configurado. Configúralo en Ajustes antes de crear cuentas.", null);
+            return (false, "El servicio global de correo no está configurado en el servidor. Contacta al administrador de OmniStock.", null);
 
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         try
