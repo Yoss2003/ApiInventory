@@ -152,7 +152,8 @@ namespace InventoryAPI.Services
                 .OrderBy(item => item.Id)
                 .FirstOrDefaultAsync();
 
-            if (profile is null)
+            var isNewProfile = profile is null;
+            if (isNewProfile)
             {
                 profile = new Profile
                 {
@@ -172,7 +173,9 @@ namespace InventoryAPI.Services
             profile.ShowThumbnails = dto.ShowThumbnails.Value;
             profile.CompactView = dto.CompactView.Value;
 
-            profiles.Update(profile);
+            if (!isNewProfile)
+                profiles.Update(profile);
+
             await _workFlow.CompleteAsync();
             return ServiceResult.NoContent();
         }
