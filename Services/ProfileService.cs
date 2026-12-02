@@ -73,7 +73,7 @@ namespace InventoryAPI.Services
                 .FirstOrDefaultAsync(item => item.UserId == userId && item.CompanyId == companyId);
 
             return preferences is null
-                ? new UserPreferencesDto(null, null, null, null, null, true, false)
+                ? new UserPreferencesDto(null, null, null, true, false)
                 : new UserPreferencesDto(
                     preferences.LanguageId,
                     preferences.ThemeId,
