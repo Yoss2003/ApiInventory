@@ -84,6 +84,51 @@ public sealed class SmtpEmailSenderTests
     }
 
     [Fact]
+    public async Task SendAsync_UsesDocumentedDefaultsForPortSslAndSenderName()
+    {
+        var config = Configuration(new Dictionary<string, string?>
+        {
+            ["Email:SmtpHost"] = "smtp.global.example",
+            ["Email:SenderEmail"] = "mail@omnistock.example",
+            ["Email:SmtpUser"] = "account",
+            ["Email:SmtpPassword"] = "secret"
+        });
+        var transport = new RecordingTransport();
+        var sender = new SmtpEmailSender(config, transport);
+
+        Assert.True(sender.IsConfigured);
+        await sender.SendAsync(new OutboundEmail("person@example.test", "Subject", "Body"));
+
+        Assert.Equal(587, transport.Settings?.Port);
+        Assert.True(transport.Settings?.EnableSsl);
+        Assert.Equal("OmniStock", transport.Settings?.SenderName);
+    }
+
+    [Fact]
+    public void IsConfigured_ReturnsFalseForInvalidPortOrSenderAddress()
+    {
+        var invalidPort = new SmtpEmailSender(Configuration(new Dictionary<string, string?>
+        {
+            ["Email:SmtpHost"] = "smtp.global.example",
+            ["Email:SmtpPort"] = "70000",
+            ["Email:SenderEmail"] = "mail@omnistock.example",
+            ["Email:SmtpUser"] = "account",
+            ["Email:SmtpPassword"] = "secret"
+        }), new RecordingTransport());
+
+        var invalidSender = new SmtpEmailSender(Configuration(new Dictionary<string, string?>
+        {
+            ["Email:SmtpHost"] = "smtp.global.example",
+            ["Email:SenderEmail"] = "not-an-email",
+            ["Email:SmtpUser"] = "account",
+            ["Email:SmtpPassword"] = "secret"
+        }), new RecordingTransport());
+
+        Assert.False(invalidPort.IsConfigured);
+        Assert.False(invalidSender.IsConfigured);
+    }
+
+    [Fact]
     public async Task SendAsync_WhenConfigurationIsIncomplete_FailsBeforeTransport()
     {
         var transport = new RecordingTransport();
