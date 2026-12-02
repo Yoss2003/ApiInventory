@@ -4,7 +4,6 @@ using Google.Apis.Auth.OAuth2;
 using InventoryAPI.Data;
 using InventoryAPI.DependencyInjection;
 using InventoryAPI.Models;
-using InventoryAPI.Security;
 using InventoryAPI.Services;
 using InventoryAPI.Services.IServices;
 using Microsoft.AspNetCore.RateLimiting;
@@ -18,24 +17,10 @@ builder.Logging.AddDebug();
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 var jwtKey = builder.Configuration["Jwt:Key"];
-var encryptionKey = builder.Configuration["Security:EncryptionKey"];
 if (string.IsNullOrWhiteSpace(connectionString))
     throw new InvalidOperationException("ConnectionStrings:DefaultConnection no está configurada.");
 if (string.IsNullOrWhiteSpace(jwtKey) || (!builder.Environment.IsDevelopment() && jwtKey.Length < 32))
     throw new InvalidOperationException("Jwt:Key no está configurada o no cumple la longitud mínima de 32 caracteres.");
-if (string.IsNullOrWhiteSpace(encryptionKey))
-{
-    if (builder.Environment.IsDevelopment())
-        encryptionKey = jwtKey;
-    else
-        throw new InvalidOperationException("Security:EncryptionKey no está configurada en producción.");
-}
-else if (!builder.Environment.IsDevelopment() && encryptionKey.Length < 32)
-{
-    throw new InvalidOperationException("Security:EncryptionKey debe tener al menos 32 caracteres en producción.");
-}
-if (!builder.Environment.IsDevelopment() && string.Equals(encryptionKey, jwtKey, StringComparison.Ordinal))
-    throw new InvalidOperationException("Security:EncryptionKey debe ser distinta a Jwt:Key en producción.");
 
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
@@ -74,7 +59,7 @@ builder.Services.AddRateLimiter(options =>
 });
 
 builder.Services.AddInventoryDataAccess(connectionString, builder.Environment);
-builder.Services.AddInventoryApplicationServices(encryptionKey);
+builder.Services.AddInventoryApplicationServices();
 builder.Services.AddInventoryAuthentication(builder.Configuration, jwtKey);
 
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
@@ -246,35 +231,6 @@ if (args.Contains("--migrate-private-media", StringComparer.OrdinalIgnoreCase))
     using var migrationScope = app.Services.CreateScope();
     var migrator = migrationScope.ServiceProvider.GetRequiredService<ILegacyMediaMigrator>();
     await migrator.RunAsync();
-    return;
-}
-
-if (args.Contains("--migrate-smtp-secrets", StringComparer.OrdinalIgnoreCase))
-{
-    using var migrateScope = app.Services.CreateScope();
-    var db = migrateScope.ServiceProvider.GetRequiredService<AppDbContext>();
-    var protector = migrateScope.ServiceProvider.GetRequiredService<ISecretProtector>();
-    var logger = migrateScope.ServiceProvider.GetRequiredService<ILogger<Program>>();
-
-    var profiles = await db.Profiles
-        .Where(p => p.SmtpPassword != null && p.SmtpPassword != "")
-        .ToListAsync();
-
-    int migrated = 0;
-    foreach (var profile in profiles)
-    {
-        var updated = protector.ProtectStoredValue(profile.SmtpPassword);
-        if (!string.Equals(updated, profile.SmtpPassword, StringComparison.Ordinal))
-        {
-            profile.SmtpPassword = updated;
-            migrated++;
-        }
-    }
-
-    if (migrated > 0)
-        await db.SaveChangesAsync();
-
-    logger.LogInformation("Migración SMTP completada. Perfiles cifrados: {Migrated}.", migrated);
     return;
 }
 
