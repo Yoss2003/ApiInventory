@@ -10,6 +10,7 @@ namespace InventoryAPI.Controllers
 {
     public class CustomersController(
         ICustomerService customerService,
+        ICustomerBenefitService customerBenefits,
         InventoryAccessPolicy access) : BaseApiController
     {
         [HttpGet]
@@ -31,6 +32,15 @@ namespace InventoryAPI.Controllers
 
             var customer = await customerService.GetCustomerByIdAsync(id, companyId);
             return customer is null ? NotFound() : Ok(customer);
+        }
+
+        [HttpGet("{id:int}/history")]
+        public async Task<IActionResult> GetCustomerHistory(int id)
+        {
+            if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMaster)) return Forbid();
+            var companyId = ObtenerEmpresaSegura();
+            if (companyId <= 0) return Unauthorized();
+            return FromServiceResult(await customerBenefits.GetPurchaseHistoryAsync(id, companyId));
         }
 
         [HttpPut("{id:int}")]

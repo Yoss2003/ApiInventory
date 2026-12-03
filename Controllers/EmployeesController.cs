@@ -11,23 +11,23 @@ namespace InventoryAPI.Controllers
         InventoryAccessPolicy access) : BaseApiController
     {
         [HttpGet]
-        public async Task<IActionResult> GetEmployees()
+        public async Task<IActionResult> GetEmployees([FromQuery] bool includeInactive = false)
         {
             if (!await access.HasAsync(User, InventoryPermissionCodes.ViewUsers)) return Forbid();
             var companyId = ObtenerEmpresaSegura();
             if (companyId <= 0) return Unauthorized();
 
-            return Ok(await employeeService.GetEmployeesByCompanyAsync(companyId));
+            return Ok(await employeeService.GetEmployeesByCompanyAsync(companyId, includeInactive));
         }
 
         [HttpGet("{id:int}")]
-        public async Task<IActionResult> GetEmployee(int id)
+        public async Task<IActionResult> GetEmployee(int id, [FromQuery] bool includeInactive = false)
         {
             if (!await access.HasAsync(User, InventoryPermissionCodes.ViewUsers)) return Forbid();
             var companyId = ObtenerEmpresaSegura();
             if (companyId <= 0) return Unauthorized();
 
-            var employee = await employeeService.GetByIdInCompanyAsync(id, companyId);
+            var employee = await employeeService.GetByIdInCompanyAsync(id, companyId, includeInactive);
             return employee is null ? NotFound() : Ok(employee);
         }
 

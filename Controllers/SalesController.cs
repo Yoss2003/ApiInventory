@@ -26,6 +26,7 @@ public sealed class SalesController(ISaleService saleService) : BaseApiControlle
             PaymentType = dto.PaymentType,
             SalesModeId = dto.SalesModeId,
             CustomerName = dto.CustomerName?.Trim(),
+            CustomerId = dto.CustomerId,
             TotalAmount = dto.TotalAmount,
             Notes = dto.Notes?.Trim(),
             AmountReceived = dto.AmountReceived,

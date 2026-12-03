@@ -11,14 +11,21 @@ public sealed record EmployeeReadDto(
     int? Age,
     string? BirthDate,
     int? JobPositionId,
+    string? JobPositionName,
     int? AreaId,
+    string? AreaName,
     string? HireDate,
     int? ContractTypeId,
+    string? ContractTypeName,
     int StatusId,
     int CompanyId,
     string? PictureUrl,
     bool IsActive,
-    string Initial);
+    string Initial,
+    string? Username,
+    string? Email,
+    bool? UserIsActive,
+    string? SystemRoleName);
 
 public sealed class EmployeeWriteDto
 {
@@ -39,11 +46,23 @@ public sealed class EmployeeWriteDto
     public string? BirthDate { get; set; }
 
     public int? JobPositionId { get; set; }
+
+    [StringLength(120)]
+    public string? JobPositionName { get; set; }
+
     public int? AreaId { get; set; }
+
+    [StringLength(120)]
+    public string? AreaName { get; set; }
 
     [StringLength(50)]
     public string? HireDate { get; set; }
 
     public int? ContractTypeId { get; set; }
+
+    [StringLength(120)]
+    public string? ContractTypeName { get; set; }
+
     public int StatusId { get; set; }
+    public bool IsActive { get; set; } = true;
 }

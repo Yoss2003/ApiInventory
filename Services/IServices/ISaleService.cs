@@ -16,7 +16,9 @@ public sealed record QuickSaleRequest(
     string? InstallmentFrequency = null,
     int? InstallmentCount = null,
     decimal? DownPayment = null,
-    DateOnly? FirstDueDate = null);
+    DateOnly? FirstDueDate = null,
+    int? CustomerId = null,
+    int? CustomerBenefitId = null);
 
 public sealed record CancelSaleRequest(string Reason);
 

@@ -9,6 +9,8 @@ public sealed record CustomerReadDto(
     string? Phone,
     string? Email,
     string? Address,
+    string? Segment,
+    string? CommercialNotes,
     string? RegistrationDate,
     bool IsActive,
     int CompanyId,
@@ -32,6 +34,12 @@ public sealed class CustomerWriteDto
 
     [StringLength(500)]
     public string? Address { get; set; }
+
+    [StringLength(80)]
+    public string? Segment { get; set; }
+
+    [StringLength(2000)]
+    public string? CommercialNotes { get; set; }
 
     [StringLength(255)]
     public string? RegistrationDate { get; set; }

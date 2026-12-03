@@ -18,32 +18,43 @@ namespace InventoryAPI.Services
             e.Age,
             e.BirthDate,
             e.JobPositionId,
+            e.JobPositionName,
             e.AreaId,
+            e.AreaName,
             e.HireDate,
             e.ContractTypeId,
+            e.ContractTypeName,
             e.StatusId,
             e.CompanyId,
             e.User?.ProfilePictureUrl ?? e.PictureUrl,
             e.IsActive,
-            e.Initial);
+            e.Initial,
+            e.User?.Username,
+            e.User?.Email,
+            e.User?.IsActive,
+            e.User?.Role?.Name);
 
-        public async Task<List<EmployeeReadDto>> GetEmployeesByCompanyAsync(int companyId)
+        public async Task<List<EmployeeReadDto>> GetEmployeesByCompanyAsync(int companyId, bool includeInactive = false)
         {
-            var activeEmployees = await _workFlow.Repository<Employee>()
+            var employees = await _workFlow.Repository<Employee>()
                 .Query(asNoTracking: true)
                 .Include(e => e.User)
-                .Where(e => e.CompanyId == companyId && e.IsActive)
+                    .ThenInclude(u => u!.Role)
+                .Where(e => e.CompanyId == companyId && (includeInactive || e.IsActive))
+                .OrderBy(e => e.LastName)
+                .ThenBy(e => e.FirstName)
                 .ToListAsync();
 
-            return [.. activeEmployees.Select(ToReadDto)];
+            return [.. employees.Select(ToReadDto)];
         }
 
-        public async Task<EmployeeReadDto?> GetByIdInCompanyAsync(int id, int companyId)
+        public async Task<EmployeeReadDto?> GetByIdInCompanyAsync(int id, int companyId, bool includeInactive = false)
         {
             var emp = await _workFlow.Repository<Employee>()
                 .Query(asNoTracking: true)
                 .Include(e => e.User)
-                .FirstOrDefaultAsync(e => e.Id == id && e.CompanyId == companyId && e.IsActive);
+                    .ThenInclude(u => u!.Role)
+                .FirstOrDefaultAsync(e => e.Id == id && e.CompanyId == companyId && (includeInactive || e.IsActive));
 
             return emp is null ? null : ToReadDto(emp);
         }
@@ -68,12 +79,15 @@ namespace InventoryAPI.Services
                 Age = dto.Age,
                 BirthDate = dto.BirthDate?.Trim(),
                 JobPositionId = dto.JobPositionId,
+                JobPositionName = dto.JobPositionName?.Trim(),
                 AreaId = dto.AreaId,
+                AreaName = dto.AreaName?.Trim(),
                 HireDate = dto.HireDate?.Trim(),
                 ContractTypeId = dto.ContractTypeId,
+                ContractTypeName = dto.ContractTypeName?.Trim(),
                 StatusId = dto.StatusId,
                 CompanyId = companyId,
-                IsActive = true
+                IsActive = dto.IsActive
             };
 
             if (!await CreateAsync(employee))
@@ -96,9 +110,14 @@ namespace InventoryAPI.Services
             existingEmployee.Age = dto.Age;
             existingEmployee.BirthDate = dto.BirthDate?.Trim();
             existingEmployee.JobPositionId = dto.JobPositionId;
+            existingEmployee.JobPositionName = dto.JobPositionName?.Trim();
             existingEmployee.AreaId = dto.AreaId;
+            existingEmployee.AreaName = dto.AreaName?.Trim();
             existingEmployee.HireDate = dto.HireDate?.Trim();
             existingEmployee.ContractTypeId = dto.ContractTypeId;
+            existingEmployee.ContractTypeName = dto.ContractTypeName?.Trim();
+            existingEmployee.StatusId = dto.StatusId;
+            existingEmployee.IsActive = dto.IsActive;
 
             _workFlow.Repository<Employee>().Update(existingEmployee);
             await _workFlow.CompleteAsync();
@@ -121,7 +140,12 @@ namespace InventoryAPI.Services
             employeeDb.LastName = dto.Employee.LastName?.Trim();
             employeeDb.DNI = dto.Employee.DNI?.Trim();
             employeeDb.JobPositionId = dto.Employee.JobPositionId;
+            employeeDb.JobPositionName = dto.Employee.JobPositionName?.Trim();
             employeeDb.AreaId = dto.Employee.AreaId;
+            employeeDb.AreaName = dto.Employee.AreaName?.Trim();
+            employeeDb.HireDate = dto.Employee.HireDate?.Trim();
+            employeeDb.ContractTypeId = dto.Employee.ContractTypeId;
+            employeeDb.ContractTypeName = dto.Employee.ContractTypeName?.Trim();
 
             if (employeeDb.UserId.HasValue && employeeDb.UserId > 0 && !string.IsNullOrWhiteSpace(dto.UpdatedEmail))
             {
@@ -150,9 +174,9 @@ namespace InventoryAPI.Services
 
             if (existingEmployee is null) return ServiceResult.NotFound();
 
+            // La baja laboral no revoca el acceso de la cuenta. Esa responsabilidad
+            // pertenece a Gestión de usuarios y se administra por separado.
             existingEmployee.IsActive = false;
-            if (existingEmployee.User is not null && existingEmployee.User.CompanyId == companyId)
-                existingEmployee.User.IsActive = false;
 
             _workFlow.Repository<Employee>().Update(existingEmployee);
             await _workFlow.CompleteAsync();

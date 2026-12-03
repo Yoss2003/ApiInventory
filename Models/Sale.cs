@@ -26,6 +26,9 @@ namespace InventoryAPI.Models
         public int SalesModeId { get; set; }
         public SalesMode? SalesMode { get; set; }
         public string? CustomerName { get; set; }
+        public int? CustomerId { get; set; }
+        [JsonIgnore] public Customer? Customer { get; set; }
+        [JsonIgnore] public List<SaleCustomerBenefitUsage> BenefitUsages { get; set; } = [];
         public decimal TotalAmount { get; set; }
         public string? Notes { get; set; }
         public decimal? AmountReceived { get; set; }

@@ -26,6 +26,8 @@ namespace InventoryAPI.Data
         public DbSet<RolePermission> RolePermissions { get; set; }
         public DbSet<Employee> Employees { get; set; }
         public DbSet<Customer> Customers { get; set; }
+        public DbSet<CustomerBenefit> CustomerBenefits { get; set; }
+        public DbSet<SaleCustomerBenefitUsage> SaleCustomerBenefitUsages { get; set; }
         public DbSet<Profile> Profiles { get; set; }
         public DbSet<UserPreference> UserPreferences { get; set; }
         public DbSet<CompanySettings> CompanySettings { get; set; }
@@ -139,6 +141,40 @@ namespace InventoryAPI.Data
                 e.HasOne<Inventory>().WithMany().HasForeignKey(x => x.InventoryId).OnDelete(DeleteBehavior.Restrict);
                 e.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Restrict);
                 e.HasOne<User>().WithMany().HasForeignKey(x => x.RecipientUserId).OnDelete(DeleteBehavior.Restrict);
+            });
+            modelBuilder.Entity<CustomerBenefit>(e =>
+            {
+                e.Property(x => x.Value).HasPrecision(18, 2);
+                e.HasIndex(x => x.CustomerId);
+                e.HasIndex(x => new { x.CompanyId, x.CustomerId, x.IsActive });
+                e.HasOne(x => x.Customer).WithMany(x => x.Benefits)
+                    .HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+            modelBuilder.Entity<Sale>(e =>
+            {
+                e.HasIndex(x => x.CustomerId);
+                e.HasIndex(x => new { x.CompanyId, x.CustomerId });
+                e.HasOne(x => x.Customer).WithMany(x => x.Sales)
+                    .HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+            });
+            modelBuilder.Entity<SaleCustomerBenefitUsage>(e =>
+            {
+                e.Property(x => x.BenefitValueSnapshot).HasPrecision(18, 2);
+                e.Property(x => x.DiscountAmount).HasPrecision(18, 2);
+                e.Property(x => x.BenefitNameSnapshot).HasMaxLength(150).IsRequired();
+                e.Property(x => x.BenefitTypeSnapshot).HasMaxLength(40).IsRequired();
+                e.HasIndex(x => x.CustomerBenefitId);
+                e.HasIndex(x => x.CustomerId);
+                e.HasIndex(x => x.SaleId).IsUnique();
+                e.HasIndex(x => new { x.CompanyId, x.CustomerId });
+                e.HasOne(x => x.Sale).WithMany(x => x.BenefitUsages)
+                    .HasForeignKey(x => x.SaleId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne(x => x.Customer).WithMany()
+                    .HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne(x => x.CustomerBenefit).WithMany(x => x.Usages)
+                    .HasForeignKey(x => x.CustomerBenefitId).OnDelete(DeleteBehavior.Restrict);
             });
             modelBuilder.Entity<SaleInstallment>(e =>
             {

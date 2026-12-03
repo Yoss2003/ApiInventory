@@ -1,4 +1,5 @@
-﻿using System.ComponentModel.DataAnnotations.Schema;
+﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json.Serialization;
 
 namespace InventoryAPI.Models
@@ -13,9 +14,15 @@ namespace InventoryAPI.Models
         public int? Age { get; set; }
         public string? BirthDate { get; set; }
         public int? JobPositionId { get; set; }
+        [StringLength(120)]
+        public string? JobPositionName { get; set; }
         public int? AreaId { get; set; }
+        [StringLength(120)]
+        public string? AreaName { get; set; }
         public string? HireDate { get; set; }
         public int? ContractTypeId { get; set; }
+        [StringLength(120)]
+        public string? ContractTypeName { get; set; }
         public int StatusId { get; set; }
         public int CompanyId { get; set; }
 

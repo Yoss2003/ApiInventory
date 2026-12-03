@@ -1,6 +1,7 @@
 ﻿using InventoryAPI.Models.Interfaces;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json.Serialization;
 
 namespace InventoryAPI.Models
 {
@@ -24,8 +25,20 @@ namespace InventoryAPI.Models
 
         public string? Address { get; set; }
 
+        [StringLength(80)]
+        public string? Segment { get; set; }
+
+        [StringLength(2000)]
+        public string? CommercialNotes { get; set; }
+
         [StringLength(255)]
         public string? RegistrationDate { get; set; }
+
+        [JsonIgnore]
+        public ICollection<CustomerBenefit> Benefits { get; set; } = new List<CustomerBenefit>();
+
+        [JsonIgnore]
+        public ICollection<Sale> Sales { get; set; } = new List<Sale>();
         public bool IsActive { get; set; } = true;
         public int CompanyId { get; set; }
 
