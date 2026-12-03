@@ -36,11 +36,11 @@ public sealed class CustomerBenefitConditionsCodecTests
         Assert.NotNull(rules);
         Assert.Equal(150m, rules.MinimumPurchaseAmount);
         Assert.Equal(3m, rules.MinimumQuantity);
-        Assert.Equal(["vip", "frequent"], rules.CustomerTypes);
-        Assert.Equal([10, 20], rules.ArticleIds);
-        Assert.Equal([4], rules.CategoryIds);
-        Assert.Equal([8], rules.BrandIds);
-        Assert.Equal(["Yape", "Tarjeta"], rules.PaymentMethods);
+        Assert.Equal(new[] { "vip", "frequent" }, rules.CustomerTypes);
+        Assert.Equal(new[] { 10, 20 }, rules.ArticleIds);
+        Assert.Equal(new[] { 4 }, rules.CategoryIds);
+        Assert.Equal(new[] { 8 }, rules.BrandIds);
+        Assert.Equal(new[] { "Yape", "Tarjeta" }, rules.PaymentMethods);
         Assert.Equal("Mostrar identificación del cliente.", notes);
     }
 
