@@ -27,6 +27,30 @@ public static class CustomerTypeCatalog
     public static bool IsValid(string? value) =>
         !string.IsNullOrWhiteSpace(value) && Labels.ContainsKey(value.Trim());
 
-    public static string Normalize(string? value) =>
-        IsValid(value) ? value!.Trim().ToLowerInvariant() : Other;
+    public static string Normalize(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return Other;
+        var normalized = value.Trim();
+        var byKey = Labels.Keys.FirstOrDefault(key =>
+            key.Equals(normalized, StringComparison.OrdinalIgnoreCase));
+        if (byKey is not null) return byKey;
+
+        var byLabel = Labels.FirstOrDefault(item =>
+            item.Value.Equals(normalized, StringComparison.OrdinalIgnoreCase)).Key;
+        if (byLabel is not null) return byLabel;
+
+        var legacy = normalized.ToLowerInvariant();
+        return legacy switch
+        {
+            "cliente frecuente" or "frecuente" => Frequent,
+            "cliente vip" or "vip" => Vip,
+            "por mayor" or "mayorista" => Wholesale,
+            "distribuidora" or "distribuidor" => Distributor,
+            "persona juridica" or "persona jurídica" or "empresa" => Business,
+            "institucional" => Institutional,
+            "normal" or "general" or "regular" => Regular,
+            "otro" => Other,
+            _ => Other
+        };
+    }
 }
