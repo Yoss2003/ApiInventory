@@ -11,6 +11,7 @@ public sealed record CustomerBenefitReadDto(
     string? Description,
     decimal? Value,
     string? Conditions,
+    CustomerBenefitRulesDto? Rules,
     DateOnly? ValidFrom,
     DateOnly? ValidUntil,
     bool IsActive,
@@ -33,6 +34,8 @@ public sealed class CustomerBenefitWriteDto
     [StringLength(1000)]
     public string? Conditions { get; set; }
 
+    public CustomerBenefitRulesDto? Rules { get; set; }
+
     public DateOnly? ValidFrom { get; set; }
     public DateOnly? ValidUntil { get; set; }
     public bool IsActive { get; set; } = true;
@@ -47,3 +50,17 @@ public sealed record CustomerPurchaseHistoryReadDto(
     decimal Balance,
     string? CustomerName,
     string? BenefitName);
+
+
+public sealed class CustomerBenefitRulesDto
+{
+    [Range(0, 1000000000)]
+    public decimal? MinimumPurchaseAmount { get; set; }
+
+    [Range(0, 1000000)]
+    public decimal? MinimumQuantity { get; set; }
+
+    public List<string> CustomerTypes { get; set; } = [];
+    public List<int> ArticleIds { get; set; } = [];
+    public List<string> PaymentMethods { get; set; } = [];
+}
