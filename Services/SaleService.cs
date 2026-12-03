@@ -34,6 +34,15 @@ public class SaleService(
         sale.CompanyId = companyId;
         sale.UserId = userId;
 
+        if (sale.CustomerId.HasValue)
+        {
+            var customer = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c =>
+                c.Id == sale.CustomerId.Value && c.CompanyId == companyId && c.IsActive);
+            if (customer is null)
+                return ServiceResult.BadRequest("El cliente seleccionado no existe o está inactivo.");
+            sale.CustomerName = customer.Name;
+        }
+
         if (sale.SaleDetails == null || sale.SaleDetails.Count == 0)
             return ServiceResult.BadRequest("La venta no tiene artículos.");
 
@@ -260,6 +269,99 @@ public class SaleService(
         });
     }
 
+    private sealed record QuickSalePricing(
+        Customer? Customer,
+        CustomerBenefit? Benefit,
+        string CustomerName,
+        decimal UnitPrice,
+        decimal Total,
+        decimal DiscountAmount);
+
+    private async Task<(QuickSalePricing? Pricing, string? Error)> PrepareQuickSalePricingAsync(
+        QuickSaleRequest request, int companyId, int userId)
+    {
+        Customer? customer = null;
+        var customerName = string.IsNullOrWhiteSpace(request.CustomerName)
+            ? "Público general"
+            : request.CustomerName.Trim();
+
+        if (request.CustomerId.HasValue)
+        {
+            customer = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c =>
+                c.Id == request.CustomerId.Value && c.CompanyId == companyId && c.IsActive);
+            if (customer is null)
+                return (null, "El cliente seleccionado no existe o está inactivo.");
+            customerName = customer.Name;
+        }
+
+        if (request.CustomerBenefitId.HasValue && customer is null)
+            return (null, "Selecciona un cliente para utilizar uno de sus beneficios.");
+
+        CustomerBenefit? benefit = null;
+        var subtotal = decimal.Round(request.Quantity * request.UnitPrice, 2, MidpointRounding.AwayFromZero);
+        var total = subtotal;
+        var discount = 0m;
+        var unitPrice = request.UnitPrice;
+
+        if (request.CustomerBenefitId.HasValue)
+        {
+            benefit = await db.CustomerBenefits.AsNoTracking().FirstOrDefaultAsync(x =>
+                x.Id == request.CustomerBenefitId.Value &&
+                x.CustomerId == customer!.Id &&
+                x.CompanyId == companyId &&
+                x.IsActive);
+            if (benefit is null)
+                return (null, "El beneficio seleccionado no pertenece al cliente o ya no está activo.");
+
+            var today = SaleInstallmentCalculator.BusinessToday();
+            if ((benefit.ValidFrom.HasValue && benefit.ValidFrom.Value > today) ||
+                (benefit.ValidUntil.HasValue && benefit.ValidUntil.Value < today))
+                return (null, "El beneficio seleccionado se encuentra fuera de su periodo de vigencia.");
+
+            if (CustomerBenefitTypes.IsMonetary(benefit.BenefitType))
+            {
+                var canApplyDiscount = await db.Users.AsNoTracking().AnyAsync(u =>
+                    u.Id == userId && u.CompanyId == companyId && (u.RoleId == 1 || u.RoleId == 2)) ||
+                    await db.EmployeePermissions.AsNoTracking().AnyAsync(p =>
+                        p.UserId == userId && p.CompanyId == companyId && p.CanApplyDiscounts);
+                if (!canApplyDiscount)
+                    return (null, "Tu cuenta no tiene permiso para aplicar descuentos.");
+
+                var value = benefit.Value ?? 0m;
+                switch (benefit.BenefitType)
+                {
+                    case CustomerBenefitTypes.PercentageDiscount:
+                        discount = decimal.Round(subtotal * value / 100m, 2, MidpointRounding.AwayFromZero);
+                        total = subtotal - discount;
+                        break;
+                    case CustomerBenefitTypes.FixedDiscount:
+                        discount = Math.Min(decimal.Round(value, 2, MidpointRounding.AwayFromZero), subtotal);
+                        total = subtotal - discount;
+                        break;
+                    case CustomerBenefitTypes.PreferentialPrice:
+                        var preferredPrice = decimal.Round(value, 2, MidpointRounding.AwayFromZero);
+                        if (preferredPrice > request.UnitPrice)
+                            return (null, "El precio preferencial no puede superar el precio unitario de la venta.");
+                        unitPrice = preferredPrice;
+                        total = decimal.Round(request.Quantity * unitPrice, 2, MidpointRounding.AwayFromZero);
+                        discount = Math.Max(0m, subtotal - total);
+                        break;
+                }
+
+                total = decimal.Round(total, 2, MidpointRounding.AwayFromZero);
+                discount = decimal.Round(discount, 2, MidpointRounding.AwayFromZero);
+                if (total < 0m || discount < 0m)
+                    return (null, "El beneficio produce un importe de venta inválido.");
+                if (benefit.BenefitType != CustomerBenefitTypes.PreferentialPrice)
+                    unitPrice = request.Quantity > 0m
+                        ? decimal.Round(total / request.Quantity, 6, MidpointRounding.AwayFromZero)
+                        : 0m;
+            }
+        }
+
+        return (new QuickSalePricing(customer, benefit, customerName, unitPrice, total, discount), null);
+    }
+
     public async Task<ServiceResult> QuickSaleAsync(QuickSaleRequest request, int companyId, int userId, bool isDeveloper)
     {
         if (request.OperationKey == Guid.Empty || request.ArticleId <= 0 || request.Quantity <= 0 || request.UnitPrice < 0)
@@ -270,14 +372,23 @@ public class SaleService(
                 out var payment, out _))
             return ServiceResult.BadRequest("Método de pago inválido o billetera sin seleccionar.");
 
-        List<SaleInstallment> schedule = [];
+        var prior = await db.SaleOperations.FirstOrDefaultAsync(x => x.OperationKey == request.OperationKey);
+        if (prior != null)
+            return prior.CompanyId == companyId
+                ? ServiceResult.Ok(new { saleId = prior.SaleId, reused = true })
+                : ServiceResult.Conflict("Operación duplicada.");
+
+        var (pricing, pricingError) = await PrepareQuickSalePricingAsync(request, companyId, userId);
+        if (pricing is null) return ServiceResult.BadRequest(pricingError ?? "No se pudo calcular el precio de la venta.");
+
         var credit = payment == PaymentType.Cuotas;
         var downPayment = request.DownPayment ?? 0m;
+        List<SaleInstallment> schedule = [];
 
         if (credit)
         {
-            if (string.IsNullOrWhiteSpace(request.CustomerName) ||
-                request.CustomerName.Trim().Equals("Público general", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrWhiteSpace(pricing.CustomerName) ||
+                pricing.CustomerName.Trim().Equals("Público general", StringComparison.OrdinalIgnoreCase))
                 return ServiceResult.BadRequest("Identifica al cliente para registrar una venta a cuotas.");
 
             var creditRequest = new SaleInstallmentPlanRequest
@@ -287,7 +398,7 @@ public class SaleService(
                 Frequency = request.InstallmentFrequency ?? string.Empty,
                 FirstDueDate = request.FirstDueDate
             };
-            if (!SaleInstallmentCalculator.TryBuild(request.Quantity * request.UnitPrice, creditRequest,
+            if (!SaleInstallmentCalculator.TryBuild(pricing.Total, creditRequest,
                 SaleInstallmentCalculator.BusinessToday(), out schedule, out var creditError))
                 return ServiceResult.BadRequest(creditError);
         }
@@ -296,12 +407,6 @@ public class SaleService(
         {
             return ServiceResult.BadRequest("La configuración de cuotas solamente corresponde a ventas financiadas.");
         }
-
-        var prior = await db.SaleOperations.FirstOrDefaultAsync(x => x.OperationKey == request.OperationKey);
-        if (prior != null)
-            return prior.CompanyId == companyId
-                ? ServiceResult.Ok(new { saleId = prior.SaleId, reused = true })
-                : ServiceResult.Conflict("Operación duplicada.");
 
         await using var tx = await db.Database.BeginTransactionAsync();
         var article = await locks.LockArticleAsync(request.ArticleId, companyId);
@@ -354,14 +459,15 @@ public class SaleService(
             modeId = mode.Id;
         }
 
-        var total = request.Quantity * request.UnitPrice;
+        var total = pricing.Total;
         var sale = new Sale
         {
             UserId = userId,
             CompanyId = companyId,
             SalesModeId = modeId,
             SaleDate = DateTime.UtcNow,
-            CustomerName = string.IsNullOrWhiteSpace(request.CustomerName) ? "Público general" : request.CustomerName.Trim(),
+            CustomerName = pricing.CustomerName,
+            CustomerId = pricing.Customer?.Id,
             PaymentType = payment,
             TotalAmount = total,
             Notes = request.Notes,
@@ -374,7 +480,7 @@ public class SaleService(
                     ArticleId = article.Id,
                     CompanyId = companyId,
                     Quantity = request.Quantity,
-                    UnitPrice = request.UnitPrice,
+                    UnitPrice = pricing.UnitPrice,
                     SubTotal = total
                 }
             ]
@@ -384,6 +490,23 @@ public class SaleService(
         article.Stock -= request.Quantity;
         article.ModificationDate = DateTime.UtcNow;
         await db.SaveChangesAsync();
+
+        if (pricing.Benefit is not null && pricing.Customer is not null)
+        {
+            db.SaleCustomerBenefitUsages.Add(new SaleCustomerBenefitUsage
+            {
+                SaleId = sale.Id,
+                CustomerId = pricing.Customer.Id,
+                CustomerBenefitId = pricing.Benefit.Id,
+                CompanyId = companyId,
+                BenefitNameSnapshot = pricing.Benefit.Name,
+                BenefitTypeSnapshot = pricing.Benefit.BenefitType,
+                BenefitDescriptionSnapshot = pricing.Benefit.Description,
+                BenefitValueSnapshot = pricing.Benefit.Value,
+                DiscountAmount = pricing.DiscountAmount,
+                AppliedAtUtc = DateTime.UtcNow
+            });
+        }
 
         var employeeId = await db.Employees
             .Where(e => e.CompanyId == companyId && e.UserId == userId)
@@ -400,7 +523,7 @@ public class SaleService(
             Amount = request.Quantity,
             Recipient = sale.CustomerName,
             PaymentMethod = payment.ToString(),
-            SalePrice = request.UnitPrice,
+            SalePrice = pricing.UnitPrice,
             Observation = request.Notes,
             DocumentNumber = $"VENTA-{sale.Id}"
         });

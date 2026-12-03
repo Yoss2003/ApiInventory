@@ -472,6 +472,10 @@ namespace InventoryAPI.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("Segment")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(255)
@@ -966,6 +970,63 @@ namespace InventoryAPI.Migrations
                     b.ToTable("Currencies");
                 });
 
+            modelBuilder.Entity("InventoryAPI.Models.CustomerBenefit", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("BenefitType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Conditions")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<decimal?>("Value")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateOnly?>("ValidFrom")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("ValidUntil")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("CompanyId", "CustomerId", "IsActive");
+
+                    b.ToTable("CustomerBenefits");
+                });
+
             modelBuilder.Entity("InventoryAPI.Models.Customer", b =>
                 {
                     b.Property<int>("Id")
@@ -979,6 +1040,10 @@ namespace InventoryAPI.Migrations
 
                     b.Property<int>("CompanyId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("CommercialNotes")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
 
                     b.Property<string>("DocumentNumber")
                         .HasMaxLength(50)
@@ -1041,6 +1106,10 @@ namespace InventoryAPI.Migrations
                     b.Property<int?>("AreaId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("AreaName")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
                     b.Property<string>("BirthDate")
                         .HasColumnType("text");
 
@@ -1049,6 +1118,10 @@ namespace InventoryAPI.Migrations
 
                     b.Property<int?>("ContractTypeId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("ContractTypeName")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
 
                     b.Property<string>("DNI")
                         .HasColumnType("text");
@@ -1064,6 +1137,10 @@ namespace InventoryAPI.Migrations
 
                     b.Property<int?>("JobPositionId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("JobPositionName")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
 
                     b.Property<string>("LastName")
                         .HasColumnType("text");
@@ -1717,6 +1794,9 @@ namespace InventoryAPI.Migrations
                     b.Property<int>("CompanyId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("CustomerId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("CustomerName")
                         .HasColumnType("text");
 
@@ -1740,11 +1820,73 @@ namespace InventoryAPI.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("CompanyId", "CustomerId");
+
                     b.HasIndex("SalesModeId");
 
                     b.HasIndex("UserId");
 
                     b.ToTable("Sales");
+                });
+
+            modelBuilder.Entity("InventoryAPI.Models.SaleCustomerBenefitUsage", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("AppliedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("BenefitDescriptionSnapshot")
+                        .HasColumnType("text");
+
+                    b.Property<string>("BenefitNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("BenefitTypeSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<decimal?>("BenefitValueSnapshot")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("CustomerBenefitId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("DiscountAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int>("SaleId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerBenefitId");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("SaleId")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "CustomerId");
+
+                    b.ToTable("SaleCustomerBenefitUsages");
                 });
 
             modelBuilder.Entity("InventoryAPI.Models.SaleCancellation", b =>
@@ -2284,6 +2426,23 @@ namespace InventoryAPI.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("InventoryAPI.Models.CustomerBenefit", b =>
+                {
+                    b.HasOne("InventoryAPI.Models.Company", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("InventoryAPI.Models.Customer", "Customer")
+                        .WithMany("Benefits")
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+                });
+
             modelBuilder.Entity("InventoryAPI.Models.Employee", b =>
                 {
                     b.HasOne("InventoryAPI.Models.User", "User")
@@ -2366,8 +2525,39 @@ namespace InventoryAPI.Migrations
                     b.Navigation("Role");
                 });
 
+            modelBuilder.Entity("InventoryAPI.Models.SaleCustomerBenefitUsage", b =>
+                {
+                    b.HasOne("InventoryAPI.Models.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("InventoryAPI.Models.CustomerBenefit", "CustomerBenefit")
+                        .WithMany("Usages")
+                        .HasForeignKey("CustomerBenefitId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("InventoryAPI.Models.Sale", "Sale")
+                        .WithMany("BenefitUsages")
+                        .HasForeignKey("SaleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("CustomerBenefit");
+
+                    b.Navigation("Sale");
+                });
+
             modelBuilder.Entity("InventoryAPI.Models.Sale", b =>
                 {
+                    b.HasOne("InventoryAPI.Models.Customer", "Customer")
+                        .WithMany("Sales")
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("InventoryAPI.Models.SalesMode", "SalesMode")
                         .WithMany()
                         .HasForeignKey("SalesModeId")
@@ -2485,8 +2675,22 @@ namespace InventoryAPI.Migrations
                     b.Navigation("RolePermissions");
                 });
 
+            modelBuilder.Entity("InventoryAPI.Models.Customer", b =>
+                {
+                    b.Navigation("Benefits");
+
+                    b.Navigation("Sales");
+                });
+
+            modelBuilder.Entity("InventoryAPI.Models.CustomerBenefit", b =>
+                {
+                    b.Navigation("Usages");
+                });
+
             modelBuilder.Entity("InventoryAPI.Models.Sale", b =>
                 {
+                    b.Navigation("BenefitUsages");
+
                     b.Navigation("Installments");
 
                     b.Navigation("SaleDetails");

@@ -25,6 +25,8 @@ namespace InventoryAPI.Services
             c.Phone,
             c.Email,
             c.Address,
+            c.Segment,
+            c.CommercialNotes,
             c.RegistrationDate,
             c.IsActive,
             c.CompanyId,
@@ -58,6 +60,8 @@ namespace InventoryAPI.Services
                 Phone = dto.Phone?.Trim(),
                 Email = dto.Email?.Trim(),
                 Address = dto.Address?.Trim(),
+                Segment = dto.Segment?.Trim(),
+                CommercialNotes = dto.CommercialNotes?.Trim(),
                 RegistrationDate = dto.RegistrationDate?.Trim(),
                 CompanyId = companyId,
                 IsActive = true
@@ -82,6 +86,8 @@ namespace InventoryAPI.Services
             existing.Phone = dto.Phone?.Trim();
             existing.Email = dto.Email?.Trim();
             existing.Address = dto.Address?.Trim();
+            existing.Segment = dto.Segment?.Trim();
+            existing.CommercialNotes = dto.CommercialNotes?.Trim();
             existing.RegistrationDate = dto.RegistrationDate?.Trim();
 
             _workFlow.Repository<Customer>().Update(existing);

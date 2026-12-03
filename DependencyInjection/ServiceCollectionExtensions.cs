@@ -50,6 +50,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ICurrencyService, CurrencyService>();
         services.AddHttpClient<ICustomerService, CustomerService>(
             client => client.Timeout = TimeSpan.FromSeconds(20));
+        services.AddScoped<ICustomerBenefitService, CustomerBenefitService>();
         services.AddScoped<IDateFormatService, DateFormatService>();
         services.AddScoped<IEmployeeService, EmployeeService>();
         services.AddScoped<IExportRouteService, ExportRouteService>();

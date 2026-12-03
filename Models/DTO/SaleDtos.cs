@@ -11,6 +11,8 @@ public sealed class SaleCreateDto
     [StringLength(255)]
     public string? CustomerName { get; set; }
 
+    public int? CustomerId { get; set; }
+
     [Range(0, double.MaxValue)]
     public decimal TotalAmount { get; set; }
 
