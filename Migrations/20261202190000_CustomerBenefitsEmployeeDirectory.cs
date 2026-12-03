@@ -7,8 +7,6 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 namespace InventoryAPI.Migrations;
 
-[DbContext(typeof(AppDbContext))]
-[Migration("20261202190000_CustomerBenefitsEmployeeDirectory")]
 public partial class CustomerBenefitsEmployeeDirectory : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
