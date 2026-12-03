@@ -142,10 +142,6 @@ namespace InventoryAPI.Data
                 e.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Restrict);
                 e.HasOne<User>().WithMany().HasForeignKey(x => x.RecipientUserId).OnDelete(DeleteBehavior.Restrict);
             });
-            modelBuilder.Entity<Customer>(e =>
-            {
-                e.HasIndex(x => new { x.CompanyId, x.IsActive });
-            });
             modelBuilder.Entity<CustomerBenefit>(e =>
             {
                 e.Property(x => x.Value).HasPrecision(18, 2);

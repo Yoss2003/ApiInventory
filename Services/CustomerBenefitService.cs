@@ -20,13 +20,13 @@ public sealed class CustomerBenefitService(AppDbContext db) : ICustomerBenefitSe
             return "El nombre del beneficio es obligatorio.";
         if (string.IsNullOrWhiteSpace(type) || !CustomerBenefitTypes.All.Contains(type))
             return "Selecciona un tipo de beneficio válido.";
-        if (dto.ValidFrom.HasValue && dto.ValidUntil.HasValue && dto.ValidUntil < dto.ValidFrom)
+        if (dto.ValidFrom.HasValue && dto.ValidUntil.HasValue && dto.ValidUntil.Value < dto.ValidFrom.Value)
             return "La fecha de término no puede ser anterior al inicio.";
-        if (type == CustomerBenefitTypes.PercentageDiscount && (!dto.Value.HasValue || dto.Value <= 0 || dto.Value > 100))
+        if (type == CustomerBenefitTypes.PercentageDiscount && (!dto.Value.HasValue || dto.Value.Value <= 0 || dto.Value.Value > 100))
             return "El descuento porcentual debe estar entre 0 y 100.";
-        if (type == CustomerBenefitTypes.FixedDiscount && (!dto.Value.HasValue || dto.Value <= 0))
+        if (type == CustomerBenefitTypes.FixedDiscount && (!dto.Value.HasValue || dto.Value.Value <= 0))
             return "El descuento fijo debe ser mayor que cero.";
-        if (type == CustomerBenefitTypes.PreferentialPrice && (!dto.Value.HasValue || dto.Value < 0))
+        if (type == CustomerBenefitTypes.PreferentialPrice && (!dto.Value.HasValue || dto.Value.Value < 0))
             return "El precio preferencial debe ser cero o mayor.";
         return null;
     }

@@ -47,12 +47,4 @@ public sealed class CustomerBenefitsController(
         return FromServiceResult(await benefitService.DeleteAsync(customerId, benefitId, companyId));
     }
 
-    [HttpGet("customers/{customerId:int}/history")]
-    public async Task<IActionResult> History(int customerId)
-    {
-        if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMaster)) return Forbid();
-        var companyId = ObtenerEmpresaSegura();
-        if (companyId <= 0) return Unauthorized();
-        return FromServiceResult(await benefitService.GetPurchaseHistoryAsync(customerId, companyId));
-    }
 }
