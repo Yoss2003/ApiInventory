@@ -67,11 +67,8 @@ public sealed class CustomerBenefitService(AppDbContext db) : ICustomerBenefitSe
         var query = db.CustomerBenefits.AsNoTracking()
             .Where(x => x.CustomerId == customerId && x.CompanyId == companyId);
         if (!includeInactive) query = query.Where(x => x.IsActive);
-        return await query.OrderByDescending(x => x.CreatedAtUtc)
-            .Select(x => new CustomerBenefitReadDto(
-                x.Id, x.CustomerId, x.CompanyId, x.Name, x.BenefitType, x.Description,
-                x.Value, x.Conditions, x.ValidFrom, x.ValidUntil, x.IsActive, x.CreatedAtUtc))
-            .ToListAsync();
+        var benefits = await query.OrderByDescending(x => x.CreatedAtUtc).ToListAsync();
+        return [.. benefits.Select(ToReadDto)];
     }
 
     public async Task<ServiceResult> CreateAsync(int customerId, CustomerBenefitWriteDto dto, int companyId)
