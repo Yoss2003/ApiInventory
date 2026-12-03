@@ -26,7 +26,17 @@ public static class CustomerBenefitConditionsCodec
         {
             var envelope = JsonSerializer.Deserialize<Envelope>(stored, Options);
             if (envelope is { Version: 1 })
+            {
+                if (envelope.Rules is { } rules)
+                {
+                    rules.CustomerTypes ??= [];
+                    rules.ArticleIds ??= [];
+                    rules.CategoryIds ??= [];
+                    rules.BrandIds ??= [];
+                    rules.PaymentMethods ??= [];
+                }
                 return (envelope.Rules, envelope.Notes);
+            }
         }
         catch (JsonException) { }
 
