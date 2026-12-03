@@ -557,18 +557,29 @@ public class SaleService(
         article.ModificationDate = DateTime.UtcNow;
         await db.SaveChangesAsync();
 
-        if (pricing.Benefit is not null && pricing.Customer is not null)
+        if (pricing.Customer is not null &&
+            (pricing.Benefit is not null || pricing.TypeDiscount is not null))
         {
+            var typeName = pricing.TypeDiscount is not null
+                ? $"Descuento automático · {CustomerTypeCatalog.Labels[pricing.TypeDiscount.CustomerType]}"
+                : pricing.Benefit!.Name;
+            var type = pricing.Benefit?.BenefitType ?? CustomerBenefitTypes.PercentageDiscount;
+            var value = pricing.Benefit?.Value ?? pricing.TypeDiscount?.DiscountPercentage;
+            var description = pricing.Benefit?.Description ??
+                (pricing.TypeDiscount is not null
+                    ? $"Descuento automático configurado para clientes {CustomerTypeCatalog.Labels[pricing.TypeDiscount.CustomerType]}."
+                    : null);
+
             db.SaleCustomerBenefitUsages.Add(new SaleCustomerBenefitUsage
             {
                 SaleId = sale.Id,
                 CustomerId = pricing.Customer.Id,
-                CustomerBenefitId = pricing.Benefit.Id,
+                CustomerBenefitId = pricing.Benefit?.Id,
                 CompanyId = companyId,
-                BenefitNameSnapshot = pricing.Benefit.Name,
-                BenefitTypeSnapshot = pricing.Benefit.BenefitType,
-                BenefitDescriptionSnapshot = pricing.Benefit.Description,
-                BenefitValueSnapshot = pricing.Benefit.Value,
+                BenefitNameSnapshot = typeName,
+                BenefitTypeSnapshot = type,
+                BenefitDescriptionSnapshot = description,
+                BenefitValueSnapshot = value,
                 DiscountAmount = pricing.DiscountAmount,
                 AppliedAtUtc = DateTime.UtcNow
             });
