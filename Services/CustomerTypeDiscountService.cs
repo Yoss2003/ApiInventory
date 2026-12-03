@@ -86,6 +86,4 @@ public sealed class CustomerTypeDiscountService(AppDbContext db) : ICustomerType
         }
         catch (JsonException) { return []; }
     }
-
-    private static List<CustomerTypeDiscountWriteDto> Deserialize(string? json) => DeserializeCore(json);
-}
+\n}
