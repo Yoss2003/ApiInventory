@@ -72,6 +72,24 @@ public sealed class EmployeeIsolationTests
     }
 
     [Fact]
+    public async Task DeleteInCompanyAsync_DeactivatesEmployee_WithoutDisablingLinkedUser()
+    {
+        await using var db = CreateContext();
+        var user = new User { Id = 40, CompanyId = 1, Username = "worker", IsActive = true, RoleId = 3 };
+        var employee = new Employee { Id = 41, UserId = 40, User = user, CompanyId = 1, FirstName = "Eva", IsActive = true };
+        db.Users.Add(user);
+        db.Employees.Add(employee);
+        await db.SaveChangesAsync();
+
+        var service = new EmployeeService(new WorkFlow(db));
+        var result = await service.DeleteInCompanyAsync(41, companyId: 1);
+
+        Assert.Equal(ServiceStatus.NoContent, result.Status);
+        Assert.False((await db.Employees.AsNoTracking().SingleAsync(e => e.Id == 41)).IsActive);
+        Assert.True((await db.Users.AsNoTracking().SingleAsync(u => u.Id == 40)).IsActive);
+    }
+
+    [Fact]
     public async Task DeleteInCompanyAsync_ReturnsNotFound_WhenEmployeeBelongsToAnotherCompany()
     {
         await using var db = CreateContext();
