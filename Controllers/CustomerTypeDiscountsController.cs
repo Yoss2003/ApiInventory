@@ -12,9 +12,7 @@ public sealed class CustomerTypeDiscountsController(
     [HttpGet]
     public async Task<IActionResult> Get()
     {
-        if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMaster)) return Forbid();
-        var companyId = ObtenerEmpresaSegura();
-        if (companyId <= 0) return Unauthorized();
+        if (!TryObtenerAmbito(out var companyId, out _)) return Unauthorized();
         return Ok(await service.GetAsync(companyId));
     }
 
