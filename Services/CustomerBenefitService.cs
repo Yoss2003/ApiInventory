@@ -39,6 +39,11 @@ public sealed class CustomerBenefitService(AppDbContext db) : ICustomerBenefitSe
         var rules = dto.Rules;
         if (rules is not null)
         {
+            rules.CustomerTypes ??= [];
+            rules.ArticleIds ??= [];
+            rules.CategoryIds ??= [];
+            rules.BrandIds ??= [];
+            rules.PaymentMethods ??= [];
             if (rules.MinimumPurchaseAmount is <= 0m)
                 return "El importe mínimo debe ser mayor que cero.";
             if (rules.MinimumQuantity is <= 0m)
