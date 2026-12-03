@@ -34,6 +34,7 @@ public sealed class CustomerIsolationTests
         {
             DocumentNumber = "12345678",
             Name = "Cliente Empresa 1",
+            CustomerType = "regular",
             Email = "cliente1@empresa.com"
         }, companyId: 1);
 
@@ -45,7 +46,8 @@ public sealed class CustomerIsolationTests
 
         var foreignUpdate = await service.UpdateCustomerAsync(created.Id, new CustomerWriteDto
         {
-            Name = "Modificado"
+            Name = "Modificado",
+            CustomerType = "regular"
         }, companyId: 2);
         Assert.Equal(ServiceStatus.NotFound, foreignUpdate.Status);
 
