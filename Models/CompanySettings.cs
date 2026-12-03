@@ -18,4 +18,7 @@ public sealed class CompanySettings
     public int? GraceDays { get; set; }
 
     public string? QrBilletera { get; set; }
+
+    /// <summary>Descuentos por tipo de cliente configurados para toda la empresa.</summary>
+    public string? CustomerTypeDiscountsJson { get; set; }
 }
