@@ -86,4 +86,5 @@ public sealed class CustomerTypeDiscountService(AppDbContext db) : ICustomerType
         }
         catch (JsonException) { return []; }
     }
-\n}
+
+}
