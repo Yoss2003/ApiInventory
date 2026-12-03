@@ -41,8 +41,8 @@ public static class CustomerBenefitConditionsCodec
             (rules.MinimumPurchaseAmount.HasValue ||
              rules.MinimumQuantity.HasValue ||
              rules.CustomerTypes.Count > 0 ||
-             rules.ArticleIds.Count > 0 ||
-             rules.PaymentMethods.Count > 0);
+             rules.ArticleIds.Count > 0 || rules.CategoryIds.Count > 0 ||
+             rules.BrandIds.Count > 0 || rules.PaymentMethods.Count > 0);
 
         if (!hasRules && cleanNotes is null) return null;
         return JsonSerializer.Serialize(new Envelope
