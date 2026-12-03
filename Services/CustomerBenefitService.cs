@@ -8,10 +8,14 @@ namespace InventoryAPI.Services;
 
 public sealed class CustomerBenefitService(AppDbContext db) : ICustomerBenefitService
 {
-    private static CustomerBenefitReadDto ToReadDto(CustomerBenefit benefit) => new(
-        benefit.Id, benefit.CustomerId, benefit.CompanyId, benefit.Name, benefit.BenefitType,
-        benefit.Description, benefit.Value, benefit.Conditions, benefit.ValidFrom, benefit.ValidUntil,
-        benefit.IsActive, benefit.CreatedAtUtc);
+    private static CustomerBenefitReadDto ToReadDto(CustomerBenefit benefit)
+    {
+        var (rules, notes) = CustomerBenefitConditionsCodec.Read(benefit.Conditions);
+        return new CustomerBenefitReadDto(
+            benefit.Id, benefit.CustomerId, benefit.CompanyId, benefit.Name, benefit.BenefitType,
+            benefit.Description, benefit.Value, notes, rules, benefit.ValidFrom, benefit.ValidUntil,
+            benefit.IsActive, benefit.CreatedAtUtc);
+    }
 
     private static string? Validate(CustomerBenefitWriteDto dto)
     {
@@ -31,6 +35,30 @@ public sealed class CustomerBenefitService(AppDbContext db) : ICustomerBenefitSe
         if (CustomerBenefitTypes.IsMonetary(type) && dto.Value.HasValue &&
             decimal.Round(dto.Value.Value, 2, MidpointRounding.AwayFromZero) != dto.Value.Value)
             return "Los importes y porcentajes deben tener como máximo dos decimales.";
+
+        var rules = dto.Rules;
+        if (rules is not null)
+        {
+            rules.CustomerTypes ??= [];
+            rules.ArticleIds ??= [];
+            rules.CategoryIds ??= [];
+            rules.BrandIds ??= [];
+            rules.PaymentMethods ??= [];
+            if (rules.MinimumPurchaseAmount is <= 0m)
+                return "El importe mínimo debe ser mayor que cero.";
+            if (rules.MinimumQuantity is <= 0m)
+                return "La cantidad mínima debe ser mayor que cero.";
+            if (rules.CustomerTypes.Any(x => !CustomerTypeCatalog.IsValid(x)))
+                return "La condición contiene un tipo de cliente no válido.";
+            if (rules.ArticleIds.Any(x => x <= 0) || rules.CategoryIds.Any(x => x <= 0) || rules.BrandIds.Any(x => x <= 0))
+                return "Las condiciones de artículos, categorías o marcas contienen identificadores no válidos.";
+            if (rules.ArticleIds.Count > 100 || rules.CategoryIds.Count > 100 || rules.BrandIds.Count > 100 ||
+                rules.CustomerTypes.Count > CustomerTypeCatalog.Labels.Count || rules.PaymentMethods.Count > 7)
+                return "La cantidad de condiciones supera el límite permitido.";
+            var paymentMethods = Enum.GetNames<PaymentType>();
+            if (rules.PaymentMethods.Any(x => !paymentMethods.Contains(x, StringComparer.OrdinalIgnoreCase)))
+                return "La condición contiene un método de pago no válido.";
+        }
         return null;
     }
 
@@ -44,11 +72,8 @@ public sealed class CustomerBenefitService(AppDbContext db) : ICustomerBenefitSe
         var query = db.CustomerBenefits.AsNoTracking()
             .Where(x => x.CustomerId == customerId && x.CompanyId == companyId);
         if (!includeInactive) query = query.Where(x => x.IsActive);
-        return await query.OrderByDescending(x => x.CreatedAtUtc)
-            .Select(x => new CustomerBenefitReadDto(
-                x.Id, x.CustomerId, x.CompanyId, x.Name, x.BenefitType, x.Description,
-                x.Value, x.Conditions, x.ValidFrom, x.ValidUntil, x.IsActive, x.CreatedAtUtc))
-            .ToListAsync();
+        var benefits = await query.OrderByDescending(x => x.CreatedAtUtc).ToListAsync();
+        return [.. benefits.Select(ToReadDto)];
     }
 
     public async Task<ServiceResult> CreateAsync(int customerId, CustomerBenefitWriteDto dto, int companyId)
@@ -66,7 +91,7 @@ public sealed class CustomerBenefitService(AppDbContext db) : ICustomerBenefitSe
             BenefitType = dto.BenefitType.Trim().ToLowerInvariant(),
             Description = dto.Description?.Trim(),
             Value = dto.Value,
-            Conditions = dto.Conditions?.Trim(),
+            Conditions = CustomerBenefitConditionsCodec.Write(dto.Conditions, dto.Rules),
             ValidFrom = dto.ValidFrom,
             ValidUntil = dto.ValidUntil,
             IsActive = dto.IsActive,

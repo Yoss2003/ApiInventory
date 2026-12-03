@@ -1,5 +1,6 @@
 using InventoryAPI.Data;
 using InventoryAPI.Models;
+using InventoryAPI.Models.DTO;
 using InventoryAPI.Repositories;
 using InventoryAPI.Repositories.IRepositories;
 using InventoryAPI.Services.IServices;
@@ -272,13 +273,14 @@ public class SaleService(
     private sealed record QuickSalePricing(
         Customer? Customer,
         CustomerBenefit? Benefit,
+        CustomerTypeDiscountWriteDto? TypeDiscount,
         string CustomerName,
         decimal UnitPrice,
         decimal Total,
         decimal DiscountAmount);
 
     private async Task<(QuickSalePricing? Pricing, string? Error)> PrepareQuickSalePricingAsync(
-        QuickSaleRequest request, int companyId, int userId)
+        QuickSaleRequest request, int companyId, int userId, PaymentType payment)
     {
         Customer? customer = null;
         var customerName = string.IsNullOrWhiteSpace(request.CustomerName)
@@ -297,11 +299,17 @@ public class SaleService(
         if (request.CustomerBenefitId.HasValue && customer is null)
             return (null, "Selecciona un cliente para utilizar uno de sus beneficios.");
 
-        CustomerBenefit? benefit = null;
         var subtotal = decimal.Round(request.Quantity * request.UnitPrice, 2, MidpointRounding.AwayFromZero);
         var total = subtotal;
         var discount = 0m;
         var unitPrice = request.UnitPrice;
+        CustomerBenefit? benefit = null;
+        CustomerTypeDiscountWriteDto? typeDiscount = null;
+
+        var article = await db.Articles.AsNoTracking().FirstOrDefaultAsync(a =>
+            a.Id == request.ArticleId && a.CompanyId == companyId && a.IsActive);
+        if (article is null)
+            return (null, "El artículo seleccionado no existe o está inactivo.");
 
         if (request.CustomerBenefitId.HasValue)
         {
@@ -318,48 +326,106 @@ public class SaleService(
                 (benefit.ValidUntil.HasValue && benefit.ValidUntil.Value < today))
                 return (null, "El beneficio seleccionado se encuentra fuera de su periodo de vigencia.");
 
-            if (CustomerBenefitTypes.IsMonetary(benefit.BenefitType))
+            var (rules, _) = CustomerBenefitConditionsCodec.Read(benefit.Conditions);
+            if (rules is not null)
             {
-                var canApplyDiscount = await db.Users.AsNoTracking().AnyAsync(u =>
-                    u.Id == userId && u.CompanyId == companyId && (u.RoleId == 1 || u.RoleId == 2)) ||
+                if (rules.MinimumPurchaseAmount.HasValue && subtotal < rules.MinimumPurchaseAmount.Value)
+                    return (null, $"Este beneficio requiere una compra mínima de S/ {rules.MinimumPurchaseAmount.Value:N2}.");
+                if (rules.MinimumQuantity.HasValue && request.Quantity < rules.MinimumQuantity.Value)
+                    return (null, $"Este beneficio requiere una cantidad mínima de {rules.MinimumQuantity.Value:N2}.");
+                var customerType = CustomerTypeCatalog.Normalize(customer!.Segment);
+                if (rules.CustomerTypes.Count > 0 &&
+                    !rules.CustomerTypes.Contains(customerType, StringComparer.OrdinalIgnoreCase))
+                    return (null, "Este beneficio no corresponde al tipo de cliente seleccionado.");
+                if (rules.ArticleIds.Count > 0 && !rules.ArticleIds.Contains(article.Id))
+                    return (null, "Este beneficio no aplica al artículo seleccionado.");
+                if (rules.CategoryIds.Count > 0 && !rules.CategoryIds.Contains(article.CategoryId))
+                    return (null, "Este beneficio no aplica a la categoría del artículo seleccionado.");
+                if (rules.BrandIds.Count > 0 && (!article.BrandId.HasValue || !rules.BrandIds.Contains(article.BrandId.Value)))
+                    return (null, "Este beneficio no aplica a la marca del artículo seleccionado.");
+                if (rules.PaymentMethods.Count > 0 &&
+                    !rules.PaymentMethods.Contains(payment.ToString(), StringComparer.OrdinalIgnoreCase))
+                    return (null, "Este beneficio no aplica al método de pago seleccionado.");
+            }
+        }
+        else if (customer is not null)
+        {
+            var settings = await db.CompanySettings.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.CompanyId == companyId);
+            var customerType = CustomerTypeCatalog.Normalize(customer.Segment);
+            typeDiscount = CustomerTypeDiscountService.Deserialize(settings?.CustomerTypeDiscountsJson)
+                .FirstOrDefault(x => x.CustomerType.Equals(customerType, StringComparison.OrdinalIgnoreCase) &&
+                    x.IsActive &&
+                    (!x.ValidFrom.HasValue || x.ValidFrom.Value <= SaleInstallmentCalculator.BusinessToday()) &&
+                    (!x.ValidUntil.HasValue || x.ValidUntil.Value >= SaleInstallmentCalculator.BusinessToday()));
+
+            if (typeDiscount is not null && typeDiscount.DiscountPercentage > 0m)
+            {
+                var canApplyTypeDiscount =
+                    await db.Users.AsNoTracking().AnyAsync(u =>
+                        u.Id == userId && u.CompanyId == companyId && (u.RoleId == 1 || u.RoleId == 2)) ||
                     await db.EmployeePermissions.AsNoTracking().AnyAsync(p =>
                         p.UserId == userId && p.CompanyId == companyId && p.CanApplyDiscounts);
-                if (!canApplyDiscount)
-                    return (null, "Tu cuenta no tiene permiso para aplicar descuentos.");
+                if (!canApplyTypeDiscount)
+                    return (null, "Tu cuenta no tiene permiso para aplicar el descuento del tipo de cliente.");
 
-                var value = benefit.Value ?? 0m;
-                switch (benefit.BenefitType)
-                {
-                    case CustomerBenefitTypes.PercentageDiscount:
-                        discount = decimal.Round(subtotal * value / 100m, 2, MidpointRounding.AwayFromZero);
-                        total = subtotal - discount;
-                        break;
-                    case CustomerBenefitTypes.FixedDiscount:
-                        discount = Math.Min(decimal.Round(value, 2, MidpointRounding.AwayFromZero), subtotal);
-                        total = subtotal - discount;
-                        break;
-                    case CustomerBenefitTypes.PreferentialPrice:
-                        var preferredPrice = decimal.Round(value, 2, MidpointRounding.AwayFromZero);
-                        if (preferredPrice > request.UnitPrice)
-                            return (null, "El precio preferencial no puede superar el precio unitario de la venta.");
-                        unitPrice = preferredPrice;
-                        total = decimal.Round(request.Quantity * unitPrice, 2, MidpointRounding.AwayFromZero);
-                        discount = Math.Max(0m, subtotal - total);
-                        break;
-                }
-
-                total = decimal.Round(total, 2, MidpointRounding.AwayFromZero);
-                discount = decimal.Round(discount, 2, MidpointRounding.AwayFromZero);
-                if (total < 0m || discount < 0m)
-                    return (null, "El beneficio produce un importe de venta inválido.");
-                if (benefit.BenefitType != CustomerBenefitTypes.PreferentialPrice)
-                    unitPrice = request.Quantity > 0m
-                        ? decimal.Round(total / request.Quantity, 6, MidpointRounding.AwayFromZero)
-                        : 0m;
+                discount = decimal.Round(
+                    subtotal * typeDiscount.DiscountPercentage / 100m,
+                    2, MidpointRounding.AwayFromZero);
+                total = subtotal - discount;
+                unitPrice = request.Quantity > 0m
+                    ? decimal.Round(total / request.Quantity, 6, MidpointRounding.AwayFromZero)
+                    : 0m;
+            }
+            else
+            {
+                typeDiscount = null;
             }
         }
 
-        return (new QuickSalePricing(customer, benefit, customerName, unitPrice, total, discount), null);
+        if (benefit is not null && CustomerBenefitTypes.IsMonetary(benefit.BenefitType))
+        {
+            var canApplyDiscount =
+                await db.Users.AsNoTracking().AnyAsync(u =>
+                    u.Id == userId && u.CompanyId == companyId && (u.RoleId == 1 || u.RoleId == 2)) ||
+                await db.EmployeePermissions.AsNoTracking().AnyAsync(p =>
+                    p.UserId == userId && p.CompanyId == companyId && p.CanApplyDiscounts);
+            if (!canApplyDiscount)
+                return (null, "Tu cuenta no tiene permiso para aplicar descuentos.");
+
+            var value = benefit.Value ?? 0m;
+            switch (benefit.BenefitType)
+            {
+                case CustomerBenefitTypes.PercentageDiscount:
+                    discount = decimal.Round(subtotal * value / 100m, 2, MidpointRounding.AwayFromZero);
+                    total = subtotal - discount;
+                    break;
+                case CustomerBenefitTypes.FixedDiscount:
+                    discount = Math.Min(decimal.Round(value, 2, MidpointRounding.AwayFromZero), subtotal);
+                    total = subtotal - discount;
+                    break;
+                case CustomerBenefitTypes.PreferentialPrice:
+                    var preferredPrice = decimal.Round(value, 2, MidpointRounding.AwayFromZero);
+                    if (preferredPrice > request.UnitPrice)
+                        return (null, "El precio preferencial no puede superar el precio unitario de la venta.");
+                    unitPrice = preferredPrice;
+                    total = decimal.Round(request.Quantity * unitPrice, 2, MidpointRounding.AwayFromZero);
+                    discount = Math.Max(0m, subtotal - total);
+                    break;
+            }
+
+            total = decimal.Round(total, 2, MidpointRounding.AwayFromZero);
+            discount = decimal.Round(discount, 2, MidpointRounding.AwayFromZero);
+            if (total < 0m || discount < 0m)
+                return (null, "El beneficio produce un importe de venta inválido.");
+            if (benefit.BenefitType != CustomerBenefitTypes.PreferentialPrice)
+                unitPrice = request.Quantity > 0m
+                    ? decimal.Round(total / request.Quantity, 6, MidpointRounding.AwayFromZero)
+                    : 0m;
+            typeDiscount = null;
+        }
+
+        return (new QuickSalePricing(customer, benefit, typeDiscount, customerName, unitPrice, total, discount), null);
     }
 
     public async Task<ServiceResult> QuickSaleAsync(QuickSaleRequest request, int companyId, int userId, bool isDeveloper)
@@ -378,7 +444,7 @@ public class SaleService(
                 ? ServiceResult.Ok(new { saleId = prior.SaleId, reused = true })
                 : ServiceResult.Conflict("Operación duplicada.");
 
-        var (pricing, pricingError) = await PrepareQuickSalePricingAsync(request, companyId, userId);
+        var (pricing, pricingError) = await PrepareQuickSalePricingAsync(request, companyId, userId, payment);
         if (pricing is null) return ServiceResult.BadRequest(pricingError ?? "No se pudo calcular el precio de la venta.");
 
         var credit = payment == PaymentType.Cuotas;
@@ -491,18 +557,29 @@ public class SaleService(
         article.ModificationDate = DateTime.UtcNow;
         await db.SaveChangesAsync();
 
-        if (pricing.Benefit is not null && pricing.Customer is not null)
+        if (pricing.Customer is not null &&
+            (pricing.Benefit is not null || pricing.TypeDiscount is not null))
         {
+            var typeName = pricing.TypeDiscount is not null
+                ? $"Descuento automático · {CustomerTypeCatalog.Labels[pricing.TypeDiscount.CustomerType]}"
+                : pricing.Benefit!.Name;
+            var type = pricing.Benefit?.BenefitType ?? CustomerBenefitTypes.PercentageDiscount;
+            var value = pricing.Benefit?.Value ?? pricing.TypeDiscount?.DiscountPercentage;
+            var description = pricing.Benefit?.Description ??
+                (pricing.TypeDiscount is not null
+                    ? $"Descuento automático configurado para clientes {CustomerTypeCatalog.Labels[pricing.TypeDiscount.CustomerType]}."
+                    : null);
+
             db.SaleCustomerBenefitUsages.Add(new SaleCustomerBenefitUsage
             {
                 SaleId = sale.Id,
                 CustomerId = pricing.Customer.Id,
-                CustomerBenefitId = pricing.Benefit.Id,
+                CustomerBenefitId = pricing.Benefit?.Id,
                 CompanyId = companyId,
-                BenefitNameSnapshot = pricing.Benefit.Name,
-                BenefitTypeSnapshot = pricing.Benefit.BenefitType,
-                BenefitDescriptionSnapshot = pricing.Benefit.Description,
-                BenefitValueSnapshot = pricing.Benefit.Value,
+                BenefitNameSnapshot = typeName,
+                BenefitTypeSnapshot = type,
+                BenefitDescriptionSnapshot = description,
+                BenefitValueSnapshot = value,
                 DiscountAmount = pricing.DiscountAmount,
                 AppliedAtUtc = DateTime.UtcNow
             });

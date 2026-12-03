@@ -848,6 +848,9 @@ namespace InventoryAPI.Migrations
                     b.Property<string>("QrBilletera")
                         .HasColumnType("text");
 
+                    b.Property<string>("CustomerTypeDiscountsJson")
+                        .HasColumnType("text");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CompanyId")

@@ -25,7 +25,7 @@ namespace InventoryAPI.Services
             c.Phone,
             c.Email,
             c.Address,
-            c.Segment,
+            CustomerTypeCatalog.Normalize(c.Segment),
             c.CommercialNotes,
             c.RegistrationDate,
             c.IsActive,
@@ -53,6 +53,9 @@ namespace InventoryAPI.Services
 
         public async Task<ServiceResult> CreateCustomerAsync(CustomerWriteDto dto, int companyId)
         {
+            if (!CustomerTypeCatalog.IsValid(dto.CustomerType))
+                return ServiceResult.BadRequest("Selecciona un tipo de cliente válido.");
+
             var customer = new Customer
             {
                 DocumentNumber = dto.DocumentNumber?.Trim(),
@@ -60,7 +63,7 @@ namespace InventoryAPI.Services
                 Phone = dto.Phone?.Trim(),
                 Email = dto.Email?.Trim(),
                 Address = dto.Address?.Trim(),
-                Segment = dto.Segment?.Trim(),
+                Segment = CustomerTypeCatalog.Normalize(dto.CustomerType),
                 CommercialNotes = dto.CommercialNotes?.Trim(),
                 RegistrationDate = dto.RegistrationDate?.Trim(),
                 CompanyId = companyId,
@@ -75,6 +78,9 @@ namespace InventoryAPI.Services
 
         public async Task<ServiceResult> UpdateCustomerAsync(int id, CustomerWriteDto dto, int companyId)
         {
+            if (!CustomerTypeCatalog.IsValid(dto.CustomerType))
+                return ServiceResult.BadRequest("Selecciona un tipo de cliente válido.");
+
             var existing = await _workFlow.Repository<Customer>()
                 .Query(asNoTracking: false)
                 .FirstOrDefaultAsync(c => c.Id == id && c.CompanyId == companyId && c.IsActive);
@@ -86,7 +92,7 @@ namespace InventoryAPI.Services
             existing.Phone = dto.Phone?.Trim();
             existing.Email = dto.Email?.Trim();
             existing.Address = dto.Address?.Trim();
-            existing.Segment = dto.Segment?.Trim();
+            existing.Segment = CustomerTypeCatalog.Normalize(dto.CustomerType);
             existing.CommercialNotes = dto.CommercialNotes?.Trim();
             existing.RegistrationDate = dto.RegistrationDate?.Trim();
 

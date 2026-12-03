@@ -121,6 +121,7 @@ namespace InventoryAPI.Data
 
             modelBuilder.Entity<CompanySettings>(e =>
             {
+                e.Property(x => x.CustomerTypeDiscountsJson).HasColumnType("text");
                 e.Property(x => x.ApplyLateFee).HasDefaultValue(false);
                 e.HasIndex(x => x.CompanyId)
                     .IsUnique()
