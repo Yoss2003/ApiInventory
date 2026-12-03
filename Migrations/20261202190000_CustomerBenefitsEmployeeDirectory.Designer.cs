@@ -12,8 +12,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace InventoryAPI.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261202190000_CustomerBenefitsEmployeeDirectory")]
-    partial class CustomerBenefitsEmployeeDirectory
+    [Migration("20261203010000_CustomerTypeDiscounts")]
+    partial class CustomerTypeDiscounts
     {
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
         {
@@ -848,6 +848,9 @@ namespace InventoryAPI.Migrations
                         .HasColumnType("real");
 
                     b.Property<string>("QrBilletera")
+                        .HasColumnType("text");
+
+                    b.Property<string>("CustomerTypeDiscountsJson")
                         .HasColumnType("text");
 
                     b.HasKey("Id");
