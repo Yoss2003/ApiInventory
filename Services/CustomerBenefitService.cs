@@ -28,6 +28,9 @@ public sealed class CustomerBenefitService(AppDbContext db) : ICustomerBenefitSe
             return "El descuento fijo debe ser mayor que cero.";
         if (type == CustomerBenefitTypes.PreferentialPrice && (!dto.Value.HasValue || dto.Value.Value < 0))
             return "El precio preferencial debe ser cero o mayor.";
+        if (CustomerBenefitTypes.IsMonetary(type) && dto.Value.HasValue &&
+            decimal.Round(dto.Value.Value, 2, MidpointRounding.AwayFromZero) != dto.Value.Value)
+            return "Los importes y porcentajes deben tener como máximo dos decimales.";
         return null;
     }
 
