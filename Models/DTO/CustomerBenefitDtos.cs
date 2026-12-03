@@ -62,5 +62,7 @@ public sealed class CustomerBenefitRulesDto
 
     public List<string> CustomerTypes { get; set; } = [];
     public List<int> ArticleIds { get; set; } = [];
+    public List<int> CategoryIds { get; set; } = [];
+    public List<int> BrandIds { get; set; } = [];
     public List<string> PaymentMethods { get; set; } = [];
 }
