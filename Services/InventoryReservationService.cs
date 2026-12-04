@@ -37,6 +37,8 @@ public sealed class InventoryReservationService(
         var order = await locks.LockPaymentOrderAsync(paymentOrderId, companyId);
         if (order is null)
             return ServiceResult.NotFound("Orden de pago no encontrada.");
+        if (!isDeveloper && order.CreatedByUserId != userId)
+            return ServiceResult.Forbid();
 
         var items = await db.PaymentOrderItems.AsNoTracking()
             .Where(x => x.PaymentOrderId == paymentOrderId)
