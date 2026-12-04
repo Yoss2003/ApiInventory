@@ -12,7 +12,8 @@ public class SaleService(
     IWorkFlow workFlow,
     AppDbContext db,
     IPessimisticLockRepository locks,
-    IInventoryScopeService inventoryScope) : WorkContainer<Sale>(workFlow), ISaleService
+    IInventoryScopeService inventoryScope,
+    IInventoryReservationService inventoryReservations) : WorkContainer<Sale>(workFlow), ISaleService
 {
     public async Task<List<Sale>> GetVisibleSalesAsync(int companyId, int userId, bool isDeveloper)
     {
@@ -490,8 +491,9 @@ public class SaleService(
         if (!await writable.ContainsAsync(article.InventoryId))
             return ServiceResult.Forbid();
 
-        if (article.Stock < request.Quantity)
-            return ServiceResult.Conflict("Stock insuficiente.");
+        var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(article.Id, companyId);
+        if (!availableQuantity.HasValue || availableQuantity.Value < request.Quantity)
+            return ServiceResult.Conflict("Stock disponible insuficiente; parte del inventario puede estar reservado para un cobro pendiente.");
 
         if (article.Tracking.ToString() == "Serialized" && request.Quantity != decimal.Truncate(request.Quantity))
             return ServiceResult.BadRequest("Para artículos serializados se requieren unidades enteras.");
@@ -502,8 +504,11 @@ public class SaleService(
             if (detailIds.Count != (int)request.Quantity || detailIds.Distinct().Count() != detailIds.Count)
                 return ServiceResult.BadRequest("Selecciona una serie distinta por cada unidad vendida.");
 
+            var reservedUnitIds = (await inventoryReservations
+                .GetActiveReservedUnitIdsAsync(article.Id, companyId)).ToArray();
             var usable = await db.Set<ArticleDetails>().CountAsync(d => d.ArticleId == article.Id && d.IsActive &&
-                detailIds.Contains(d.Id) && !db.ArticleUnitOperations.Any(op => op.ArticleDetailId == d.Id && !op.IsReversed));
+                detailIds.Contains(d.Id) && !reservedUnitIds.Contains(d.Id) &&
+                !db.ArticleUnitOperations.Any(op => op.ArticleDetailId == d.Id && !op.IsReversed));
             if (usable != detailIds.Count)
                 return ServiceResult.Conflict("Alguna de las series no está disponible.");
         }
@@ -788,8 +793,9 @@ public class SaleService(
                     return (false, $"Artículo #{item.ArticleId} no disponible.");
                 if (article.Tracking.ToString() == "Serialized")
                     return (false, "La venta de artículos serializados debe identificar sus series. Utiliza POS con selección de unidades.");
-                if (item.Quantity > article.Stock)
-                    return (false, $"Stock insuficiente de {article.Name}.");
+                var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(article.Id, sale.CompanyId);
+                if (!availableQuantity.HasValue || item.Quantity > availableQuantity.Value)
+                    return (false, $"Stock disponible insuficiente de {article.Name}; existen unidades reservadas para pagos pendientes.");
                 locked[article.Id] = article;
             }
 

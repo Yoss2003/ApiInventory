@@ -9,7 +9,8 @@ namespace InventoryAPI.Services;
 public sealed class SerialUnitService(
     AppDbContext db,
     IPessimisticLockRepository locks,
-    IInventoryScopeService inventoryScope) : ISerialUnitService
+    IInventoryScopeService inventoryScope,
+    IInventoryReservationService inventoryReservations) : ISerialUnitService
 {
     public async Task<ServiceResult> GetAvailableUnitsAsync(int articleId, int companyId, int userId, bool isDeveloper)
     {
@@ -19,8 +20,11 @@ public sealed class SerialUnitService(
         if (!await inventoryScope.GetAccessibleInventoryIds(companyId, userId, isDeveloper, requireWrite: false, excludeMaster: false).ContainsAsync(article.InventoryId))
             return ServiceResult.Forbid();
 
+        var reservedUnitIds = (await inventoryReservations
+            .GetActiveReservedUnitIdsAsync(articleId, companyId)).ToArray();
         var units = await db.Set<ArticleDetails>().AsNoTracking()
             .Where(d => d.ArticleId == articleId && d.IsActive &&
+                !reservedUnitIds.Contains(d.Id) &&
                 !db.ArticleUnitOperations.Any(op => op.ArticleDetailId == d.Id && !op.IsReversed))
             .OrderBy(d => d.SerialNumber)
             .Select(d => new { d.Id, d.SerialNumber, d.Attr1, d.Attr2, d.Attr3, d.Attr4, d.Attr5, d.Attr6 })
@@ -313,6 +317,9 @@ public sealed class SerialUnitService(
         if (await db.ArticleUnitOperations.AnyAsync(op =>
             op.ArticleDetailId == detail.Id && op.CompanyId == companyId && !op.IsReversed))
             return ServiceResult.Conflict("La unidad tiene una venta o asignación vigente. Cierra o revierte esa operación antes de darla de baja.");
+        var reservedUnitIds = await inventoryReservations.GetActiveReservedUnitIdsAsync(articleId, companyId);
+        if (reservedUnitIds.Contains(detail.Id))
+            return ServiceResult.Conflict("La unidad está reservada para un cobro pendiente y no puede darse de baja.");
 
         if (article.Stock < 1)
             return ServiceResult.Conflict("El stock del artículo no permite retirar otra unidad.");

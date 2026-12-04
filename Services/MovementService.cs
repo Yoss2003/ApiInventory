@@ -11,7 +11,8 @@ public class MovementService(
     IWorkFlow workFlow,
     AppDbContext db,
     IPessimisticLockRepository locks,
-    IInventoryScopeService inventoryScope) : WorkContainer<Movement>(workFlow), IMovementService
+    IInventoryScopeService inventoryScope,
+    IInventoryReservationService inventoryReservations) : WorkContainer<Movement>(workFlow), IMovementService
 {
     public async Task<ServiceResult> GetMasterHistoryAsync(
         int companyId,
@@ -167,6 +168,12 @@ public class MovementService(
             throw new InvalidOperationException("Para serializados, registra primero cada unidad y usa venta/asignación con su ID; no se permite ajuste por cantidad.");
 
         var delta = movement.ActionId == 1 ? movement.Amount.Value : -movement.Amount.Value;
+        if (delta < 0)
+        {
+            var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(article.Id, movement.CompanyId);
+            if (!availableQuantity.HasValue || -delta > availableQuantity.Value)
+                throw new InvalidOperationException("Stock disponible insuficiente; parte del inventario está reservado para un cobro pendiente.");
+        }
         if (article.Stock + delta < 0)
             throw new InvalidOperationException("Stock insuficiente para completar la operación.");
 
@@ -202,6 +209,12 @@ public class MovementService(
         if (article == null) return (false, "Artículo original inexistente.");
 
         var delta = movement.ActionId == 1 ? -(movement.Amount ?? 0m) : (movement.Amount ?? 0m);
+        if (delta < 0)
+        {
+            var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(article.Id, companyId);
+            if (!availableQuantity.HasValue || -delta > availableQuantity.Value)
+                return (false, "No se puede anular: la reducción de stock afectaría unidades reservadas para pagos pendientes.");
+        }
         if (article.Stock + delta < 0)
             return (false, "No se puede anular porque consumiría stock ya utilizado.");
 
