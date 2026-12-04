@@ -192,8 +192,29 @@ public sealed class PaymentAttemptService(
         };
 
         db.PaymentAttempts.Add(attempt);
-        await db.SaveChangesAsync();
-        await transaction.CommitAsync();
+        try
+        {
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        catch (DbUpdateException)
+        {
+            await transaction.RollbackAsync();
+            db.ChangeTracker.Clear();
+
+            var competingAttempt = await db.PaymentAttempts.AsNoTracking()
+                .SingleOrDefaultAsync(x =>
+                    x.CompanyId == companyId &&
+                    x.IdempotencyKey == request.OperationKey);
+            if (competingAttempt is not null)
+            {
+                return ServiceResult.Conflict(
+                    "La clave de operación se utilizó simultáneamente en otra solicitud. Consulta el intento existente antes de continuar.");
+            }
+
+            return ServiceResult.Conflict(
+                "El intento no pudo registrarse por un cambio concurrente. Consulta el estado de la orden antes de reintentar.");
+        }
 
         return ServiceResult.Created(ToCreateResponse(attempt, account.Environment, order, reused: false));
     }
