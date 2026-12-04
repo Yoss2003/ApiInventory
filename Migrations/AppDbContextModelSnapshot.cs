@@ -2546,9 +2546,9 @@ namespace InventoryAPI.Migrations
 
                     b.HasIndex("ArticleId");
 
-                    b.HasIndex("CompanyId");
-
                     b.HasIndex("PaymentOrderId", "ArticleId");
+
+                    b.HasIndex("CompanyId", "ArticleId");
 
                     b.ToTable("PaymentOrderItems", t =>
                         {
@@ -2697,8 +2697,6 @@ namespace InventoryAPI.Migrations
                         .HasDatabaseName("IX_InventoryReservations_Active_ArticleDetail");
 
                     b.HasIndex("ArticleId");
-
-                    b.HasIndex("CompanyId");
 
                     b.HasIndex("PaymentOrderId", "Status");
 
