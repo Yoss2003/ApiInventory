@@ -638,9 +638,11 @@ public class SaleService(
         {
             await using var transaction = await db.Database.BeginTransactionAsync();
             db.PaymentOrders.Add(order);
+            await db.SaveChangesAsync();
+
             db.PaymentOrderItems.Add(new PaymentOrderItem
             {
-                PaymentOrder = order,
+                PaymentOrderId = order.Id,
                 CompanyId = companyId,
                 ArticleId = article.Id,
                 Quantity = request.Quantity,
