@@ -476,8 +476,8 @@ namespace InventoryAPI.Services
             await _workFlow.BeginTransactionAsync();
             try
             {
-                var existingArticle = await _workFlow.Repository<Article>().GetByIdAsync(id);
-                if (existingArticle == null || existingArticle.CompanyId != companyId)
+                var existingArticle = await locks.LockArticleAsync(id, companyId);
+                if (existingArticle == null)
                 {
                     await _workFlow.RollbackTransactionAsync();
                     return false;
@@ -485,6 +485,15 @@ namespace InventoryAPI.Services
 
                 decimal stockOriginal = existingArticle.Stock;
                 decimal diferenciaStock = updatedArticle.Stock - stockOriginal;
+                if (diferenciaStock < 0)
+                {
+                    var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(id, companyId);
+                    if (!availableQuantity.HasValue || -diferenciaStock > availableQuantity.Value)
+                    {
+                        await _workFlow.RollbackTransactionAsync();
+                        return false;
+                    }
+                }
 
                 foreach (var property in typeof(Article).GetProperties())
                 {
