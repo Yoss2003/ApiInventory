@@ -39,7 +39,8 @@ public sealed class PaymentCredentialProtector(IConfiguration configuration) : I
         {
             try
             {
-                _ = GetCurrentKey();
+                var (_, key) = GetCurrentKey();
+                CryptographicOperations.ZeroMemory(key);
                 return true;
             }
             catch (PaymentCredentialProtectionException)
@@ -53,12 +54,24 @@ public sealed class PaymentCredentialProtector(IConfiguration configuration) : I
     {
         if (string.IsNullOrWhiteSpace(envelope)) return false;
         var parts = envelope.Split('.');
-        return parts.Length == 5 &&
-            parts[0] == EnvelopeVersion &&
-            IsValidKeyId(parts[1]) &&
-            TryDecode(parts[2], out var nonce) && nonce.Length == NonceLength &&
-            TryDecode(parts[3], out var tag) && tag.Length == TagLength &&
-            TryDecode(parts[4], out var ciphertext) && ciphertext.Length > 0;
+        if (parts.Length != 5 ||
+            parts[0] != EnvelopeVersion ||
+            !IsValidKeyId(parts[1]) ||
+            !TryDecode(parts[2], out var nonce) || nonce.Length != NonceLength ||
+            !TryDecode(parts[3], out var tag) || tag.Length != TagLength ||
+            !TryDecode(parts[4], out var ciphertext) || ciphertext.Length == 0)
+            return false;
+
+        try
+        {
+            var key = GetKey(parts[1]);
+            CryptographicOperations.ZeroMemory(key);
+            return true;
+        }
+        catch (PaymentCredentialProtectionException)
+        {
+            return false;
+        }
     }
 
     public string Protect(string plaintextJson, PaymentCredentialProtectionContext context)
