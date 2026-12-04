@@ -17,8 +17,8 @@ public sealed class PaymentProviderAdapterContractTests
             "attempt-reference",
             """{"apiKey":"credential-secret"}""");
 
-        Assert.DoesNotContain("credential-secret", request.ToString(), StringComparison.Ordinal);
-        Assert.Contains("[REDACTED]", request.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("credential-secret", request.ToString());
+        Assert.Contains("[REDACTED]", request.ToString());
     }
 
     [Fact]
@@ -29,8 +29,8 @@ public sealed class PaymentProviderAdapterContractTests
             "key-rsa-sensitive-value",
             DateTime.UtcNow.AddMinutes(5));
 
-        Assert.DoesNotContain("session-token-secret", session.ToString(), StringComparison.Ordinal);
-        Assert.DoesNotContain("key-rsa-sensitive-value", session.ToString(), StringComparison.Ordinal);
-        Assert.Contains("[REDACTED]", session.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("session-token-secret", session.ToString());
+        Assert.DoesNotContain("key-rsa-sensitive-value", session.ToString());
+        Assert.Contains("[REDACTED]", session.ToString());
     }
 }
