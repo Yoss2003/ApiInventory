@@ -84,7 +84,7 @@ public sealed class PaymentCredentialSecurityTests
     [Fact]
     public void Protector_reports_missing_or_invalid_configuration_without_fallback()
     {
-        var missing = new PaymentCredentialProtector(CreateConfiguration(new Dictionary<string, string?>()));
+        var missing = new PaymentCredentialProtector(CreateConfiguration(new Dictionary<string, string?>(), includeDefaultKey: false));
         Assert.False(missing.IsConfigured);
         Assert.Throws<PaymentCredentialProtectionException>(() =>
             missing.Protect(ValidCredentialsJson, CreateContext()));
@@ -194,7 +194,7 @@ public sealed class PaymentCredentialSecurityTests
         invalidRequest.CredentialsJson = "[\"not-an-object\"]";
         var invalidJson = await service.SaveIzipayAccountAsync(1, invalidRequest);
         var noKeyService = new CompanyPaymentAccountService(db,
-            new PaymentCredentialProtector(CreateConfiguration(new Dictionary<string, string?>())));
+            new PaymentCredentialProtector(CreateConfiguration(new Dictionary<string, string?>(), includeDefaultKey: false)));
         var missingKey = await noKeyService.SaveIzipayAccountAsync(1, CreateRequest());
 
         Assert.Equal(ServiceStatus.BadRequest, invalidJson.Status);
@@ -240,13 +240,18 @@ public sealed class PaymentCredentialSecurityTests
         string merchantCode = "MERCHANT-001") =>
         new(companyId, PaymentProviderCodes.Izipay, environment, merchantCode);
 
-    private static IConfiguration CreateConfiguration(Dictionary<string, string?> values)
+    private static IConfiguration CreateConfiguration(
+        Dictionary<string, string?> values,
+        bool includeDefaultKey = true)
     {
-        if (!values.ContainsKey("PaymentCredentials:CurrentKeyId"))
-            values["PaymentCredentials:CurrentKeyId"] = "key-2026";
-        if (!values.ContainsKey("PaymentCredentials:Keys:key-2026"))
-            values["PaymentCredentials:Keys:key-2026"] =
-                Convert.ToBase64String(Enumerable.Range(0, 32).Select(value => (byte)value).ToArray());
+        if (includeDefaultKey)
+        {
+            if (!values.ContainsKey("PaymentCredentials:CurrentKeyId"))
+                values["PaymentCredentials:CurrentKeyId"] = "key-2026";
+            if (!values.ContainsKey("PaymentCredentials:Keys:key-2026"))
+                values["PaymentCredentials:Keys:key-2026"] =
+                    Convert.ToBase64String(Enumerable.Range(0, 32).Select(value => (byte)value).ToArray());
+        }
 
         return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }
