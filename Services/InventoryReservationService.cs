@@ -194,9 +194,13 @@ public sealed class InventoryReservationService(
             reservations.All(x => x.Status == InventoryReservationStatus.Released))
             return ServiceResult.Ok(new { paymentOrderId, reused = true, releasedCount = reservations.Count });
 
-        if (order.SaleId.HasValue || order.Status == PaymentOrderStatus.Paid ||
+        if (order.SaleId.HasValue || order.PaidAtUtc.HasValue ||
+            order.Status == PaymentOrderStatus.Paid ||
             reservations.Any(x => x.Status == InventoryReservationStatus.Consumed))
             return ServiceResult.Conflict("Una reserva consumida o una venta pagada no puede liberarse.");
+
+        if (order.Status is PaymentOrderStatus.Failed or PaymentOrderStatus.Expired or PaymentOrderStatus.Cancelled)
+            return ServiceResult.Conflict("La orden ya alcanzó un estado terminal y no puede cambiarse a otro estado.");
 
         var attempts = await db.PaymentAttempts.AsNoTracking()
             .Where(x => x.PaymentOrderId == paymentOrderId && x.CompanyId == companyId)
@@ -286,6 +290,8 @@ public sealed class InventoryReservationService(
             return ServiceResult.Conflict("La orden no tiene reservas para consumir.");
 
         if (order.Status == PaymentOrderStatus.Paid &&
+            order.SaleId.HasValue &&
+            order.PaidAtUtc.HasValue &&
             reservations.All(x => x.Status == InventoryReservationStatus.Consumed))
             return ServiceResult.Ok(new { paymentOrderId, reused = true, consumedCount = reservations.Count });
 
