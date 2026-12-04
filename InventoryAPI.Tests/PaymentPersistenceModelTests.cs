@@ -15,6 +15,14 @@ public sealed class PaymentPersistenceModelTests
     }
 
     [Fact]
+    public void Payment_order_migration_is_discoverable()
+    {
+        using var context = CreateContext();
+
+        Assert.Contains("20261204050000_PaymentOrdersAndReservations", context.Database.GetMigrations());
+    }
+
+    [Fact]
     public void Payment_entities_are_mapped_to_the_expected_tables()
     {
         using var context = CreateContext();
