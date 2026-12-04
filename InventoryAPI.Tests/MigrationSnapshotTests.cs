@@ -1,5 +1,7 @@
 using InventoryAPI.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace InventoryAPI.Tests;
 
@@ -13,7 +15,37 @@ public sealed class MigrationSnapshotTests
             .Options;
 
         using var context = new AppDbContext(options);
+        var hasPendingChanges = context.Database.HasPendingModelChanges();
 
-        Assert.False(context.Database.HasPendingModelChanges());
+        if (!hasPendingChanges)
+        {
+            Assert.False(hasPendingChanges);
+            return;
+        }
+
+        var migrationsAssembly = context.GetService<IMigrationsAssembly>();
+        var modelDiffer = context.GetService<IMigrationsModelDiffer>();
+        var snapshotModel = migrationsAssembly.ModelSnapshot?.Model;
+
+        Assert.NotNull(snapshotModel);
+
+        var differences = modelDiffer.GetDifferences(
+            snapshotModel.GetRelationalModel(),
+            context.Model.GetRelationalModel());
+
+        var description = differences.Select(operation =>
+        {
+            var properties = operation.GetType()
+                .GetProperties()
+                .Where(property =>
+                    property.PropertyType == typeof(string) ||
+                    property.PropertyType == typeof(bool) ||
+                    property.PropertyType == typeof(int))
+                .Select(property => $"{property.Name}={property.GetValue(operation) ?? "null"}");
+
+            return $"{operation.GetType().Name}: {string.Join(", ", properties)}";
+        });
+
+        Assert.False(hasPendingChanges, string.Join(Environment.NewLine, description));
     }
 }
