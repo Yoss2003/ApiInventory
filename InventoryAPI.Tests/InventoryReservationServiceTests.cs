@@ -46,8 +46,8 @@ public sealed class InventoryReservationServiceTests
     [Fact]
     public async Task ReserveAsync_rejects_a_quantity_greater_than_unreserved_stock()
     {
-        await using var db = CreateDatabase(quantity: 6m, stock: 5m);
-        var service = CreateService(db);
+        await using var db = CreateDatabase();
+        var service = CreateService(db, quantity: 6m, stock: 5m);
 
         var result = await service.ReserveAsync(
             300, 1, 10, false, DateTime.UtcNow.AddMinutes(10));
