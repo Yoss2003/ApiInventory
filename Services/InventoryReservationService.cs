@@ -214,13 +214,10 @@ public sealed class InventoryReservationService(
             return ServiceResult.Conflict("No se puede liberar inventario mientras exista un intento enviado, aprobado o de resultado desconocido.");
 
         // Created garantiza que todavía no se ha enviado una solicitud al proveedor.
-        // Por eso sí puede cerrarse de forma segura al cancelar o expirar la orden.
-        var cancellationTime = DateTime.UtcNow;
-        foreach (var attempt in attempts.Where(x => x.Status == PaymentAttemptStatus.Created))
-        {
-            attempt.Status = PaymentAttemptStatus.Cancelled;
-            attempt.CompletedAtUtc = cancellationTime;
-        }
+        // Solo se transicionará después de validar el cierre y bloquear todos los artículos.
+        var createdAttempts = attempts
+            .Where(x => x.Status == PaymentAttemptStatus.Created)
+            .ToList();
 
         if (terminalOrderStatus == PaymentOrderStatus.Expired &&
             (!order.ExpiresAtUtc.HasValue || order.ExpiresAtUtc.Value > DateTime.UtcNow))
@@ -232,6 +229,13 @@ public sealed class InventoryReservationService(
 
         if (reservations.Count == 0)
         {
+            var cancellationTime = DateTime.UtcNow;
+            foreach (var attempt in createdAttempts)
+            {
+                attempt.Status = PaymentAttemptStatus.Cancelled;
+                attempt.CompletedAtUtc = cancellationTime;
+            }
+
             order.Status = terminalOrderStatus;
             if (terminalOrderStatus == PaymentOrderStatus.Cancelled)
                 order.CancelledAtUtc = DateTime.UtcNow;
@@ -246,6 +250,12 @@ public sealed class InventoryReservationService(
             }
 
             var releasedAt = DateTime.UtcNow;
+            foreach (var attempt in createdAttempts)
+            {
+                attempt.Status = PaymentAttemptStatus.Cancelled;
+                attempt.CompletedAtUtc = releasedAt;
+            }
+
             foreach (var reservation in reservations.Where(x => x.Status == InventoryReservationStatus.Active))
             {
                 reservation.Status = InventoryReservationStatus.Released;
