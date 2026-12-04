@@ -36,11 +36,12 @@ public sealed class InventoryReservationServiceTests
         var expiresAt = DateTime.UtcNow.AddMinutes(10);
 
         var first = await service.ReserveAsync(300, 1, 10, false, expiresAt);
-        var retry = await service.ReserveAsync(300, 1, 10, false, expiresAt);
+        var retry = await service.ReserveAsync(300, 1, 10, false, expiresAt.AddMinutes(1));
 
         Assert.Equal(ServiceStatus.Created, first.Status);
         Assert.Equal(ServiceStatus.Ok, retry.Status);
         Assert.Single(await db.InventoryReservations.ToListAsync());
+        Assert.Equal(expiresAt, (await db.InventoryReservations.SingleAsync()).ExpiresAtUtc);
     }
 
     [Fact]
