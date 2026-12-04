@@ -1,7 +1,17 @@
 # Preparación del adaptador de pagos
 
-**Estado:** infraestructura interna preparada; contrato específico del proveedor pendiente.  
+**Estado:** frontera provider-neutral registrada; contrato específico de Izipay aún pendiente.  
 **Alcance:** no implementa llamadas HTTP, SDK, token, QR ni firma de Izipay.
+
+## Frontera de adaptadores
+
+- `IPaymentProviderAdapter` define el punto de extensión para crear una sesión de checkout.
+- `IPaymentProviderAdapterRegistry` resuelve el adaptador por código de proveedor, sin acoplar servicios de aplicación a Izipay.
+- `PaymentProviderAdapterRegistry` valida códigos vacíos y registros duplicados al construirse; la resolución no distingue mayúsculas/minúsculas.
+- `PaymentProviderCheckoutRequest` es un contrato interno backend. Puede transportar credenciales descifradas únicamente dentro del proceso API; no es un DTO HTTP y no debe serializarse ni registrarse en logs.
+- `PaymentProviderCheckoutSession` normaliza los valores de sesión requeridos por el checkout público (`authorization` y `keyRSA` según la documentación pública Web Core), sin exponer credenciales de afiliación.
+
+La API registra el resolver, pero no registra un adaptador Izipay ficticio. El proveedor no se considera disponible hasta que exista una implementación real basada en el contrato autenticado de la afiliación.
 
 ## Punto de despacho persistente
 
@@ -18,7 +28,7 @@ Este servicio no hace I/O de red, no descifra credenciales y no acepta llamadas 
 
 ## Concurrencia PostgreSQL en CI
 
-La suite ahora levanta PostgreSQL 17 como servicio. `PostgreSqlPaymentOrderLockTests` comprueba que el `FOR UPDATE` de `PessimisticLockRepository` realmente bloquea una segunda transacción hasta que la primera confirma.
+La suite levanta PostgreSQL 17 como servicio. `PostgreSqlPaymentOrderLockTests` comprueba que el `FOR UPDATE` de `PessimisticLockRepository` realmente bloquea una segunda transacción hasta que la primera confirma.
 
 Para ejecutar esa prueba localmente, define:
 
