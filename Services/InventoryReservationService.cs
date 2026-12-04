@@ -58,7 +58,6 @@ public sealed class InventoryReservationService(
         if (existing.Count > 0)
         {
             var isExactRetry = order.Status == PaymentOrderStatus.AwaitingPayment &&
-                order.ExpiresAtUtc == expiresAtUtc &&
                 existing.Count == plans.Count &&
                 existing.All(x => x.Status == InventoryReservationStatus.Active) &&
                 plans.All(plan => existing.Any(row =>
@@ -68,7 +67,13 @@ public sealed class InventoryReservationService(
                     row.Status == InventoryReservationStatus.Active));
 
             if (isExactRetry)
-                return ServiceResult.Ok(new { paymentOrderId, reused = true, reservationCount = existing.Count });
+                return ServiceResult.Ok(new
+                {
+                    paymentOrderId,
+                    reused = true,
+                    reservationCount = existing.Count,
+                    expiresAtUtc = order.ExpiresAtUtc
+                });
 
             return ServiceResult.Conflict("La orden ya tiene reservas y no puede modificarse ni recrearse.");
         }
@@ -295,10 +300,12 @@ public sealed class InventoryReservationService(
             .Select(x => x.Status)
             .ToListAsync(cancellationToken);
 
-        if (!attemptStatuses.Contains(PaymentAttemptStatus.Approved, StringComparer.Ordinal) ||
+        var approvedAttemptCount = attemptStatuses.Count(status =>
+            status == PaymentAttemptStatus.Approved);
+        if (approvedAttemptCount != 1 ||
             attemptStatuses.Any(status => status is not (PaymentAttemptStatus.Approved or PaymentAttemptStatus.Rejected or
                 PaymentAttemptStatus.Expired or PaymentAttemptStatus.Cancelled)))
-            return ServiceResult.Conflict("Solo se pueden consumir reservas después de validar un cobro aprobado y reconciliar los demás intentos.");
+            return ServiceResult.Conflict("Solo se pueden consumir reservas después de validar un único cobro aprobado y reconciliar los demás intentos.");
 
         foreach (var articleId in reservations.Select(x => x.ArticleId).Distinct().OrderBy(x => x))
         {
@@ -377,6 +384,12 @@ public sealed class InventoryReservationService(
         error = null;
 
         var selections = serializedUnits ?? [];
+        if (selections.Any(x => x.ArticleId <= 0 || x.ArticleDetailIds is null))
+        {
+            error = "La selección de unidades serializadas no es válida.";
+            return false;
+        }
+
         if (selections.GroupBy(x => x.ArticleId).Any(group => group.Count() > 1))
         {
             error = "No se puede enviar más de una selección de series para el mismo artículo.";
