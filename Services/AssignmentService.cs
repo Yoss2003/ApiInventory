@@ -11,7 +11,8 @@ public sealed class AssignmentService(
     IWebHostEnvironment environment,
     IPrivateMediaStorage storage,
     IPessimisticLockRepository locks,
-    ILogger<AssignmentService> logger) : IAssignmentService
+    ILogger<AssignmentService> logger,
+    IInventoryReservationService inventoryReservations) : IAssignmentService
 {
     private IQueryable<ArticleAssignment> Visible(int companyId, int userId, bool isDeveloper) =>
         db.ArticleAssignments.AsNoTracking().Where(a => a.CompanyId == companyId &&
@@ -93,8 +94,9 @@ public sealed class AssignmentService(
         if (!await db.Inventories.AnyAsync(i => i.Id == article.InventoryId && i.CompanyId == companyId && (i.UserId == userId || isDeveloper)))
             return ServiceResult.Forbid();
 
-        if (article.Stock < request.Quantity)
-            return ServiceResult.Conflict("Stock insuficiente.");
+        var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(article.Id, companyId);
+        if (!availableQuantity.HasValue || availableQuantity.Value < request.Quantity)
+            return ServiceResult.Conflict("Stock disponible insuficiente; parte del inventario está reservado para un cobro pendiente.");
 
         if (article.Tracking.ToString() == "Serialized" && request.Quantity != decimal.Truncate(request.Quantity))
             return ServiceResult.BadRequest("La cantidad serializada debe ser entera.");
@@ -105,8 +107,11 @@ public sealed class AssignmentService(
             if (detailIds.Count != (int)request.Quantity || detailIds.Distinct().Count() != detailIds.Count)
                 return ServiceResult.BadRequest("Selecciona exactamente una serie distinta por unidad asignada.");
 
+            var reservedUnitIds = (await inventoryReservations
+                .GetActiveReservedUnitIdsAsync(article.Id, companyId)).ToArray();
             var available = await db.Set<ArticleDetails>().CountAsync(d => d.ArticleId == article.Id && d.IsActive &&
-                detailIds.Contains(d.Id) && !db.ArticleUnitOperations.Any(op => op.ArticleDetailId == d.Id && !op.IsReversed));
+                detailIds.Contains(d.Id) && !reservedUnitIds.Contains(d.Id) &&
+                !db.ArticleUnitOperations.Any(op => op.ArticleDetailId == d.Id && !op.IsReversed));
             if (available != detailIds.Count)
                 return ServiceResult.Conflict("Una de las series ya está vendida o asignada.");
         }
