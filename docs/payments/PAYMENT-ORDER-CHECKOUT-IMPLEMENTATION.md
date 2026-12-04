@@ -25,7 +25,7 @@ El cliente envía una clave idempotente (`OperationKey`). La API calcula una hue
 
 ## Afiliación y vencimiento
 
-La creación requiere exactamente una afiliación Izipay activa para la empresa y credenciales protegidas presentes. Este endpoint no lee, descifra ni devuelve credenciales. Mientras no exista gestión de afiliaciones, la cuenta debe provisionarse por el proceso administrativo acordado.
+La creación requiere al menos una afiliación Izipay activa y completa para la empresa. Puede haber una afiliación activa en Sandbox y otra en Production al mismo tiempo: `PaymentOrder` no elige ni fija el ambiente. La fase de inicio de `PaymentAttempt` deberá recibir el ambiente explícitamente y vincular el intento a la cuenta exacta de ese ambiente. Este endpoint no lee, descifra ni devuelve credenciales.
 
 La reserva usa una ventana interna inicial de **10 minutos**, definida en la API. Este valor NO representa ni pretende anticipar el TTL de un QR Izipay. La futura integración debe ajustar el vencimiento al dato confirmado por el proveedor. No se debe liberar por el reloj del navegador; la liberación debe pasar por la verificación del estado del intento.
 
