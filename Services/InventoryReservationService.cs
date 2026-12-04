@@ -280,8 +280,12 @@ public sealed class InventoryReservationService(
         if (reservations.Count == 0)
             return ServiceResult.Conflict("La orden no tiene reservas para consumir.");
 
-        if (reservations.All(x => x.Status == InventoryReservationStatus.Consumed))
+        if (order.Status == PaymentOrderStatus.Paid &&
+            reservations.All(x => x.Status == InventoryReservationStatus.Consumed))
             return ServiceResult.Ok(new { paymentOrderId, reused = true, consumedCount = reservations.Count });
+
+        if (order.Status != PaymentOrderStatus.AwaitingPayment)
+            return ServiceResult.Conflict("La orden no está esperando un pago y no puede consumir reservas.");
 
         if (reservations.Any(x => x.Status != InventoryReservationStatus.Active))
             return ServiceResult.Conflict("La orden contiene reservas liberadas o una transición parcial; requiere revisión.");
