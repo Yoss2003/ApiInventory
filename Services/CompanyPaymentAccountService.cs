@@ -78,6 +78,12 @@ public sealed class CompanyPaymentAccountService(
                 x.ProviderCode == PaymentProviderCodes.Izipay &&
                 x.Environment == request.Environment);
 
+        if (account is not null && await HasUnresolvedAttemptsAsync(account.Id))
+        {
+            return ServiceResult.Conflict(
+                "No se pueden reemplazar las credenciales mientras la afiliación tenga intentos de pago sin reconciliar. Cancela las órdenes que aún no se hayan enviado o completa su conciliación.");
+        }
+
         var now = DateTime.UtcNow;
         if (account is null)
         {
@@ -131,6 +137,11 @@ public sealed class CompanyPaymentAccountService(
             x.ProviderCode == PaymentProviderCodes.Izipay &&
             x.Environment == environment);
         if (account is null) return ServiceResult.NotFound("No existe una afiliación Izipay para ese ambiente.");
+        if (await HasUnresolvedAttemptsAsync(account.Id))
+        {
+            return ServiceResult.Conflict(
+                "No se puede desconectar la afiliación mientras tenga intentos de pago sin reconciliar.");
+        }
 
         account.Status = CompanyPaymentAccountStatus.Disconnected;
         account.UpdatedAtUtc = DateTime.UtcNow;
@@ -146,6 +157,13 @@ public sealed class CompanyPaymentAccountService(
             account.CreatedAtUtc,
             account.UpdatedAtUtc));
     }
+
+    private Task<bool> HasUnresolvedAttemptsAsync(int companyPaymentAccountId) =>
+        db.PaymentAttempts.AsNoTracking().AnyAsync(x =>
+            x.CompanyPaymentAccountId == companyPaymentAccountId &&
+            x.Status != PaymentAttemptStatus.Rejected &&
+            x.Status != PaymentAttemptStatus.Expired &&
+            x.Status != PaymentAttemptStatus.Cancelled);
 
     private static bool TryValidateCredentialsJson(string? value, out string normalized)
     {
