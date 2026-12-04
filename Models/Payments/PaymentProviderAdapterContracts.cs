@@ -15,9 +15,9 @@ public sealed record PaymentProviderCheckoutRequest(
     string CredentialsJson);
 
 /// <summary>
-/// Provider-neutral values required by the public checkout client. Authorization is a
-/// short-lived provider session token; KeyRsa is the public checkout parameter documented
-/// by Izipay Web Core. Neither value is an account credential.
+/// Normalized checkout values. Adapters may populate only values whose browser exposure
+/// has been confirmed by the provider's account-specific contract. In particular, the
+/// source and sensitivity classification of Izipay's keyRSA value remain unverified.
 /// </summary>
 public sealed record PaymentProviderCheckoutSession(
     string Authorization,
