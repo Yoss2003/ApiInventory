@@ -25,10 +25,12 @@ public sealed class MigrationSnapshotTests
         var migration = migrationsAssembly.CreateMigration(
             latestMigration.Value,
             context.Database.ProviderName!);
+        var initializedTargetModel = context.GetService<IModelRuntimeInitializer>()
+            .Initialize(migration.TargetModel);
         var currentDesignModel = context.GetService<IDesignTimeModel>().Model;
 
         var differences = modelDiffer.GetDifferences(
-            migration.TargetModel.GetRelationalModel(),
+            initializedTargetModel.GetRelationalModel(),
             currentDesignModel.GetRelationalModel());
 
         Assert.Empty(differences);
