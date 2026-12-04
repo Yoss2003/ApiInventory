@@ -184,6 +184,136 @@ public sealed class PaymentCredentialSecurityTests
         Assert.Equal(originalCiphertext, account.ProtectedCredentials);
     }
 
+    [Theory]
+    [InlineData(PaymentAttemptStatus.Created)]
+    [InlineData(PaymentAttemptStatus.Pending)]
+    [InlineData(PaymentAttemptStatus.Approved)]
+    [InlineData(PaymentAttemptStatus.ReviewRequired)]
+    public async Task Account_credentials_cannot_be_replaced_or_disconnected_with_unresolved_attempts(string status)
+    {
+        await using var db = await CreateDatabaseAsync();
+        var service = new CompanyPaymentAccountService(db, CreateProtector());
+        await service.SaveIzipayAccountAsync(1, CreateRequest());
+        var account = await db.CompanyPaymentAccounts.SingleAsync();
+        var originalCiphertext = account.ProtectedCredentials;
+
+        db.Users.Add(new User
+        {
+            Id = 10,
+            CompanyId = 1,
+            Username = "operador",
+            RoleId = 2,
+            IsActive = true,
+            StatusId = 1
+        });
+        db.PaymentOrders.Add(new PaymentOrder
+        {
+            Id = 30,
+            PublicId = Guid.NewGuid(),
+            CompanyId = 1,
+            CreatedByUserId = 10,
+            IdempotencyKey = Guid.NewGuid(),
+            Amount = 15m,
+            Currency = "PEN",
+            Status = PaymentOrderStatus.AwaitingPayment,
+            SaleSnapshotJson = "{}",
+            ExpiresAtUtc = DateTime.UtcNow.AddMinutes(5)
+        });
+        await db.SaveChangesAsync();
+        db.PaymentAttempts.Add(new PaymentAttempt
+        {
+            PaymentOrderId = 30,
+            CompanyId = 1,
+            CompanyPaymentAccountId = account.Id,
+            ProviderCode = PaymentProviderCodes.Izipay,
+            AttemptNumber = 1,
+            IdempotencyKey = Guid.NewGuid(),
+            Status = status,
+            Amount = 15m,
+            Currency = "PEN"
+        });
+        await db.SaveChangesAsync();
+
+        var replacement = await service.SaveIzipayAccountAsync(
+            1, CreateRequest(merchant: "MERCHANT-REPLACEMENT"));
+        var disconnect = await service.DisconnectIzipayAccountAsync(
+            1, PaymentProviderEnvironment.Sandbox);
+
+        Assert.Equal(ServiceStatus.Conflict, replacement.Status);
+        Assert.Equal(ServiceStatus.Conflict, disconnect.Status);
+        Assert.Equal("MERCHANT-001", account.MerchantCode);
+        Assert.Equal(originalCiphertext, account.ProtectedCredentials);
+        Assert.NotEqual(CompanyPaymentAccountStatus.Disconnected, account.Status);
+    }
+
+    [Fact]
+    public async Task Account_changes_are_allowed_after_approved_payment_is_fully_materialized()
+    {
+        await using var db = await CreateDatabaseAsync();
+        var service = new CompanyPaymentAccountService(db, CreateProtector());
+        await service.SaveIzipayAccountAsync(1, CreateRequest());
+        var account = await db.CompanyPaymentAccounts.SingleAsync();
+        var now = DateTime.UtcNow;
+
+        db.Users.Add(new User
+        {
+            Id = 10,
+            CompanyId = 1,
+            Username = "operador",
+            RoleId = 2,
+            IsActive = true,
+            StatusId = 1
+        });
+        db.SalesModes.Add(new SalesMode { Id = 1, SalesModeName = "POS" });
+        db.Sales.Add(new Sale
+        {
+            Id = 700,
+            UserId = 10,
+            SaleDate = now,
+            PaymentType = PaymentType.IzipayQr,
+            SalesModeId = 1,
+            TotalAmount = 15m,
+            CompanyId = 1
+        });
+        db.PaymentOrders.Add(new PaymentOrder
+        {
+            Id = 30,
+            PublicId = Guid.NewGuid(),
+            CompanyId = 1,
+            CreatedByUserId = 10,
+            IdempotencyKey = Guid.NewGuid(),
+            Amount = 15m,
+            Currency = "PEN",
+            Status = PaymentOrderStatus.Paid,
+            SaleSnapshotJson = "{}",
+            SaleId = 700,
+            PaidAtUtc = now
+        });
+        await db.SaveChangesAsync();
+        db.PaymentAttempts.Add(new PaymentAttempt
+        {
+            PaymentOrderId = 30,
+            CompanyId = 1,
+            CompanyPaymentAccountId = account.Id,
+            ProviderCode = PaymentProviderCodes.Izipay,
+            AttemptNumber = 1,
+            IdempotencyKey = Guid.NewGuid(),
+            Status = PaymentAttemptStatus.Approved,
+            Amount = 15m,
+            Currency = "PEN"
+        });
+        await db.SaveChangesAsync();
+
+        var replacement = await service.SaveIzipayAccountAsync(
+            1, CreateRequest(merchant: "MERCHANT-ROTATED"));
+        var disconnect = await service.DisconnectIzipayAccountAsync(
+            1, PaymentProviderEnvironment.Sandbox);
+
+        Assert.Equal(ServiceStatus.Ok, replacement.Status);
+        Assert.Equal(ServiceStatus.Ok, disconnect.Status);
+        Assert.Equal(CompanyPaymentAccountStatus.Disconnected, account.Status);
+    }
+
     [Fact]
     public async Task Save_rejects_non_object_json_and_missing_encryption_key()
     {

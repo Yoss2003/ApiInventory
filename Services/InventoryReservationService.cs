@@ -202,19 +202,22 @@ public sealed class InventoryReservationService(
         if (order.Status is PaymentOrderStatus.Failed or PaymentOrderStatus.Expired or PaymentOrderStatus.Cancelled)
             return ServiceResult.Conflict("La orden ya alcanzó un estado terminal y no puede cambiarse a otro estado.");
 
-        var attempts = await db.PaymentAttempts.AsNoTracking()
+        var attempts = await db.PaymentAttempts
             .Where(x => x.PaymentOrderId == paymentOrderId && x.CompanyId == companyId)
-            .Select(x => x.Status)
             .ToListAsync(cancellationToken);
 
-        var safeTerminalAttemptStatuses = new[]
-        {
-            PaymentAttemptStatus.Rejected,
-            PaymentAttemptStatus.Expired,
-            PaymentAttemptStatus.Cancelled
-        };
-        if (attempts.Any(status => !safeTerminalAttemptStatuses.Contains(status, StringComparer.Ordinal)))
-            return ServiceResult.Conflict("No se puede liberar inventario mientras exista un intento de cobro aprobado, pendiente o de resultado desconocido.");
+        var hasUnreconciledAttempt = attempts.Any(attempt =>
+            attempt.Status != PaymentAttemptStatus.Created &&
+            attempt.Status is not (PaymentAttemptStatus.Rejected or PaymentAttemptStatus.Expired or
+                PaymentAttemptStatus.Cancelled));
+        if (hasUnreconciledAttempt)
+            return ServiceResult.Conflict("No se puede liberar inventario mientras exista un intento enviado, aprobado o de resultado desconocido.");
+
+        // Created garantiza que todavía no se ha enviado una solicitud al proveedor.
+        // Solo se transicionará después de validar el cierre y bloquear todos los artículos.
+        var createdAttempts = attempts
+            .Where(x => x.Status == PaymentAttemptStatus.Created)
+            .ToList();
 
         if (terminalOrderStatus == PaymentOrderStatus.Expired &&
             (!order.ExpiresAtUtc.HasValue || order.ExpiresAtUtc.Value > DateTime.UtcNow))
@@ -226,6 +229,13 @@ public sealed class InventoryReservationService(
 
         if (reservations.Count == 0)
         {
+            var cancellationTime = DateTime.UtcNow;
+            foreach (var attempt in createdAttempts)
+            {
+                attempt.Status = PaymentAttemptStatus.Cancelled;
+                attempt.CompletedAtUtc = cancellationTime;
+            }
+
             order.Status = terminalOrderStatus;
             if (terminalOrderStatus == PaymentOrderStatus.Cancelled)
                 order.CancelledAtUtc = DateTime.UtcNow;
@@ -240,6 +250,12 @@ public sealed class InventoryReservationService(
             }
 
             var releasedAt = DateTime.UtcNow;
+            foreach (var attempt in createdAttempts)
+            {
+                attempt.Status = PaymentAttemptStatus.Cancelled;
+                attempt.CompletedAtUtc = releasedAt;
+            }
+
             foreach (var reservation in reservations.Where(x => x.Status == InventoryReservationStatus.Active))
             {
                 reservation.Status = InventoryReservationStatus.Released;

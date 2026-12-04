@@ -90,6 +90,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IInventoryReservationService, InventoryReservationService>();
         services.AddSingleton<IPaymentCredentialProtector, PaymentCredentialProtector>();
         services.AddScoped<ICompanyPaymentAccountService, CompanyPaymentAccountService>();
+        services.AddScoped<IPaymentAttemptService, PaymentAttemptService>();
         services.AddScoped<ISmtpTransport, SystemNetSmtpTransport>();
         services.AddScoped<IEmailSender, SmtpEmailSender>();
         services.AddScoped<IManagedUserRegistration, ManagedUserRegistration>();
