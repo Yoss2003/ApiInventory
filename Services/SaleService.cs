@@ -524,18 +524,16 @@ public class SaleService(
         if (await db.SaleOperations.AnyAsync(x => x.OperationKey == request.OperationKey))
             return ServiceResult.Conflict("La clave de operación ya fue utilizada para registrar una venta.");
 
-        var activeAccounts = await db.CompanyPaymentAccounts.AsNoTracking()
-            .Where(x => x.CompanyId == companyId &&
+        // PaymentOrder no selecciona ambiente. La cuenta concreta se vinculará al
+        // PaymentAttempt posterior, que deberá indicar Sandbox o Production explícitamente.
+        var hasUsableActiveAccount = await db.CompanyPaymentAccounts.AsNoTracking()
+            .AnyAsync(x => x.CompanyId == companyId &&
                 x.ProviderCode == PaymentProviderCodes.Izipay &&
-                x.Status == CompanyPaymentAccountStatus.Active)
-            .ToListAsync();
-        if (activeAccounts.Count == 0)
-            return ServiceResult.Conflict("La empresa todavía no tiene una afiliación Izipay activa.");
-        if (activeAccounts.Count > 1)
-            return ServiceResult.Conflict("Hay más de una afiliación Izipay activa. Debe quedar seleccionada una sola cuenta para iniciar cobros.");
-        if (string.IsNullOrWhiteSpace(activeAccounts[0].MerchantCode) ||
-            string.IsNullOrWhiteSpace(activeAccounts[0].ProtectedCredentials))
-            return ServiceResult.Conflict("La afiliación Izipay activa está incompleta y no puede utilizarse.");
+                x.Status == CompanyPaymentAccountStatus.Active &&
+                !string.IsNullOrWhiteSpace(x.MerchantCode) &&
+                !string.IsNullOrWhiteSpace(x.ProtectedCredentials));
+        if (!hasUsableActiveAccount)
+            return ServiceResult.Conflict("La empresa no tiene una afiliación Izipay activa y completa en ningún ambiente.");
 
         var pricingRequest = new QuickSaleRequest(
             request.ArticleId,
