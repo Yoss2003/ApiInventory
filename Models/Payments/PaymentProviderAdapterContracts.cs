@@ -1,8 +1,10 @@
+using System.Text.Json.Serialization;
+
 namespace InventoryAPI.Models.Payments;
 
 /// <summary>
 /// Backend-only input for a provider adapter. CredentialsJson is decrypted in the API
-/// process and must never be returned to a controller, serialized into a response, or logged.
+/// process and must never be returned to a controller, serialized, or logged.
 /// </summary>
 public sealed record PaymentProviderCheckoutRequest(
     string ProviderCode,
@@ -12,7 +14,13 @@ public sealed record PaymentProviderCheckoutRequest(
     string Currency,
     string OrderReference,
     string AttemptReference,
-    string CredentialsJson);
+    [property: JsonIgnore] string CredentialsJson)
+{
+    public override string ToString() =>
+        $"PaymentProviderCheckoutRequest {{ ProviderCode = {ProviderCode}, Environment = {Environment}, " +
+        $"MerchantCode = {MerchantCode}, Amount = {Amount}, Currency = {Currency}, " +
+        $"OrderReference = {OrderReference}, AttemptReference = {AttemptReference}, CredentialsJson = [REDACTED] }}";
+}
 
 /// <summary>
 /// Normalized checkout values. Adapters may populate only values whose browser exposure
@@ -22,7 +30,12 @@ public sealed record PaymentProviderCheckoutRequest(
 public sealed record PaymentProviderCheckoutSession(
     string Authorization,
     string KeyRsa,
-    DateTime? ExpiresAtUtc);
+    DateTime? ExpiresAtUtc)
+{
+    public override string ToString() =>
+        $"PaymentProviderCheckoutSession {{ Authorization = [REDACTED], KeyRsa = [REDACTED], " +
+        $"ExpiresAtUtc = {ExpiresAtUtc:O} }}";
+}
 
 /// <summary>
 /// A normalized adapter result. SafeMessage is suitable for controlled application output;
