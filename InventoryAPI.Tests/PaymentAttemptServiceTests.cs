@@ -214,6 +214,98 @@ public sealed class PaymentAttemptServiceTests
         Assert.IsType<PaymentAttemptReadResponse>(allowed.Payload);
     }
 
+
+    [Fact]
+    public async Task Dispatch_transition_commits_pending_before_any_provider_data_exists()
+    {
+        await using var db = await CreateDatabaseAsync();
+        var created = await CreateService(db).CreateAsync(
+            OrderPublicId, CompanyId, UserId, false, CreateRequest());
+        var attemptId = Assert.IsType<PaymentAttemptCreateResponse>(created.Payload).AttemptId;
+
+        var result = await new PaymentAttemptDispatchService(db, new TestLocks(db))
+            .MarkPendingForDispatchAsync(CompanyId, attemptId);
+
+        Assert.Equal(ServiceStatus.Ok, result.Status);
+        var response = Assert.IsType<PaymentAttemptDispatchResponse>(result.Payload);
+        Assert.Equal(attemptId, response.AttemptId);
+        Assert.Equal(PaymentAttemptStatus.Pending, response.Status);
+
+        var attempt = await db.PaymentAttempts.SingleAsync();
+        Assert.Equal(PaymentAttemptStatus.Pending, attempt.Status);
+        Assert.Null(attempt.ExternalReference);
+        Assert.Null(attempt.ExternalTransactionId);
+        Assert.Null(attempt.ProviderResponseJson);
+        Assert.Null(attempt.ExpiresAtUtc);
+        Assert.Equal(PaymentOrderStatus.AwaitingPayment, (await db.PaymentOrders.SingleAsync()).Status);
+        Assert.Equal(InventoryReservationStatus.Active, (await db.InventoryReservations.SingleAsync()).Status);
+        Assert.Equal(3m, (await db.Articles.SingleAsync()).Stock);
+        Assert.Empty(await db.Sales.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Dispatch_transition_cannot_be_repeated_after_pending_was_persisted()
+    {
+        await using var db = await CreateDatabaseAsync();
+        var created = await CreateService(db).CreateAsync(
+            OrderPublicId, CompanyId, UserId, false, CreateRequest());
+        var attemptId = Assert.IsType<PaymentAttemptCreateResponse>(created.Payload).AttemptId;
+        var service = new PaymentAttemptDispatchService(db, new TestLocks(db));
+
+        var first = await service.MarkPendingForDispatchAsync(CompanyId, attemptId);
+        var repeated = await service.MarkPendingForDispatchAsync(CompanyId, attemptId);
+
+        Assert.Equal(ServiceStatus.Ok, first.Status);
+        Assert.Equal(ServiceStatus.Conflict, repeated.Status);
+        Assert.Equal(PaymentAttemptStatus.Pending, (await db.PaymentAttempts.SingleAsync()).Status);
+        Assert.Single(await db.PaymentAttempts.ToListAsync());
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Dispatch_transition_requires_an_unexpired_order_and_active_reservation(
+        bool expireOrder,
+        bool expireReservation)
+    {
+        await using var db = await CreateDatabaseAsync();
+        var created = await CreateService(db).CreateAsync(
+            OrderPublicId, CompanyId, UserId, false, CreateRequest());
+        var attemptId = Assert.IsType<PaymentAttemptCreateResponse>(created.Payload).AttemptId;
+        if (expireOrder)
+        {
+            var order = await db.PaymentOrders.SingleAsync();
+            order.ExpiresAtUtc = DateTime.UtcNow.AddMinutes(-1);
+        }
+        if (expireReservation)
+        {
+            var reservation = await db.InventoryReservations.SingleAsync();
+            reservation.ExpiresAtUtc = DateTime.UtcNow.AddMinutes(-1);
+        }
+        await db.SaveChangesAsync();
+
+        var result = await new PaymentAttemptDispatchService(db, new TestLocks(db))
+            .MarkPendingForDispatchAsync(CompanyId, attemptId);
+
+        Assert.Equal(ServiceStatus.Conflict, result.Status);
+        Assert.Equal(PaymentAttemptStatus.Created, (await db.PaymentAttempts.SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task Dispatch_transition_does_not_disclose_attempts_from_another_company()
+    {
+        await using var db = await CreateDatabaseAsync();
+        var created = await CreateService(db).CreateAsync(
+            OrderPublicId, CompanyId, UserId, false, CreateRequest());
+        var attemptId = Assert.IsType<PaymentAttemptCreateResponse>(created.Payload).AttemptId;
+
+        var result = await new PaymentAttemptDispatchService(db, new TestLocks(db))
+            .MarkPendingForDispatchAsync(CompanyId + 1, attemptId);
+
+        Assert.Equal(ServiceStatus.NotFound, result.Status);
+        Assert.Equal(PaymentAttemptStatus.Created, (await db.PaymentAttempts.SingleAsync()).Status);
+    }
+
     private static CreatePaymentAttemptRequest CreateRequest(
         string environment = PaymentProviderEnvironment.Sandbox,
         Guid? key = null) =>

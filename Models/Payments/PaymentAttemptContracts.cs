@@ -40,3 +40,17 @@ public sealed record PaymentAttemptReadResponse(
     DateTime? ExpiresAtUtc,
     DateTime? CompletedAtUtc,
     DateTime? OrderExpiresAtUtc);
+
+
+/// <summary>
+/// Internal dispatch result. Contains no provider token, credentials or external payload.
+/// Pending has already been committed when this contract is returned.
+/// </summary>
+public sealed record PaymentAttemptDispatchResponse(
+    int AttemptId,
+    int AttemptNumber,
+    string ProviderCode,
+    string Environment,
+    decimal Amount,
+    string Currency,
+    string Status);
