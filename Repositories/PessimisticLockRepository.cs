@@ -1,5 +1,6 @@
 ﻿using InventoryAPI.Data;
 using InventoryAPI.Models;
+using InventoryAPI.Models.Payments;
 using InventoryAPI.Repositories.IRepositories;
 using Microsoft.EntityFrameworkCore;
 
@@ -10,6 +11,11 @@ public sealed class PessimisticLockRepository(AppDbContext db) : IPessimisticLoc
     public Task<Article?> LockArticleAsync(int articleId, int companyId) =>
         db.Articles.FromSqlInterpolated(
             $"SELECT * FROM \"Articles\" WHERE \"Id\" = {articleId} AND \"CompanyId\" = {companyId} FOR UPDATE")
+            .SingleOrDefaultAsync();
+
+    public Task<PaymentOrder?> LockPaymentOrderAsync(int paymentOrderId, int companyId) =>
+        db.PaymentOrders.FromSqlInterpolated(
+            $"SELECT * FROM \"PaymentOrders\" WHERE \"Id\" = {paymentOrderId} AND \"CompanyId\" = {companyId} FOR UPDATE")
             .SingleOrDefaultAsync();
 
     public Task<Sale?> LockSaleAsync(int saleId, int companyId) =>
