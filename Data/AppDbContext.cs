@@ -297,7 +297,7 @@ namespace InventoryAPI.Data
             modelBuilder.Entity<PaymentOrderItem>(e =>
             {
                 e.Property(x => x.Quantity).HasPrecision(18, 2);
-                e.Property(x => x.UnitPrice).HasPrecision(18, 2);
+                e.Property(x => x.UnitPrice).HasPrecision(18, 6);
                 e.Property(x => x.LineTotal).HasPrecision(18, 2);
                 e.Property(x => x.TrackingModeSnapshot).HasMaxLength(24).IsRequired();
                 e.Property(x => x.ArticleNameSnapshot).HasMaxLength(250);
