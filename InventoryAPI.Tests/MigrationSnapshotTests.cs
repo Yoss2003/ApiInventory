@@ -9,6 +9,32 @@ namespace InventoryAPI.Tests;
 public sealed class MigrationSnapshotTests
 {
     [Fact]
+    public void Latest_migration_target_model_matches_current_design_model()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql("Host=localhost;Database=omni_stock_migration_target;Username=postgres;Password=postgres")
+            .Options;
+
+        using var context = new AppDbContext(options);
+        var migrationsAssembly = context.GetService<IMigrationsAssembly>();
+        var modelDiffer = context.GetService<IMigrationsModelDiffer>();
+        var latestMigration = migrationsAssembly.Migrations.Last();
+
+        Assert.Equal("20261204050000_PaymentOrdersAndReservations", latestMigration.Key);
+
+        var migration = migrationsAssembly.CreateMigration(
+            latestMigration.Value,
+            context.Database.ProviderName!);
+        var currentDesignModel = context.GetService<IDesignTimeModel>().Model;
+
+        var differences = modelDiffer.GetDifferences(
+            migration.TargetModel.GetRelationalModel(),
+            currentDesignModel.GetRelationalModel());
+
+        Assert.Empty(differences);
+    }
+
+    [Fact]
     public void Current_model_matches_the_latest_migration_snapshot()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
