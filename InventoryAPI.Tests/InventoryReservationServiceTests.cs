@@ -241,6 +241,189 @@ public sealed class InventoryReservationServiceTests
         Assert.Equal(1m, (await db.Articles.SingleAsync()).Stock);
     }
 
+    [Fact]
+    public async Task QuickSale_does_not_consume_stock_reserved_for_a_pending_payment()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db);
+        await reservations.ReserveAsync(300, 1, 10, false, DateTime.UtcNow.AddMinutes(10));
+
+        var sales = new SaleService(
+            new InventoryAPI.Repositories.WorkFlow(db),
+            db,
+            new TestPessimisticLocks(db),
+            new TestInventoryScope(db),
+            reservations);
+
+        var result = await sales.QuickSaleAsync(
+            new QuickSaleRequest(100, 3m, 10m, null, "Efectivo", null, Guid.NewGuid(), null),
+            1, 10, false);
+
+        Assert.Equal(ServiceStatus.Conflict, result.Status);
+        Assert.Empty(await db.Sales.ToListAsync());
+        Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
+    }
+
+    [Fact]
+    public async Task Authorized_sale_path_does_not_consume_stock_reserved_for_a_pending_payment()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db);
+        await reservations.ReserveAsync(300, 1, 10, false, DateTime.UtcNow.AddMinutes(10));
+        db.SalesModes.Add(new SalesMode { Id = 1, SalesModeName = "Venta mostrador" });
+        await db.SaveChangesAsync();
+
+        var sales = new SaleService(
+            new InventoryAPI.Repositories.WorkFlow(db),
+            db,
+            new TestPessimisticLocks(db),
+            new TestInventoryScope(db),
+            reservations);
+
+        var result = await sales.ProcessSaleAsync(new Sale
+        {
+            CompanyId = 1,
+            UserId = 10,
+            SalesModeId = 1,
+            PaymentType = PaymentType.Efectivo,
+            AmountReceived = 30m,
+            ChangeGiven = 0m,
+            SaleDetails = [new SaleDetail { ArticleId = 100, Quantity = 3m, UnitPrice = 10m }]
+        });
+
+        Assert.False(result.Success);
+        Assert.Contains("reservadas", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await db.Sales.ToListAsync());
+        Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
+    }
+
+    [Fact]
+    public async Task Assignment_does_not_consume_stock_reserved_for_a_pending_payment()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db);
+        await reservations.ReserveAsync(300, 1, 10, false, DateTime.UtcNow.AddMinutes(10));
+
+        var assignments = new AssignmentService(
+            db, null!, null!, new TestPessimisticLocks(db),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AssignmentService>.Instance,
+            reservations);
+
+        var result = await assignments.AssignAsync(
+            new AssignRequest(100, 3m, "Responsable", null, null, Guid.NewGuid(), null),
+            1, 10, false);
+
+        Assert.Equal(ServiceStatus.Conflict, result.Status);
+        Assert.Empty(await db.ArticleAssignments.ToListAsync());
+        Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
+    }
+
+    [Fact]
+    public async Task Manual_stock_exit_does_not_consume_stock_reserved_for_a_pending_payment()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db);
+        await reservations.ReserveAsync(300, 1, 10, false, DateTime.UtcNow.AddMinutes(10));
+
+        var movements = new MovementService(
+            new InventoryAPI.Repositories.WorkFlow(db),
+            db,
+            new TestPessimisticLocks(db),
+            new TestInventoryScope(db),
+            reservations);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            movements.CreateAsync(new Movement
+            {
+                ArticleId = 100,
+                CompanyId = 1,
+                ActionId = 2,
+                Amount = 3m
+            }));
+
+        Assert.Contains("reservado", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await db.Movements.ToListAsync());
+        Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
+    }
+
+    [Fact]
+    public async Task Reversing_an_entry_cannot_reduce_stock_committed_to_pending_payments()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db);
+        await reservations.ReserveAsync(300, 1, 10, false, DateTime.UtcNow.AddMinutes(10));
+        db.Movements.Add(new Movement
+        {
+            Id = 900,
+            ArticleId = 100,
+            CompanyId = 1,
+            ActionId = 1,
+            Amount = 3m,
+            MovementDate = DateTime.UtcNow,
+            Observation = "Entrada manual"
+        });
+        await db.SaveChangesAsync();
+
+        var movements = new MovementService(
+            new InventoryAPI.Repositories.WorkFlow(db),
+            db,
+            new TestPessimisticLocks(db),
+            new TestInventoryScope(db),
+            reservations);
+
+        var result = await movements.CancelStockMovementAsync(900, 1, 10, "Corregir entrada");
+
+        Assert.False(result.Success);
+        Assert.Contains("reservadas", result.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await db.MovementCancellations.ToListAsync());
+        Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
+    }
+
+    [Fact]
+    public async Task Article_stock_adjustment_cannot_reduce_below_active_reservations()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db);
+        await reservations.ReserveAsync(300, 1, 10, false, DateTime.UtcNow.AddMinutes(10));
+        db.Categories.Add(new Category
+        {
+            Id = 1,
+            InventoryId = 20,
+            CompanyId = 1,
+            Name = "General",
+            NameKey = "GENERAL",
+            IsActive = true
+        });
+        await db.SaveChangesAsync();
+
+        var articles = new ArticleService(
+            new InventoryAPI.Repositories.WorkFlow(db),
+            db,
+            new TestPessimisticLocks(db),
+            new TestInventoryScope(db),
+            reservations);
+
+        var result = await articles.UpdateArticleAsync(100, new Article
+        {
+            Id = 100,
+            CompanyId = 1,
+            InventoryId = 20,
+            CategoryId = 1,
+            BrandId = null,
+            Code = "ART-100",
+            Name = "Test article",
+            Model = "Model",
+            Tracking = TrackingMode.Standard,
+            Stock = 2m,
+            MeasurementUnit = "Unidad",
+            ActionId = 1,
+            IsActive = true
+        }, 1, 10, false);
+
+        Assert.Equal(ServiceStatus.Conflict, result.Status);
+        Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
+    }
+
     private static AppDbContext CreateDatabase()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
