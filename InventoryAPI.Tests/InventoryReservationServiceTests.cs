@@ -186,6 +186,16 @@ public sealed class InventoryReservationServiceTests
                 Status = PaymentOrderStatus.Created,
                 SaleSnapshotJson = "{}"
             });
+            db.CompanyPaymentAccounts.Add(new CompanyPaymentAccount
+            {
+                Id = 500,
+                CompanyId = 1,
+                ProviderCode = PaymentProviderCodes.Izipay,
+                Environment = PaymentProviderEnvironment.Sandbox,
+                MerchantCode = "TEST-MERCHANT",
+                ProtectedCredentials = "test-only",
+                Status = CompanyPaymentAccountStatus.PendingSetup
+            });
             db.PaymentOrderItems.Add(new PaymentOrderItem
             {
                 Id = 400,
