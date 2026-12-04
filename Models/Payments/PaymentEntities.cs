@@ -90,7 +90,7 @@ public sealed class PaymentOrderItem
     [Column(TypeName = "numeric(18,2)")]
     public decimal Quantity { get; set; }
 
-    [Column(TypeName = "numeric(18,2)")]
+    [Column(TypeName = "numeric(18,6)")]
     public decimal UnitPrice { get; set; }
 
     [Column(TypeName = "numeric(18,2)")]
