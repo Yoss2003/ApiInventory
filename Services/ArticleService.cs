@@ -143,6 +143,13 @@ namespace InventoryAPI.Services
             if (current.Tracking.ToString() == "Serialized" && update.Stock != current.Stock)
                 return ServiceResult.Conflict("Para serializados, registra unidades en Gestión de series; no edites stock por cantidad.");
 
+            if (current.Tracking == TrackingMode.Serialized && update.Details.Count > 0 && current.Details.Count == 1)
+            {
+                var reservedUnitIds = await inventoryReservations.GetActiveReservedUnitIdsAsync(id, companyId);
+                if (reservedUnitIds.Contains(current.Details.First().Id))
+                    return ServiceResult.Conflict("No se pueden modificar los datos de una serie reservada para un cobro pendiente.");
+            }
+
             var stockDelta = update.Stock - current.Stock;
             if (stockDelta < 0)
             {
@@ -268,28 +275,27 @@ namespace InventoryAPI.Services
             if (id != detail.Id || !await db.Articles.AnyAsync(a => a.Id == detail.ArticleId && a.CompanyId == companyId && writable.Contains(a.InventoryId)))
                 return ServiceResult.BadRequest("Detalle inválido o sin permiso.");
 
-            return await UpdateDetailAsync(detail)
+            var updated = await UpdateDetailAsync(detail);
+            return updated
                 ? ServiceResult.NoContent()
-                : ServiceResult.BadRequest("No se pudo actualizar el detalle.");
+                : ServiceResult.Conflict("La unidad está reservada, no existe o no se pudo actualizar.");
         }
 
         public async Task<ServiceResult> DeleteDetailAuthorizedAsync(int id, int companyId, int userId, bool isDeveloper)
         {
-            var detail = await db.Set<ArticleDetails>().FirstOrDefaultAsync(x => x.Id == id);
+            var detail = await db.Set<ArticleDetails>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
             var writable = inventoryScope.GetAccessibleInventoryIds(companyId, userId, isDeveloper, requireWrite: true);
-            if (detail is null || !await db.Articles.AnyAsync(a => a.Id == detail.ArticleId && a.CompanyId == companyId && writable.Contains(a.InventoryId)))
+            if (detail is null || !await db.Articles.AnyAsync(a =>
+                a.Id == detail.ArticleId && a.CompanyId == companyId && writable.Contains(a.InventoryId)))
                 return ServiceResult.NotFound();
-            var reservedUnitIds = await inventoryReservations
-                .GetActiveReservedUnitIdsAsync(detail.ArticleId, companyId);
-            if (reservedUnitIds.Contains(id))
-                return ServiceResult.Conflict("La serie está reservada para un cobro pendiente y no puede eliminarse.");
 
-            if (await db.ArticleUnitOperations.AnyAsync(o => o.ArticleDetailId == id))
-                return ServiceResult.Conflict("La serie tiene historial de venta o asignación; no puede eliminarse.");
-
-            return await DeleteDetailAsync(id)
-                ? ServiceResult.NoContent()
-                : ServiceResult.BadRequest("No se pudo eliminar el detalle.");
+            var deleted = await DeleteDetailSafelyAsync(id, companyId);
+            return deleted.Status switch
+            {
+                ServiceStatus.NoContent => ServiceResult.NoContent(),
+                ServiceStatus.NotFound => ServiceResult.NotFound(),
+                _ => ServiceResult.Conflict(deleted.Error ?? "No se pudo eliminar la unidad.")
+            };
         }
 
         public override async Task<bool> CreateAsync(Article article)
@@ -382,45 +388,87 @@ namespace InventoryAPI.Services
 
         public async Task<bool> UpdateDetailAsync(ArticleDetails detail)
         {
-            try
-            {
-                var existing = await _workFlow.Repository<ArticleDetails>().GetByIdAsync(detail.Id);
-                if (existing == null) return false;
-                existing.SerialNumber = detail.SerialNumber;
-                _workFlow.Repository<ArticleDetails>().Update(existing);
-                await _workFlow.CompleteAsync();
-                return true;
-            }
-            catch { return false; }
+            if (detail is null || detail.Id <= 0 || string.IsNullOrWhiteSpace(detail.SerialNumber))
+                return false;
+
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            var existing = await db.Set<ArticleDetails>().AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == detail.Id);
+            if (existing is null) return false;
+
+            var article = await db.Articles.AsNoTracking()
+                .Where(x => x.Id == existing.ArticleId)
+                .Select(x => new { x.CompanyId })
+                .SingleOrDefaultAsync();
+            if (article is null) return false;
+
+            if (await locks.LockArticleAsync(existing.ArticleId, article.CompanyId) is null)
+                return false;
+
+            var reservedUnitIds = await inventoryReservations
+                .GetActiveReservedUnitIdsAsync(existing.ArticleId, article.CompanyId);
+            if (reservedUnitIds.Contains(existing.Id))
+                return false;
+
+            var tracked = await db.Set<ArticleDetails>()
+                .FirstOrDefaultAsync(x => x.Id == existing.Id && x.ArticleId == existing.ArticleId);
+            if (tracked is null) return false;
+
+            tracked.SerialNumber = detail.SerialNumber.Trim();
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return true;
         }
 
         public async Task<bool> DeleteDetailAsync(int id)
         {
-            await _workFlow.BeginTransactionAsync();
-            try
+            var result = await DeleteDetailSafelyAsync(id, null);
+            return result.Status == ServiceStatus.NoContent;
+        }
+
+        private async Task<ServiceResult> DeleteDetailSafelyAsync(int id, int? requiredCompanyId)
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            var existing = await db.Set<ArticleDetails>().AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == id);
+            if (existing is null) return ServiceResult.NotFound();
+
+            var articleInfo = await db.Articles.AsNoTracking()
+                .Where(x => x.Id == existing.ArticleId)
+                .Select(x => new { x.CompanyId })
+                .SingleOrDefaultAsync();
+            if (articleInfo is null || (requiredCompanyId.HasValue && articleInfo.CompanyId != requiredCompanyId.Value))
+                return ServiceResult.NotFound();
+
+            var article = await locks.LockArticleAsync(existing.ArticleId, articleInfo.CompanyId);
+            if (article is null) return ServiceResult.NotFound();
+
+            var reservedUnitIds = await inventoryReservations
+                .GetActiveReservedUnitIdsAsync(existing.ArticleId, articleInfo.CompanyId);
+            if (reservedUnitIds.Contains(id))
+                return ServiceResult.Conflict("La unidad está reservada para un cobro pendiente y no puede eliminarse.");
+
+            if (await db.ArticleUnitOperations.AnyAsync(o => o.ArticleDetailId == id))
+                return ServiceResult.Conflict("La serie tiene historial de venta o asignación; no puede eliminarse.");
+
+            var tracked = await db.Set<ArticleDetails>()
+                .FirstOrDefaultAsync(x => x.Id == id && x.ArticleId == article.Id);
+            if (tracked is null) return ServiceResult.NotFound();
+
+            if (article.Tracking == TrackingMode.Serialized)
             {
-                var existing = await _workFlow.Repository<ArticleDetails>().GetByIdAsync(id);
-                if (existing == null) return false;
-
-                existing.IsActive = false;
-                _workFlow.Repository<ArticleDetails>().Update(existing);
-
-                var padre = await _workFlow.Repository<Article>().GetByIdAsync(existing.ArticleId);
-                if (padre != null && padre.Stock > 0)
-                {
-                    padre.Stock -= 1;
-                    _workFlow.Repository<Article>().Update(padre);
-                }
-
-                await _workFlow.CompleteAsync();
-                await _workFlow.CommitTransactionAsync();
-                return true;
+                var availableQuantity = await inventoryReservations
+                    .GetAvailableQuantityAsync(article.Id, articleInfo.CompanyId);
+                if (!availableQuantity.HasValue || availableQuantity.Value < 1m || article.Stock < 1m)
+                    return ServiceResult.Conflict("No se puede retirar la unidad porque el stock disponible está comprometido.");
+                article.Stock -= 1m;
             }
-            catch
-            {
-                await _workFlow.RollbackTransactionAsync();
-                return false;
-            }
+
+            tracked.IsActive = false;
+            article.ModificationDate = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return ServiceResult.NoContent();
         }
 
         public async Task<bool> UpdateArticleWithAuditAsync(int id, Article updatedArticle, int companyId)
