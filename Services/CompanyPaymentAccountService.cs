@@ -20,19 +20,20 @@ public sealed class CompanyPaymentAccountService(
         if (companyId <= 0 || !await db.Companies.AsNoTracking().AnyAsync(x => x.Id == companyId))
             return [];
 
-        return await db.CompanyPaymentAccounts.AsNoTracking()
+        var accounts = await db.CompanyPaymentAccounts.AsNoTracking()
             .Where(x => x.CompanyId == companyId && x.ProviderCode == PaymentProviderCodes.Izipay)
             .OrderBy(x => x.Environment)
-            .Select(x => new CompanyPaymentAccountReadDto(
-                x.Id,
-                x.ProviderCode,
-                x.Environment,
-                x.MerchantCode,
-                x.Status,
-                credentialProtector.IsProtected(x.ProtectedCredentials),
-                x.CreatedAtUtc,
-                x.UpdatedAtUtc))
             .ToListAsync();
+
+        return accounts.Select(x => new CompanyPaymentAccountReadDto(
+            x.Id,
+            x.ProviderCode,
+            x.Environment,
+            x.MerchantCode,
+            x.Status,
+            credentialProtector.IsProtected(x.ProtectedCredentials),
+            x.CreatedAtUtc,
+            x.UpdatedAtUtc)).ToArray();
     }
 
     public async Task<ServiceResult> SaveIzipayAccountAsync(
