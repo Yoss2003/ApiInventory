@@ -22,6 +22,9 @@ public sealed class CompanySettingsWriteDto
     public string? QrBilletera { get; set; }
 }
 
+/// <summary>Contenido QR que los usuarios autenticados de la empresa pueden mostrar en el POS.</summary>
+public sealed record CompanyWalletQrDto(string? QrBilletera);
+
 /// <summary>Configuración financiera propia de una empresa.</summary>
 public sealed record CompanyLateFeeSettings(
     bool ApplyLateFee,

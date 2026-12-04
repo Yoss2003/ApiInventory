@@ -22,6 +22,20 @@ public sealed class CompanySettingsController(
         return settings is null ? NotFound() : Ok(settings);
     }
 
+    [HttpGet("wallet-qr")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetWalletQr()
+    {
+        // El QR se necesita en el POS para registrar ventas, incluso para usuarios
+        // que no administran el catálogo maestro. El ámbito nunca viene del cliente.
+        if (!TryObtenerAmbito(out var companyId, out _)) return Unauthorized();
+
+        var settings = await companySettings.GetAsync(companyId);
+        return settings is null
+            ? NotFound()
+            : Ok(new CompanyWalletQrDto(settings.QrBilletera));
+    }
+
     [HttpGet]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> Get()
