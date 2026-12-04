@@ -138,6 +138,7 @@ public sealed class PaymentOrderSettlementService(
                 approval, storeExternalIdentifiers: true, cancellationToken);
         }
 
+        var settlementTime = DateTime.UtcNow;
         if (order.Status != PaymentOrderStatus.AwaitingPayment ||
             order.SaleId.HasValue ||
             order.PaidAtUtc.HasValue)
@@ -145,6 +146,14 @@ public sealed class PaymentOrderSettlementService(
             return await MarkReviewAsync(
                 transaction, order, attempt,
                 "La orden ya no está en un estado que permita materializar una nueva venta.",
+                approval, storeExternalIdentifiers: true, cancellationToken);
+        }
+
+        if (!order.ExpiresAtUtc.HasValue || order.ExpiresAtUtc.Value <= settlementTime)
+        {
+            return await MarkReviewAsync(
+                transaction, order, attempt,
+                "La ventana interna de reserva de la orden venció antes de la liquidación. El pago requiere conciliación manual.",
                 approval, storeExternalIdentifiers: true, cancellationToken);
         }
 
@@ -194,11 +203,12 @@ public sealed class PaymentOrderSettlementService(
             .ToListAsync(cancellationToken);
 
         if (reservations.Count == 0 ||
-            reservations.Any(x => x.Status != InventoryReservationStatus.Active))
+            reservations.Any(x => x.Status != InventoryReservationStatus.Active ||
+                x.ExpiresAtUtc <= settlementTime))
         {
             return await MarkReviewAsync(
                 transaction, order, attempt,
-                "La orden no conserva todas sus reservas activas. El pago requiere conciliación y no se registró la venta.",
+                "La orden no conserva todas sus reservas activas y vigentes. El pago requiere conciliación y no se registró la venta.",
                 approval, storeExternalIdentifiers: true, cancellationToken);
         }
 
