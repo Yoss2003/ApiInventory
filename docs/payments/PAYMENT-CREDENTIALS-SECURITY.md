@@ -41,6 +41,6 @@ Los nombres y campos del objeto JSON se mantienen opacos hasta recibir la especi
 
 ## Estado y límites
 
-Guardar o reemplazar credenciales deja la afiliación en `PendingSetup`. No existe endpoint para que Angular marque la cuenta como activa. La futura integración deberá probar las credenciales contra el ambiente correspondiente antes de activar la afiliación.
+Guardar o reemplazar credenciales deja la afiliación en `PendingSetup`. No existe endpoint para que Angular marque la cuenta como activa. La futura integración deberá probar las credenciales contra el ambiente correspondiente antes de activar la afiliación. Además, no se permite reemplazar credenciales ni desconectar una afiliación mientras tenga intentos sin estado terminal (`Created`, `Pending`, `Approved` o `ReviewRequired`). Los intentos locales que aún no se enviaron deben cancelarse junto con su orden antes de modificar la afiliación; los enviados o ambiguos deben reconciliarse primero.
 
 Este trabajo no define firma IPN, endpoints Izipay, TTL de QR, campos de tokenización ni formato de respuesta del proveedor.
