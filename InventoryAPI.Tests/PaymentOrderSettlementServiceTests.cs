@@ -89,6 +89,42 @@ public sealed class PaymentOrderSettlementServiceTests
     }
 
     [Fact]
+    public async Task Approval_after_payment_order_reservation_expiry_requires_review_without_creating_sale()
+    {
+        await using var db = await CreateDatabaseAsync();
+        var order = await db.PaymentOrders.SingleAsync();
+        order.ExpiresAtUtc = DateTime.UtcNow.AddMinutes(-1);
+        await db.SaveChangesAsync();
+
+        var result = await CreateService(db).SettleVerifiedApprovalAsync(CompanyId, Approval());
+
+        Assert.Equal(ServiceStatus.Conflict, result.Status);
+        Assert.Equal(PaymentOrderStatus.ReviewRequired, (await db.PaymentOrders.SingleAsync()).Status);
+        Assert.Equal(PaymentAttemptStatus.ReviewRequired, (await db.PaymentAttempts.SingleAsync()).Status);
+        Assert.Equal(InventoryReservationStatus.Active, (await db.InventoryReservations.SingleAsync()).Status);
+        Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
+        Assert.Empty(await db.Sales.ToListAsync());
+        Assert.Empty(await db.Movements.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Approval_after_reservation_expiry_requires_review_without_creating_sale()
+    {
+        await using var db = await CreateDatabaseAsync();
+        var reservation = await db.InventoryReservations.SingleAsync();
+        reservation.ExpiresAtUtc = DateTime.UtcNow.AddMinutes(-1);
+        await db.SaveChangesAsync();
+
+        var result = await CreateService(db).SettleVerifiedApprovalAsync(CompanyId, Approval());
+
+        Assert.Equal(ServiceStatus.Conflict, result.Status);
+        Assert.Equal(PaymentOrderStatus.ReviewRequired, (await db.PaymentOrders.SingleAsync()).Status);
+        Assert.Equal(InventoryReservationStatus.Active, (await db.InventoryReservations.SingleAsync()).Status);
+        Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
+        Assert.Empty(await db.Sales.ToListAsync());
+    }
+
+    [Fact]
     public async Task Merchant_mismatch_moves_attempt_to_review_without_attaching_foreign_transaction_ids()
     {
         await using var db = await CreateDatabaseAsync();
