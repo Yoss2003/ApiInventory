@@ -348,17 +348,18 @@ public sealed class InventoryReservationService(
             .ToListAsync(cancellationToken);
     }
 
-    private Task<decimal> GetReservedQuantityAsync(
+    private async Task<decimal> GetReservedQuantityAsync(
         int articleId,
         int companyId,
-        CancellationToken cancellationToken) =>
-        db.InventoryReservations.AsNoTracking()
+        CancellationToken cancellationToken)
+    {
+        var reserved = await db.InventoryReservations.AsNoTracking()
             .Where(x => x.CompanyId == companyId &&
                 x.ArticleId == articleId &&
                 x.Status == InventoryReservationStatus.Active)
-            .SumAsync(x => (decimal?)x.Quantity, cancellationToken)
-            .ContinueWith(task => task.Result ?? 0m, cancellationToken,
-                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            .SumAsync(x => (decimal?)x.Quantity, cancellationToken);
+        return reserved ?? 0m;
+    }
 
     private static bool TryBuildPlans(
         IReadOnlyCollection<PaymentOrderItem> items,
