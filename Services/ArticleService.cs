@@ -11,7 +11,8 @@ namespace InventoryAPI.Services
         IWorkFlow workFlow,
         AppDbContext db,
         IPessimisticLockRepository locks,
-        IInventoryScopeService inventoryScope) : WorkContainer<Article>(workFlow), IArticleService
+        IInventoryScopeService inventoryScope,
+        IInventoryReservationService inventoryReservations) : WorkContainer<Article>(workFlow), IArticleService
     {
         public async Task<List<Article>> GetVisibleArticlesAsync(int companyId, int userId, bool isDeveloper)
         {
@@ -143,6 +144,12 @@ namespace InventoryAPI.Services
                 return ServiceResult.Conflict("Para serializados, registra unidades en Gestión de series; no edites stock por cantidad.");
 
             var stockDelta = update.Stock - current.Stock;
+            if (stockDelta < 0)
+            {
+                var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(id, companyId);
+                if (!availableQuantity.HasValue || -stockDelta > availableQuantity.Value)
+                    return ServiceResult.Conflict("No se puede reducir el stock por debajo de las cantidades comprometidas en cobros pendientes.");
+            }
             current.Name = update.Name.Trim();
             current.Code = update.Code.Trim();
             current.Barcode = update.Barcode;
@@ -272,6 +279,11 @@ namespace InventoryAPI.Services
             var writable = inventoryScope.GetAccessibleInventoryIds(companyId, userId, isDeveloper, requireWrite: true);
             if (detail is null || !await db.Articles.AnyAsync(a => a.Id == detail.ArticleId && a.CompanyId == companyId && writable.Contains(a.InventoryId)))
                 return ServiceResult.NotFound();
+            var reservedUnitIds = await inventoryReservations
+                .GetActiveReservedUnitIdsAsync(detail.ArticleId, companyId);
+            if (reservedUnitIds.Contains(id))
+                return ServiceResult.Conflict("La serie está reservada para un cobro pendiente y no puede eliminarse.");
+
             if (await db.ArticleUnitOperations.AnyAsync(o => o.ArticleDetailId == id))
                 return ServiceResult.Conflict("La serie tiene historial de venta o asignación; no puede eliminarse.");
 
