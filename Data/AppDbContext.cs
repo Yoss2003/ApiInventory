@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using InventoryAPI.Models;
+using InventoryAPI.Models.Payments;
 
 namespace InventoryAPI.Data
 {
@@ -58,6 +59,11 @@ namespace InventoryAPI.Data
         public DbSet<CompanyLogo> CompanyLogos { get; set; }
         public DbSet<RefreshSession> RefreshSessions { get; set; }
         public DbSet<ImportBatch> ImportBatches { get; set; }
+        public DbSet<CompanyPaymentAccount> CompanyPaymentAccounts { get; set; }
+        public DbSet<PaymentOrder> PaymentOrders { get; set; }
+        public DbSet<PaymentOrderItem> PaymentOrderItems { get; set; }
+        public DbSet<PaymentAttempt> PaymentAttempts { get; set; }
+        public DbSet<InventoryReservation> InventoryReservations { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -240,6 +246,132 @@ namespace InventoryAPI.Data
                 e.HasIndex(x => x.ExpiresAtUtc);
                 e.HasIndex(x => new { x.CompanyId, x.InventoryId, x.UserId, x.CreatedAtUtc });
                 e.HasIndex(x => new { x.CompanyId, x.InventoryId, x.UserId, x.FileHashSha256 });
+            });
+
+            modelBuilder.Entity<CompanyPaymentAccount>(e =>
+            {
+                e.Property(x => x.ProviderCode).HasMaxLength(32).IsRequired();
+                e.Property(x => x.Environment).HasMaxLength(16).IsRequired();
+                e.Property(x => x.MerchantCode).HasMaxLength(100).IsRequired();
+                e.Property(x => x.ProtectedCredentials).HasColumnType("text").IsRequired();
+                e.Property(x => x.Status).HasMaxLength(24).IsRequired();
+                e.HasIndex(x => new { x.CompanyId, x.ProviderCode, x.Environment })
+                    .IsUnique()
+                    .HasDatabaseName("IX_CompanyPaymentAccounts_Company_Provider_Environment");
+                e.HasIndex(x => x.MerchantCode)
+                    .HasDatabaseName("IX_CompanyPaymentAccounts_MerchantCode");
+                e.HasOne<Company>().WithMany()
+                    .HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<PaymentOrder>(e =>
+            {
+                e.Property(x => x.Amount).HasPrecision(18, 2);
+                e.Property(x => x.Version).HasDefaultValue(0);
+                e.Property(x => x.Currency).HasMaxLength(3).IsRequired();
+                e.Property(x => x.Status).HasMaxLength(32).IsRequired();
+                e.Property(x => x.CustomerName).HasMaxLength(255);
+                e.Property(x => x.Notes).HasMaxLength(500);
+                e.Property(x => x.SaleSnapshotJson).HasColumnType("jsonb").IsRequired();
+                e.HasIndex(x => x.PublicId).IsUnique();
+                e.HasIndex(x => new { x.CompanyId, x.IdempotencyKey }).IsUnique()
+                    .HasDatabaseName("IX_PaymentOrders_Company_IdempotencyKey");
+                e.HasIndex(x => new { x.CompanyId, x.Status, x.CreatedAtUtc });
+                e.HasIndex(x => new { x.Status, x.ExpiresAtUtc });
+                e.HasIndex(x => x.SaleId).IsUnique()
+                    .HasFilter("\"SaleId\" IS NOT NULL");
+                e.HasOne<Company>().WithMany()
+                    .HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<User>().WithMany()
+                    .HasForeignKey(x => x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Customer>().WithMany()
+                    .HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Sale>().WithMany()
+                    .HasForeignKey(x => x.SaleId).OnDelete(DeleteBehavior.Restrict);
+                e.ToTable(t =>
+                {
+                    t.HasCheckConstraint("CK_PaymentOrders_Amount_Positive", "\"Amount\" > 0");
+                    t.HasCheckConstraint("CK_PaymentOrders_Version_NonNegative", "\"Version\" >= 0");
+                });
+            });
+
+            modelBuilder.Entity<PaymentOrderItem>(e =>
+            {
+                e.Property(x => x.Quantity).HasPrecision(18, 2);
+                e.Property(x => x.UnitPrice).HasPrecision(18, 6);
+                e.Property(x => x.LineTotal).HasPrecision(18, 2);
+                e.Property(x => x.TrackingModeSnapshot).HasMaxLength(24).IsRequired();
+                e.Property(x => x.ArticleNameSnapshot).HasMaxLength(250);
+                e.Property(x => x.ArticleCodeSnapshot).HasMaxLength(100);
+                e.HasIndex(x => new { x.PaymentOrderId, x.ArticleId });
+                e.HasIndex(x => new { x.CompanyId, x.ArticleId });
+                e.HasOne<PaymentOrder>().WithMany()
+                    .HasForeignKey(x => x.PaymentOrderId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Article>().WithMany()
+                    .HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Company>().WithMany()
+                    .HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+                e.ToTable(t =>
+                {
+                    t.HasCheckConstraint("CK_PaymentOrderItems_Quantity_Positive", "\"Quantity\" > 0");
+                    t.HasCheckConstraint("CK_PaymentOrderItems_UnitPrice_NonNegative", "\"UnitPrice\" >= 0");
+                    t.HasCheckConstraint("CK_PaymentOrderItems_LineTotal_NonNegative", "\"LineTotal\" >= 0");
+                });
+            });
+
+            modelBuilder.Entity<PaymentAttempt>(e =>
+            {
+                e.Property(x => x.ProviderCode).HasMaxLength(32).IsRequired();
+                e.Property(x => x.Status).HasMaxLength(32).IsRequired();
+                e.Property(x => x.ExternalReference).HasMaxLength(120);
+                e.Property(x => x.ExternalTransactionId).HasMaxLength(120);
+                e.Property(x => x.ProviderStatus).HasMaxLength(64);
+                e.Property(x => x.Amount).HasPrecision(18, 2);
+                e.Property(x => x.Currency).HasMaxLength(3).IsRequired();
+                e.Property(x => x.ProviderResponseJson).HasColumnType("jsonb");
+                e.HasIndex(x => new { x.CompanyId, x.IdempotencyKey }).IsUnique()
+                    .HasDatabaseName("IX_PaymentAttempts_Company_IdempotencyKey");
+                e.HasIndex(x => new { x.PaymentOrderId, x.AttemptNumber }).IsUnique();
+                e.HasIndex(x => new { x.ProviderCode, x.ExternalReference }).IsUnique()
+                    .HasFilter("\"ExternalReference\" IS NOT NULL");
+                e.HasIndex(x => new { x.ProviderCode, x.ExternalTransactionId }).IsUnique()
+                    .HasFilter("\"ExternalTransactionId\" IS NOT NULL");
+                e.HasOne<PaymentOrder>().WithMany()
+                    .HasForeignKey(x => x.PaymentOrderId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<CompanyPaymentAccount>().WithMany()
+                    .HasForeignKey(x => x.CompanyPaymentAccountId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Company>().WithMany()
+                    .HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+                e.ToTable(t =>
+                {
+                    t.HasCheckConstraint("CK_PaymentAttempts_Amount_Positive", "\"Amount\" > 0");
+                    t.HasCheckConstraint("CK_PaymentAttempts_AttemptNumber_Positive", "\"AttemptNumber\" > 0");
+                });
+            });
+
+            modelBuilder.Entity<InventoryReservation>(e =>
+            {
+                e.Property(x => x.Quantity).HasPrecision(18, 2);
+                e.Property(x => x.Status).HasMaxLength(16).IsRequired();
+                e.HasIndex(x => new { x.CompanyId, x.ArticleId, x.Status, x.ExpiresAtUtc })
+                    .HasDatabaseName("IX_InventoryReservations_Company_Article_Status_Expires");
+                e.HasIndex(x => new { x.PaymentOrderId, x.Status });
+                e.HasIndex(x => x.ArticleDetailId).IsUnique()
+                    .HasFilter("\"Status\" = 'Active' AND \"ArticleDetailId\" IS NOT NULL")
+                    .HasDatabaseName("IX_InventoryReservations_Active_ArticleDetail");
+                e.HasOne<PaymentOrder>().WithMany()
+                    .HasForeignKey(x => x.PaymentOrderId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Article>().WithMany()
+                    .HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<ArticleDetails>().WithMany()
+                    .HasForeignKey(x => x.ArticleDetailId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Company>().WithMany()
+                    .HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+                e.ToTable(t =>
+                {
+                    t.HasCheckConstraint("CK_InventoryReservations_Quantity_Positive", "\"Quantity\" > 0");
+                    t.HasCheckConstraint("CK_InventoryReservations_Status_Valid", "\"Status\" IN ('Active', 'Consumed', 'Released')");
+                });
             });
 
         }
