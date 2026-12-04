@@ -190,8 +190,9 @@ public sealed class PaymentCredentialSecurityTests
         await using var db = await CreateDatabaseAsync();
         var service = new CompanyPaymentAccountService(db, CreateProtector());
 
-        var invalidJson = await service.SaveIzipayAccountAsync(1,
-            CreateRequest() with { CredentialsJson = "[\"not-an-object\"]" });
+        var invalidRequest = CreateRequest();
+        invalidRequest.CredentialsJson = "[\"not-an-object\"]";
+        var invalidJson = await service.SaveIzipayAccountAsync(1, invalidRequest);
         var noKeyService = new CompanyPaymentAccountService(db,
             new PaymentCredentialProtector(CreateConfiguration(new Dictionary<string, string?>())));
         var missingKey = await noKeyService.SaveIzipayAccountAsync(1, CreateRequest());
