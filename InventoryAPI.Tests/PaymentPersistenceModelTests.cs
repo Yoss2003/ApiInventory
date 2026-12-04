@@ -43,7 +43,7 @@ public sealed class PaymentPersistenceModelTests
         Assert.True(idempotency.IsUnique);
         Assert.True(publicId.IsUnique);
         Assert.Equal("jsonb", entity.FindProperty(nameof(PaymentOrder.SaleSnapshotJson))?.GetColumnType());
-        Assert.Equal(0, entity.FindProperty(nameof(PaymentOrder.Version))?.GetDefaultValue());
+        Assert.Equal((int?)0, entity.FindProperty(nameof(PaymentOrder.Version))?.GetDefaultValue() as int?);
     }
 
     [Fact]
