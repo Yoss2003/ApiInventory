@@ -12,7 +12,8 @@ namespace InventoryAPI.Models
         Plin,
         Bim,
         Transferencia,
-        Cuotas
+        Cuotas,
+        IzipayQr
     }
 
     public class Sale

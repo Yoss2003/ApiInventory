@@ -4,7 +4,11 @@ using InventoryAPI.Models.DTO;
 using InventoryAPI.Repositories;
 using InventoryAPI.Repositories.IRepositories;
 using InventoryAPI.Services.IServices;
+using InventoryAPI.Models.Payments;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
 namespace InventoryAPI.Services;
 
@@ -429,6 +433,316 @@ public class SaleService(
         return (new QuickSalePricing(customer, benefit, typeDiscount, customerName, unitPrice, total, discount), null);
     }
 
+    private static readonly JsonSerializerOptions PaymentSnapshotJsonOptions =
+        new(JsonSerializerDefaults.Web);
+
+    private const int PaymentReservationWindowMinutes = 10;
+
+    private sealed record PaymentOrderRequestFingerprint(
+        int ArticleId,
+        decimal Quantity,
+        decimal UnitPrice,
+        string? CustomerName,
+        string? Notes,
+        int? CustomerId,
+        int? CustomerBenefitId,
+        int[] DetailIds);
+
+    private static string ComputePaymentOrderRequestFingerprint(CreateQrPaymentOrderRequest request)
+    {
+        var normalized = new PaymentOrderRequestFingerprint(
+            request.ArticleId,
+            request.Quantity,
+            request.UnitPrice,
+            string.IsNullOrWhiteSpace(request.CustomerName) ? null : request.CustomerName.Trim(),
+            string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(),
+            request.CustomerId,
+            request.CustomerBenefitId,
+            (request.DetailIds ?? []).OrderBy(x => x).ToArray());
+
+        var json = JsonSerializer.Serialize(normalized, PaymentSnapshotJsonOptions);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
+    }
+
+    private static bool IsMatchingPaymentOrderRequest(
+        PaymentOrder order,
+        CreateQrPaymentOrderRequest request,
+        int userId,
+        string fingerprint)
+    {
+        if (order.CreatedByUserId != userId) return false;
+
+        try
+        {
+            var snapshot = JsonSerializer.Deserialize<PaymentOrderSaleSnapshot>(
+                order.SaleSnapshotJson, PaymentSnapshotJsonOptions);
+            return snapshot is not null &&
+                snapshot.RequestFingerprint.Equals(fingerprint, StringComparison.Ordinal);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static PaymentOrderCreateResponse ToPaymentOrderCreateResponse(
+        PaymentOrder order, bool reused, int itemCount) =>
+        new(order.PublicId, order.Amount, order.Currency, order.Status,
+            order.CreatedAtUtc, order.ExpiresAtUtc, itemCount, reused);
+
+    public async Task<ServiceResult> CreateQrPaymentOrderAsync(
+        CreateQrPaymentOrderRequest request,
+        int companyId,
+        int userId,
+        bool isDeveloper)
+    {
+        if (request is null || companyId <= 0 || userId <= 0)
+            return ServiceResult.BadRequest("La solicitud, empresa y usuario son obligatorios.");
+        if (request.OperationKey == Guid.Empty || request.ArticleId <= 0 ||
+            request.Quantity <= 0 || request.UnitPrice < 0)
+            return ServiceResult.BadRequest("Artículo, cantidad, precio y clave de operación válidos son obligatorios.");
+        if (request.CustomerName?.Length > 255 || request.Notes?.Length > 500)
+            return ServiceResult.BadRequest("Los datos del cliente o las observaciones superan la longitud permitida.");
+
+        var detailIds = request.DetailIds ?? [];
+        if (detailIds.Any(id => id <= 0) || detailIds.Distinct().Count() != detailIds.Count)
+            return ServiceResult.BadRequest("Las series seleccionadas deben ser válidas y no repetirse.");
+
+        var fingerprint = ComputePaymentOrderRequestFingerprint(request);
+        var existingOrder = await db.PaymentOrders.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.IdempotencyKey == request.OperationKey);
+        if (existingOrder is not null)
+        {
+            if (!IsMatchingPaymentOrderRequest(existingOrder, request, userId, fingerprint))
+                return ServiceResult.Conflict("La clave de operación ya fue utilizada con otra solicitud o por otro usuario.");
+
+            var existingItemCount = await db.PaymentOrderItems.CountAsync(x =>
+                x.PaymentOrderId == existingOrder.Id && x.CompanyId == companyId);
+            return ServiceResult.Ok(ToPaymentOrderCreateResponse(existingOrder, true, existingItemCount));
+        }
+
+        if (await db.SaleOperations.AnyAsync(x => x.OperationKey == request.OperationKey))
+            return ServiceResult.Conflict("La clave de operación ya fue utilizada para registrar una venta.");
+
+        var activeAccounts = await db.CompanyPaymentAccounts.AsNoTracking()
+            .Where(x => x.CompanyId == companyId &&
+                x.ProviderCode == PaymentProviderCodes.Izipay &&
+                x.Status == CompanyPaymentAccountStatus.Active)
+            .ToListAsync();
+        if (activeAccounts.Count == 0)
+            return ServiceResult.Conflict("La empresa todavía no tiene una afiliación Izipay activa.");
+        if (activeAccounts.Count > 1)
+            return ServiceResult.Conflict("Hay más de una afiliación Izipay activa. Debe quedar seleccionada una sola cuenta para iniciar cobros.");
+        if (string.IsNullOrWhiteSpace(activeAccounts[0].MerchantCode) ||
+            string.IsNullOrWhiteSpace(activeAccounts[0].ProtectedCredentials))
+            return ServiceResult.Conflict("La afiliación Izipay activa está incompleta y no puede utilizarse.");
+
+        var pricingRequest = new QuickSaleRequest(
+            request.ArticleId,
+            request.Quantity,
+            request.UnitPrice,
+            request.CustomerName,
+            "IzipayQr",
+            request.Notes,
+            request.OperationKey,
+            detailIds,
+            null,
+            null,
+            null,
+            null,
+            null,
+            request.CustomerId,
+            request.CustomerBenefitId);
+
+        var (pricing, pricingError) = await PrepareQuickSalePricingAsync(
+            pricingRequest, companyId, userId, PaymentType.IzipayQr);
+        if (pricing is null)
+            return ServiceResult.BadRequest(pricingError ?? "No se pudo calcular el importe del cobro.");
+        if (pricing.Total <= 0m)
+            return ServiceResult.BadRequest("El importe final del cobro QR debe ser mayor a cero.");
+
+        var article = await db.Articles.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == request.ArticleId && x.CompanyId == companyId && x.IsActive);
+        if (article is null)
+            return ServiceResult.NotFound("El artículo no existe o está inactivo.");
+
+        if (article.Tracking == TrackingMode.Serialized)
+        {
+            if (request.Quantity != decimal.Truncate(request.Quantity) ||
+                detailIds.Count != (int)request.Quantity)
+                return ServiceResult.BadRequest("Selecciona una serie distinta por cada unidad serializada.");
+        }
+        else if (detailIds.Count > 0)
+        {
+            return ServiceResult.BadRequest("La selección de series solo aplica a artículos serializados.");
+        }
+
+        var benefitName = (string?)null;
+        var benefitType = (string?)null;
+        var benefitDescription = (string?)null;
+        decimal? benefitValue = null;
+        if (pricing.Benefit is not null || pricing.TypeDiscount is not null)
+        {
+            benefitName = pricing.TypeDiscount is not null
+                ? $"Descuento automático · {CustomerTypeCatalog.Labels[pricing.TypeDiscount.CustomerType]}"
+                : pricing.Benefit!.Name;
+            benefitType = pricing.Benefit?.BenefitType ?? CustomerBenefitTypes.PercentageDiscount;
+            benefitValue = pricing.Benefit?.Value ?? pricing.TypeDiscount?.DiscountPercentage;
+            benefitDescription = pricing.Benefit?.Description ??
+                (pricing.TypeDiscount is not null
+                    ? $"Descuento automático configurado para clientes {CustomerTypeCatalog.Labels[pricing.TypeDiscount.CustomerType]}."
+                    : null);
+        }
+
+        var saleSnapshot = new PaymentOrderSaleSnapshot(
+            userId,
+            companyId,
+            request.OperationKey,
+            article.Id,
+            request.Quantity,
+            request.UnitPrice,
+            pricing.UnitPrice,
+            pricing.Total,
+            pricing.CustomerName,
+            pricing.Customer?.Id,
+            string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(),
+            pricing.Benefit?.Id,
+            benefitName,
+            benefitType,
+            benefitDescription,
+            benefitValue,
+            pricing.DiscountAmount,
+            detailIds.OrderBy(x => x).ToArray(),
+            fingerprint);
+
+        var now = DateTime.UtcNow;
+        var expiresAtUtc = now.AddMinutes(PaymentReservationWindowMinutes);
+        var order = new PaymentOrder
+        {
+            PublicId = Guid.NewGuid(),
+            CompanyId = companyId,
+            CreatedByUserId = userId,
+            IdempotencyKey = request.OperationKey,
+            Amount = pricing.Total,
+            Currency = "PEN",
+            Status = PaymentOrderStatus.Created,
+            CustomerId = pricing.Customer?.Id,
+            CustomerName = pricing.CustomerName,
+            Notes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(),
+            SaleSnapshotJson = JsonSerializer.Serialize(saleSnapshot, PaymentSnapshotJsonOptions),
+            CreatedAtUtc = now
+        };
+
+        try
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            db.PaymentOrders.Add(order);
+            await db.SaveChangesAsync();
+
+            db.PaymentOrderItems.Add(new PaymentOrderItem
+            {
+                PaymentOrderId = order.Id,
+                CompanyId = companyId,
+                ArticleId = article.Id,
+                Quantity = request.Quantity,
+                UnitPrice = pricing.UnitPrice,
+                LineTotal = pricing.Total,
+                TrackingModeSnapshot = article.Tracking.ToString(),
+                ArticleNameSnapshot = article.Name,
+                ArticleCodeSnapshot = article.Code
+            });
+            await db.SaveChangesAsync();
+
+            var serializedUnits = article.Tracking == TrackingMode.Serialized
+                ? new[] { new SerializedReservationSelection(article.Id, detailIds) }
+                : [];
+            var reservation = await inventoryReservations.ReserveAsync(
+                order.Id,
+                companyId,
+                userId,
+                isDeveloper,
+                expiresAtUtc,
+                serializedUnits);
+
+            if (reservation.Status != ServiceStatus.Created)
+                return reservation;
+
+            await transaction.CommitAsync();
+
+            return ServiceResult.Created(ToPaymentOrderCreateResponse(
+                order, false, 1));
+        }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+            var concurrentOrder = await db.PaymentOrders.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.IdempotencyKey == request.OperationKey);
+            if (concurrentOrder is not null &&
+                IsMatchingPaymentOrderRequest(concurrentOrder, request, userId, fingerprint))
+            {
+                var count = await db.PaymentOrderItems.CountAsync(x =>
+                    x.PaymentOrderId == concurrentOrder.Id && x.CompanyId == companyId);
+                return ServiceResult.Ok(ToPaymentOrderCreateResponse(concurrentOrder, true, count));
+            }
+
+            return ServiceResult.Conflict("No se pudo crear el checkout. Verifica el estado de la operación antes de reintentar.");
+        }
+    }
+
+    public async Task<ServiceResult> GetPaymentOrderAsync(
+        Guid publicId, int companyId, int userId, bool isDeveloper)
+    {
+        if (publicId == Guid.Empty || companyId <= 0 || userId <= 0)
+            return ServiceResult.BadRequest("La referencia de la orden no es válida.");
+
+        var order = await db.PaymentOrders.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.PublicId == publicId && x.CompanyId == companyId);
+        if (order is null) return ServiceResult.NotFound();
+        if (!isDeveloper && order.CreatedByUserId != userId)
+            return ServiceResult.Forbid();
+
+        var items = await db.PaymentOrderItems.AsNoTracking()
+            .Where(x => x.PaymentOrderId == order.Id && x.CompanyId == companyId)
+            .OrderBy(x => x.Id)
+            .Select(x => new PaymentOrderReadItem(
+                x.ArticleId,
+                x.ArticleNameSnapshot,
+                x.ArticleCodeSnapshot,
+                x.Quantity,
+                x.UnitPrice,
+                x.LineTotal,
+                x.TrackingModeSnapshot))
+            .ToListAsync();
+
+        return ServiceResult.Ok(new PaymentOrderReadResponse(
+            order.PublicId, order.Amount, order.Currency, order.Status,
+            order.CreatedAtUtc, order.ExpiresAtUtc, order.PaidAtUtc, order.CancelledAtUtc, items));
+    }
+
+    public async Task<ServiceResult> CancelPaymentOrderAsync(
+        Guid publicId, int companyId, int userId, bool isDeveloper)
+    {
+        if (publicId == Guid.Empty || companyId <= 0 || userId <= 0)
+            return ServiceResult.BadRequest("La referencia de la orden no es válida.");
+
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var order = await db.PaymentOrders.FirstOrDefaultAsync(x =>
+            x.PublicId == publicId && x.CompanyId == companyId);
+        if (order is null) return ServiceResult.NotFound();
+        order = await locks.LockPaymentOrderAsync(order.Id, companyId);
+        if (order is null) return ServiceResult.NotFound();
+        if (!isDeveloper && order.CreatedByUserId != userId)
+            return ServiceResult.Forbid();
+
+        var result = await inventoryReservations.ReleaseAsync(
+            order.Id, companyId, PaymentOrderStatus.Cancelled);
+        if (result.Status != ServiceStatus.Ok)
+            return result;
+
+        await transaction.CommitAsync();
+        return result;
+    }
+
     public async Task<ServiceResult> QuickSaleAsync(QuickSaleRequest request, int companyId, int userId, bool isDeveloper)
     {
         if (request.OperationKey == Guid.Empty || request.ArticleId <= 0 || request.Quantity <= 0 || request.UnitPrice < 0)
@@ -735,6 +1049,9 @@ public class SaleService(
 
     public async Task<(bool Success, string Message)> ProcessSaleAsync(Sale sale)
     {
+        if (sale.PaymentType == PaymentType.IzipayQr)
+            return (false, "Los cobros Izipay deben confirmarse mediante una orden de pago validada por el proveedor.");
+
         if (sale.SaleDetails == null || sale.SaleDetails.Count == 0 || sale.CompanyId <= 0 || sale.UserId <= 0)
             return (false, "Venta sin usuario, empresa o artículos.");
         if (sale.SaleDetails.Any(d => d.ArticleId <= 0 || d.Quantity <= 0 || d.UnitPrice < 0))

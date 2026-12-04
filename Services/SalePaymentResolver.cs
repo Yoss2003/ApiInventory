@@ -15,7 +15,12 @@ public static class SalePaymentResolver
                 error = "Selecciona Billetera digital antes de indicar Yape, Plin o Bim.";
                 return false;
             }
-            if (Enum.IsDefined(fallback)) return true;
+            if (Enum.IsDefined(fallback) && fallback != PaymentType.IzipayQr) return true;
+            if (fallback == PaymentType.IzipayQr)
+            {
+                error = "Los cobros QR de Izipay solo pueden confirmarse mediante el flujo de órdenes de pago.";
+                return false;
+            }
             error = "Método de pago desconocido.";
             return false;
         }
@@ -49,6 +54,12 @@ public static class SalePaymentResolver
 
         if (Enum.TryParse<PaymentType>(group, true, out var value) && Enum.IsDefined(value))
         {
+            if (value == PaymentType.IzipayQr)
+            {
+                error = "Los cobros QR de Izipay solo pueden confirmarse mediante el flujo de órdenes de pago.";
+                return false;
+            }
+
             payment = value;
             return true;
         }

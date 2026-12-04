@@ -1,4 +1,5 @@
 ﻿using InventoryAPI.Models;
+using InventoryAPI.Models.Payments;
 using InventoryAPI.Repositories.IRepositories;
 
 namespace InventoryAPI.Services.IServices;
@@ -42,5 +43,8 @@ public interface ISaleService : IWorkContainer<Sale>
     Task<ServiceResult> PaySaleInstallmentAsync(int id, int installmentId, InstallmentReceiptRequest request, int companyId, int userId, bool isDeveloper);
     Task<ServiceResult> QuickSaleAsync(QuickSaleRequest request, int companyId, int userId, bool isDeveloper);
     Task<ServiceResult> CancelSaleAsync(int id, CancelSaleRequest request, int companyId, int userId, bool isDeveloper);
+    Task<ServiceResult> CreateQrPaymentOrderAsync(CreateQrPaymentOrderRequest request, int companyId, int userId, bool isDeveloper);
+    Task<ServiceResult> GetPaymentOrderAsync(Guid publicId, int companyId, int userId, bool isDeveloper);
+    Task<ServiceResult> CancelPaymentOrderAsync(Guid publicId, int companyId, int userId, bool isDeveloper);
     Task<(bool Success, string Message)> ProcessSaleAsync(Sale nuevaVenta);
 }
