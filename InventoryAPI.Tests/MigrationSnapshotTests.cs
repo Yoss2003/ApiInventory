@@ -29,9 +29,10 @@ public sealed class MigrationSnapshotTests
 
         Assert.NotNull(snapshotModel);
 
+        var currentDesignModel = context.GetService<IDesignTimeModel>().Model;
         var differences = modelDiffer.GetDifferences(
             snapshotModel.GetRelationalModel(),
-            context.Model.GetRelationalModel());
+            currentDesignModel.GetRelationalModel());
 
         var description = differences.Select(operation =>
         {
