@@ -5,6 +5,7 @@ using InventoryAPI.Repositories.IRepositories;
 using InventoryAPI.Services;
 using InventoryAPI.Services.IServices;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace InventoryAPI.Tests;
 
@@ -131,10 +132,120 @@ public sealed class InventoryReservationServiceTests
         Assert.Null((await db.PaymentOrders.SingleAsync()).SaleId);
     }
 
+    [Fact]
+    public async Task Available_serialized_units_exclude_units_reserved_by_pending_orders()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db, quantity: 1m, stock: 2m, serialized: true);
+        db.Set<ArticleDetails>().AddRange(
+            new ArticleDetails
+            {
+                Id = 700,
+                ArticleId = 100,
+                SerialNumber = "SER-700",
+                IsActive = true,
+                RegistrationDate = DateTime.UtcNow
+            },
+            new ArticleDetails
+            {
+                Id = 701,
+                ArticleId = 100,
+                SerialNumber = "SER-701",
+                IsActive = true,
+                RegistrationDate = DateTime.UtcNow
+            });
+        await db.SaveChangesAsync();
+
+        var reserve = await reservations.ReserveAsync(
+            300, 1, 10, false, DateTime.UtcNow.AddMinutes(10),
+            [new SerializedReservationSelection(100, [700])]);
+        Assert.Equal(ServiceStatus.Created, reserve.Status);
+
+        var serialUnits = new SerialUnitService(
+            db, new TestPessimisticLocks(db), new TestInventoryScope(db), reservations);
+        var result = await serialUnits.GetAvailableUnitsAsync(100, 1, 10, false);
+
+        Assert.Equal(ServiceStatus.Ok, result.Status);
+        var units = Assert.IsAssignableFrom<System.Collections.IEnumerable>(result.Payload);
+        var ids = units.Cast<object>()
+            .Select(unit => (int)unit.GetType().GetProperty("Id")!.GetValue(unit)!)
+            .ToArray();
+        Assert.Equal([701], ids);
+    }
+
+    [Fact]
+    public async Task Reserved_serial_unit_cannot_be_decommissioned()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db, quantity: 1m, stock: 1m, serialized: true);
+        db.Set<ArticleDetails>().Add(new ArticleDetails
+        {
+            Id = 700,
+            ArticleId = 100,
+            SerialNumber = "SER-700",
+            IsActive = true,
+            RegistrationDate = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+        await reservations.ReserveAsync(
+            300, 1, 10, false, DateTime.UtcNow.AddMinutes(10),
+            [new SerializedReservationSelection(100, [700])]);
+
+        var serialUnits = new SerialUnitService(
+            db, new TestPessimisticLocks(db), new TestInventoryScope(db), reservations);
+        var result = await serialUnits.DecommissionUnitAsync(
+            100,
+            new DecommissionUnitRequest(700, "Unidad dañada"),
+            1, 10, false, null, "operator");
+
+        Assert.Equal(ServiceStatus.Conflict, result.Status);
+        Assert.True((await db.Set<ArticleDetails>().SingleAsync()).IsActive);
+        Assert.Equal(1m, (await db.Articles.SingleAsync()).Stock);
+    }
+
+    [Fact]
+    public async Task Reserved_serial_unit_cannot_be_edited_or_deleted()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db, quantity: 1m, stock: 1m, serialized: true);
+        db.Set<ArticleDetails>().Add(new ArticleDetails
+        {
+            Id = 700,
+            ArticleId = 100,
+            SerialNumber = "SER-700",
+            IsActive = true,
+            RegistrationDate = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+        await reservations.ReserveAsync(
+            300, 1, 10, false, DateTime.UtcNow.AddMinutes(10),
+            [new SerializedReservationSelection(100, [700])]);
+
+        var articles = new ArticleService(
+            new InventoryAPI.Repositories.WorkFlow(db),
+            db,
+            new TestPessimisticLocks(db),
+            new TestInventoryScope(db),
+            reservations);
+
+        var updated = await articles.UpdateDetailAsync(new ArticleDetails
+        {
+            Id = 700, ArticleId = 100, SerialNumber = "SER-700-UPDATED"
+        });
+        var deleted = await articles.DeleteDetailAsync(700);
+
+        Assert.False(updated);
+        Assert.False(deleted);
+        Assert.Equal("SER-700", (await db.Set<ArticleDetails>().SingleAsync()).SerialNumber);
+        Assert.True((await db.Set<ArticleDetails>().SingleAsync()).IsActive);
+        Assert.Equal(1m, (await db.Articles.SingleAsync()).Stock);
+    }
+
     private static AppDbContext CreateDatabase()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning))
             .Options;
         var db = new AppDbContext(options);
         db.Companies.Add(new Company { Id = 1, BusinessName = "Test", Ruc = "20100000001" });
