@@ -159,11 +159,17 @@ public sealed class CompanyPaymentAccountService(
     }
 
     private Task<bool> HasUnresolvedAttemptsAsync(int companyPaymentAccountId) =>
-        db.PaymentAttempts.AsNoTracking().AnyAsync(x =>
-            x.CompanyPaymentAccountId == companyPaymentAccountId &&
-            x.Status != PaymentAttemptStatus.Rejected &&
-            x.Status != PaymentAttemptStatus.Expired &&
-            x.Status != PaymentAttemptStatus.Cancelled);
+        db.PaymentAttempts.AsNoTracking().AnyAsync(attempt =>
+            attempt.CompanyPaymentAccountId == companyPaymentAccountId &&
+            attempt.Status != PaymentAttemptStatus.Rejected &&
+            attempt.Status != PaymentAttemptStatus.Expired &&
+            attempt.Status != PaymentAttemptStatus.Cancelled &&
+            (attempt.Status != PaymentAttemptStatus.Approved ||
+             !db.PaymentOrders.AsNoTracking().Any(order =>
+                 order.Id == attempt.PaymentOrderId &&
+                 order.CompanyId == attempt.CompanyId &&
+                 order.SaleId.HasValue &&
+                 order.PaidAtUtc.HasValue)));
 
     private static bool TryValidateCredentialsJson(string? value, out string normalized)
     {
