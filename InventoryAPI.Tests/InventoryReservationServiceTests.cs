@@ -552,7 +552,8 @@ public sealed class InventoryReservationServiceTests
             Task.FromResult<SaleInstallment?>(null);
         public Task<AccountReceivable?> LockAccountReceivableAsync(int installmentId, int companyId) =>
             Task.FromResult<AccountReceivable?>(null);
-        public Task<Movement?> LockMovementAsync(int movementId, int companyId) => Task.FromResult<Movement?>(null);
+        public Task<Movement?> LockMovementAsync(int movementId, int companyId) =>
+            db.Movements.SingleOrDefaultAsync(x => x.Id == movementId && x.CompanyId == companyId);
         public Task<ArticleAssignment?> LockAssignmentAsync(int assignmentId, int companyId) =>
             Task.FromResult<ArticleAssignment?>(null);
         public Task<PasswordRecoveryRequest?> LockPasswordRecoveryByHashAsync(string tokenHash) =>
