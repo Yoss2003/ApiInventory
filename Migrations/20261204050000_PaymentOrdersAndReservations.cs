@@ -1,14 +1,9 @@
-using InventoryAPI.Data;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
-using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 #nullable disable
 
 namespace InventoryAPI.Migrations;
 
-[DbContext(typeof(AppDbContext))]
-[Migration("20261204050000_PaymentOrdersAndReservations")]
 public partial class PaymentOrdersAndReservations : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
