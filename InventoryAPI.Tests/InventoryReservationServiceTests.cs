@@ -60,7 +60,8 @@ public sealed class InventoryReservationServiceTests
     [Fact]
     public async Task ReserveAsync_reserves_the_selected_serialized_unit()
     {
-        await using var db = CreateDatabase(serialized: true, quantity: 1m, stock: 1m);
+        await using var db = CreateDatabase();
+        var service = CreateService(db, quantity: 1m, stock: 1m, serialized: true);
         db.Set<ArticleDetails>().Add(new ArticleDetails
         {
             Id = 700,
@@ -70,7 +71,6 @@ public sealed class InventoryReservationServiceTests
             RegistrationDate = DateTime.UtcNow
         });
         await db.SaveChangesAsync();
-        var service = CreateService(db);
 
         var result = await service.ReserveAsync(
             300, 1, 10, false, DateTime.UtcNow.AddMinutes(10),
