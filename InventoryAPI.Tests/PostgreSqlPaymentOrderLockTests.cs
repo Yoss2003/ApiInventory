@@ -11,7 +11,7 @@ public sealed class RequiresPostgresFactAttribute : FactAttribute
     public RequiresPostgresFactAttribute()
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OMNISTOCK_TEST_POSTGRES")))
-            Skip = "Configura OMNISTOCK_TEST_POSTGRES para ejecutar la prueba de bloqueo PostgreSQL.";
+            Skip = "Configura OMNISTOCK_TEST_POSTGRES para ejecutar las pruebas de integración PostgreSQL.";
     }
 }
 

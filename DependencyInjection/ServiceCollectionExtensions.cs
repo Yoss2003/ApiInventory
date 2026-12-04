@@ -35,6 +35,7 @@ public static class ServiceCollectionExtensions
     {
         services.AddHostedService<ApprovalCleanupService>();
         services.AddHostedService<ImportBatchCleanupService>();
+        services.AddHostedService<PaymentOrderExpirationService>();
         services.AddHttpClient();
         services.AddSingleton<ExcelWorkbookBuilder>();
 
@@ -88,6 +89,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IFcmNotificationService, FcmNotificationService>();
         services.AddScoped<IInventoryScopeService, InventoryScopeService>();
         services.AddScoped<IInventoryReservationService, InventoryReservationService>();
+        services.AddScoped<PaymentOrderExpirationProcessor>();
         services.AddSingleton<IPaymentCredentialProtector, PaymentCredentialProtector>();
         services.AddScoped<ICompanyPaymentAccountService, CompanyPaymentAccountService>();
         services.AddScoped<IPaymentAttemptService, PaymentAttemptService>();
