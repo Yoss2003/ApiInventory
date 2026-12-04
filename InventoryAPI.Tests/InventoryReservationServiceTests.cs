@@ -101,6 +101,24 @@ public sealed class InventoryReservationServiceTests
     }
 
     [Fact]
+    public async Task ReleaseAsync_cancels_a_created_attempt_that_was_never_submitted()
+    {
+        await using var db = CreateDatabase();
+        var service = CreateService(db);
+        await service.ReserveAsync(300, 1, 10, false, DateTime.UtcNow.AddMinutes(10));
+        AddAttempt(db, PaymentAttemptStatus.Created);
+
+        var result = await service.ReleaseAsync(300, 1, PaymentOrderStatus.Cancelled);
+
+        Assert.Equal(ServiceStatus.Ok, result.Status);
+        var attempt = await db.PaymentAttempts.SingleAsync();
+        Assert.Equal(PaymentAttemptStatus.Cancelled, attempt.Status);
+        Assert.NotNull(attempt.CompletedAtUtc);
+        Assert.Equal(InventoryReservationStatus.Released, (await db.InventoryReservations.SingleAsync()).Status);
+        Assert.Equal(PaymentOrderStatus.Cancelled, (await db.PaymentOrders.SingleAsync()).Status);
+    }
+
+    [Fact]
     public async Task ReleaseAsync_releases_after_a_definitive_rejection_and_is_idempotent()
     {
         await using var db = CreateDatabase();
