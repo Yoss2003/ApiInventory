@@ -95,6 +95,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IPaymentAttemptService, PaymentAttemptService>();
         services.AddScoped<IPaymentAttemptDispatchService, PaymentAttemptDispatchService>();
         services.AddScoped<IPaymentOrderSettlementService, PaymentOrderSettlementService>();
+        services.AddSingleton<IPaymentProviderAdapterRegistry, PaymentProviderAdapterRegistry>();
         services.AddScoped<ISmtpTransport, SystemNetSmtpTransport>();
         services.AddScoped<IEmailSender, SmtpEmailSender>();
         services.AddScoped<IManagedUserRegistration, ManagedUserRegistration>();
