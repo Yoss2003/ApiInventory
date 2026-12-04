@@ -165,6 +165,7 @@ public sealed class InventoryReservationServiceTests
                 CompanyId = 1,
                 InventoryId = 20,
                 CategoryId = 1,
+                BrandId = 1,
                 Code = "ART-100",
                 Name = "Test article",
                 Model = "Model",
