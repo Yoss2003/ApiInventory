@@ -2540,7 +2540,7 @@ namespace InventoryAPI.Migrations
                         .HasColumnType("character varying(24)");
 
                     b.Property<decimal>("UnitPrice")
-                        .HasPrecision(18, 2);
+                        .HasPrecision(18, 6);
 
                     b.HasKey("Id");
 
