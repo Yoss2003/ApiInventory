@@ -104,7 +104,7 @@ public partial class PaymentOrdersAndReservations : Migration
                 CompanyId = table.Column<int>(type: "integer", nullable: false),
                 ArticleId = table.Column<int>(type: "integer", nullable: false),
                 Quantity = table.Column<decimal>(type: "numeric(18,2)", nullable: false),
-                UnitPrice = table.Column<decimal>(type: "numeric(18,2)", nullable: false),
+                UnitPrice = table.Column<decimal>(type: "numeric(18,6)", nullable: false),
                 LineTotal = table.Column<decimal>(type: "numeric(18,2)", nullable: false),
                 TrackingModeSnapshot = table.Column<string>(type: "character varying(24)", maxLength: 24, nullable: false),
                 ArticleNameSnapshot = table.Column<string>(type: "character varying(250)", maxLength: 250, nullable: true),
