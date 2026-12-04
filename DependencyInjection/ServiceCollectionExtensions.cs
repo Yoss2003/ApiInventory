@@ -87,6 +87,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IEmployeePermissionService, EmployeePermissionService>();
         services.AddScoped<IFcmNotificationService, FcmNotificationService>();
         services.AddScoped<IInventoryScopeService, InventoryScopeService>();
+        services.AddScoped<IInventoryReservationService, InventoryReservationService>();
         services.AddScoped<ISmtpTransport, SystemNetSmtpTransport>();
         services.AddScoped<IEmailSender, SmtpEmailSender>();
         services.AddScoped<IManagedUserRegistration, ManagedUserRegistration>();

@@ -267,7 +267,7 @@ namespace InventoryAPI.Data
             modelBuilder.Entity<PaymentOrder>(e =>
             {
                 e.Property(x => x.Amount).HasPrecision(18, 2);
-                e.Property(x => x.Version).HasDefaultValue(0);
+                e.Property(x => x.Version).HasDefaultValue(0).IsConcurrencyToken();
                 e.Property(x => x.Currency).HasMaxLength(3).IsRequired();
                 e.Property(x => x.Status).HasMaxLength(32).IsRequired();
                 e.Property(x => x.CustomerName).HasMaxLength(255);

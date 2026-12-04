@@ -2471,6 +2471,7 @@ namespace InventoryAPI.Migrations
                         .HasColumnType("character varying(32)");
 
                     b.Property<int>("Version")
+                        .IsConcurrencyToken()
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
                         .HasDefaultValue(0);
