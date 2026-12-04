@@ -1050,6 +1050,9 @@ public class SaleService(
 
     public async Task<(bool Success, string Message)> ProcessSaleAsync(Sale sale)
     {
+        if (sale.PaymentType == PaymentType.IzipayQr)
+            return (false, "Los cobros Izipay deben confirmarse mediante una orden de pago validada por el proveedor.");
+
         if (sale.SaleDetails == null || sale.SaleDetails.Count == 0 || sale.CompanyId <= 0 || sale.UserId <= 0)
             return (false, "Venta sin usuario, empresa o artículos.");
         if (sale.SaleDetails.Any(d => d.ArticleId <= 0 || d.Quantity <= 0 || d.UnitPrice < 0))
