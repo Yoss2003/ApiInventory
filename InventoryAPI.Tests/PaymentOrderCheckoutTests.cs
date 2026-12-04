@@ -78,7 +78,7 @@ public sealed class PaymentOrderCheckoutTests
     }
 
     [Fact]
-    public async Task CreateQrOrder_requires_one_active_company_Izipay_account()
+    public async Task CreateQrOrder_requires_at_least_one_active_company_Izipay_account()
     {
         await using var db = await CreateDatabaseAsync(activePaymentAccount: false);
         var sales = CreateSaleService(db);
@@ -88,6 +88,34 @@ public sealed class PaymentOrderCheckoutTests
         Assert.Equal(ServiceStatus.Conflict, result.Status);
         Assert.Empty(await db.PaymentOrders.ToListAsync());
         Assert.Empty(await db.InventoryReservations.ToListAsync());
+    }
+
+    [Fact]
+    public async Task CreateQrOrder_supports_active_sandbox_and_production_accounts_together()
+    {
+        await using var db = await CreateDatabaseAsync();
+        db.CompanyPaymentAccounts.Add(new CompanyPaymentAccount
+        {
+            Id = 501,
+            CompanyId = 1,
+            ProviderCode = PaymentProviderCodes.Izipay,
+            Environment = PaymentProviderEnvironment.Production,
+            MerchantCode = "PRODUCTION-MERCHANT",
+            ProtectedCredentials = "test-protected-production-credentials",
+            Status = CompanyPaymentAccountStatus.Active
+        });
+        await db.SaveChangesAsync();
+
+        var sales = CreateSaleService(db);
+        var result = await sales.CreateQrPaymentOrderAsync(CreateRequest(), 1, 10, false);
+
+        Assert.Equal(ServiceStatus.Created, result.Status);
+        Assert.Equal(2, await db.CompanyPaymentAccounts.CountAsync(x =>
+            x.CompanyId == 1 &&
+            x.ProviderCode == PaymentProviderCodes.Izipay &&
+            x.Status == CompanyPaymentAccountStatus.Active));
+        Assert.Single(await db.PaymentOrders.ToListAsync());
+        Assert.Single(await db.InventoryReservations.ToListAsync());
     }
 
     [Fact]
