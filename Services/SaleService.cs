@@ -586,8 +586,7 @@ public class SaleService(
             benefitName = pricing.TypeDiscount is not null
                 ? $"Descuento automático · {CustomerTypeCatalog.Labels[pricing.TypeDiscount.CustomerType]}"
                 : pricing.Benefit!.Name;
-            benefitType = pricing.Benefit?.BenefitType ??
-                pricing.TypeDiscount?.BenefitType ?? CustomerBenefitTypes.PercentageDiscount;
+            benefitType = pricing.Benefit?.BenefitType ?? CustomerBenefitTypes.PercentageDiscount;
             benefitValue = pricing.Benefit?.Value ?? pricing.TypeDiscount?.DiscountPercentage;
             benefitDescription = pricing.Benefit?.Description ??
                 (pricing.TypeDiscount is not null
