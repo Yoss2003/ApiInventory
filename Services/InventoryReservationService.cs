@@ -202,19 +202,25 @@ public sealed class InventoryReservationService(
         if (order.Status is PaymentOrderStatus.Failed or PaymentOrderStatus.Expired or PaymentOrderStatus.Cancelled)
             return ServiceResult.Conflict("La orden ya alcanzó un estado terminal y no puede cambiarse a otro estado.");
 
-        var attempts = await db.PaymentAttempts.AsNoTracking()
+        var attempts = await db.PaymentAttempts
             .Where(x => x.PaymentOrderId == paymentOrderId && x.CompanyId == companyId)
-            .Select(x => x.Status)
             .ToListAsync(cancellationToken);
 
-        var safeTerminalAttemptStatuses = new[]
+        var hasUnreconciledAttempt = attempts.Any(attempt =>
+            attempt.Status != PaymentAttemptStatus.Created &&
+            attempt.Status is not (PaymentAttemptStatus.Rejected or PaymentAttemptStatus.Expired or
+                PaymentAttemptStatus.Cancelled));
+        if (hasUnreconciledAttempt)
+            return ServiceResult.Conflict("No se puede liberar inventario mientras exista un intento enviado, aprobado o de resultado desconocido.");
+
+        // Created garantiza que todavía no se ha enviado una solicitud al proveedor.
+        // Por eso sí puede cerrarse de forma segura al cancelar o expirar la orden.
+        var cancellationTime = DateTime.UtcNow;
+        foreach (var attempt in attempts.Where(x => x.Status == PaymentAttemptStatus.Created))
         {
-            PaymentAttemptStatus.Rejected,
-            PaymentAttemptStatus.Expired,
-            PaymentAttemptStatus.Cancelled
-        };
-        if (attempts.Any(status => !safeTerminalAttemptStatuses.Contains(status, StringComparer.Ordinal)))
-            return ServiceResult.Conflict("No se puede liberar inventario mientras exista un intento de cobro aprobado, pendiente o de resultado desconocido.");
+            attempt.Status = PaymentAttemptStatus.Cancelled;
+            attempt.CompletedAtUtc = cancellationTime;
+        }
 
         if (terminalOrderStatus == PaymentOrderStatus.Expired &&
             (!order.ExpiresAtUtc.HasValue || order.ExpiresAtUtc.Value > DateTime.UtcNow))
