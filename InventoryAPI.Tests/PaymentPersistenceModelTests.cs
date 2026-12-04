@@ -75,14 +75,14 @@ public sealed class PaymentPersistenceModelTests
         var entity = context.Model.FindEntityType(typeof(CompanyPaymentAccount))!;
 
         Assert.Equal("text", entity.FindProperty(nameof(CompanyPaymentAccount.ProtectedCredentials))?.GetColumnType());
-        Assert.True(entity.GetIndexes().Any(index =>
+        Assert.Contains(entity.GetIndexes(), index =>
             index.IsUnique &&
             index.Properties.Select(property => property.Name)
                 .SequenceEqual([
                     nameof(CompanyPaymentAccount.CompanyId),
                     nameof(CompanyPaymentAccount.ProviderCode),
                     nameof(CompanyPaymentAccount.Environment)
-                ])));
+                ]));
     }
 
     [Fact]
@@ -91,15 +91,15 @@ public sealed class PaymentPersistenceModelTests
         using var context = CreateContext();
         var entity = context.Model.FindEntityType(typeof(PaymentAttempt))!;
 
-        Assert.True(entity.GetIndexes().Any(index =>
+        Assert.Contains(entity.GetIndexes(), index =>
             index.IsUnique &&
             index.Properties.Select(property => property.Name)
-                .SequenceEqual([nameof(PaymentAttempt.CompanyId), nameof(PaymentAttempt.IdempotencyKey)])));
+                .SequenceEqual([nameof(PaymentAttempt.CompanyId), nameof(PaymentAttempt.IdempotencyKey)]));
 
-        Assert.True(entity.GetIndexes().Any(index =>
+        Assert.Contains(entity.GetIndexes(), index =>
             index.IsUnique &&
             index.Properties.Select(property => property.Name)
-                .SequenceEqual([nameof(PaymentAttempt.PaymentOrderId), nameof(PaymentAttempt.AttemptNumber)])));
+                .SequenceEqual([nameof(PaymentAttempt.PaymentOrderId), nameof(PaymentAttempt.AttemptNumber)]));
 
         Assert.Equal("jsonb", entity.FindProperty(nameof(PaymentAttempt.ProviderResponseJson))?.GetColumnType());
     }
