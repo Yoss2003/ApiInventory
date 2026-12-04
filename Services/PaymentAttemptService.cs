@@ -238,14 +238,14 @@ public sealed class PaymentAttemptService(
             return ServiceResult.Forbid();
 
         var result = await (
-            from attempt in db.PaymentAttempts.AsNoTracking()
+            from paymentAttempt in db.PaymentAttempts.AsNoTracking()
             join account in db.CompanyPaymentAccounts.AsNoTracking()
-                on attempt.CompanyPaymentAccountId equals account.Id
-            where attempt.Id == attemptId &&
-                attempt.PaymentOrderId == order.Id &&
-                attempt.CompanyId == companyId &&
+                on paymentAttempt.CompanyPaymentAccountId equals account.Id
+            where paymentAttempt.Id == attemptId &&
+                paymentAttempt.PaymentOrderId == order.Id &&
+                paymentAttempt.CompanyId == companyId &&
                 account.CompanyId == companyId
-            select new { Attempt = attempt, account.Environment }
+            select new { Attempt = paymentAttempt, account.Environment }
         ).SingleOrDefaultAsync();
 
         if (result is null)
