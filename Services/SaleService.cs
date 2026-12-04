@@ -530,8 +530,8 @@ public class SaleService(
             .AnyAsync(x => x.CompanyId == companyId &&
                 x.ProviderCode == PaymentProviderCodes.Izipay &&
                 x.Status == CompanyPaymentAccountStatus.Active &&
-                !string.IsNullOrWhiteSpace(x.MerchantCode) &&
-                !string.IsNullOrWhiteSpace(x.ProtectedCredentials));
+                x.MerchantCode != null && x.MerchantCode != string.Empty &&
+                x.ProtectedCredentials != null && x.ProtectedCredentials != string.Empty);
         if (!hasUsableActiveAccount)
             return ServiceResult.Conflict("La empresa no tiene una afiliación Izipay activa y completa en ningún ambiente.");
 
