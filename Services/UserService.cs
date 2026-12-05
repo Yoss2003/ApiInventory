@@ -60,6 +60,7 @@ namespace InventoryAPI.Services
                 PhoneNumber = u.PhoneNumber ?? "",
                 ProfilePictureUrl = u.ProfilePictureUrl ?? "",
                 IsActive = u.IsActive,
+                IsTwoFactorEnabled = u.IsTwoFactorEnabled,
                 RoleName = u.Role?.Name ?? "Usuario",
                 JobPositionId = u.Employee?.JobPositionId ?? 0,
                 AreaId = u.Employee?.AreaId ?? 0,
