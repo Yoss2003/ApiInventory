@@ -75,7 +75,7 @@ Con PaymentOrder independiente, la vista actual seguirá mostrando solo ventas c
 ### 3.2 Historial de ventas y consultas de detalle
 
 - `GET /Sales` devuelve ventas visibles desde `SaleService.GetVisibleSalesAsync`.
-- `GET /SaleDetails` expone detalles de ventas.
+- `GET /SaleDetails` se conserva como ruta de compatibilidad y devuelve los detalles de las ventas visibles para el usuario; la implementación vive en `SalesController` y reutiliza el mismo ámbito de inventarios que `GET /Sales`.
 - La vista Salidas usa `GET /Movements`, consulta cancelaciones y calcula las ventas a partir de movimientos.
 - `CustomerBenefitService.GetPurchaseHistoryAsync` consulta `Sales` para el historial de compras de cada cliente.
 - El detalle de venta en el POS usa el movimiento y su referencia `VENTA-{id}`; las ventas a cuotas consultan además sus cronogramas.
