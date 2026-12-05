@@ -1,13 +1,9 @@
-using InventoryAPI.Data;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
 namespace InventoryAPI.Migrations;
 
-[DbContext(typeof(AppDbContext))]
-[Migration("20261205190000_UserPreferenceMotion")]
 public partial class UserPreferenceMotion : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
