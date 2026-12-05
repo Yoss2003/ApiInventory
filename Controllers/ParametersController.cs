@@ -24,7 +24,7 @@ public sealed class ParametersController(
     [HttpGet]
     public async Task<IActionResult> GetParameters()
     {
-        if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMaster)) return Forbid();
+        if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMasterCatalogsCatalogs)) return Forbid();
         return Ok(await parametersService.GetPublicParametersAsync(ObtenerEmpresaSegura()));
     }
 
