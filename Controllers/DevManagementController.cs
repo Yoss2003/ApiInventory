@@ -1,3 +1,4 @@
+using InventoryAPI.Models.DTO;
 using InventoryAPI.Services.IServices;
 using Microsoft.AspNetCore.Mvc;
 
@@ -41,5 +42,20 @@ public sealed class DevManagementController(IDevCompanyService devCompanyService
     {
         if (!IsValidDeveloper) return Forbid();
         return FromServiceResult(await devCompanyService.DeactivateCompanyAsync(id, User.FindFirst("UserId")?.Value));
+    }
+
+    [HttpPost("companies/{companyId:int}/first-admin")]
+    public async Task<IActionResult> CreateFirstAdmin(int companyId, [FromBody] ManagedUserInput input)
+    {
+        if (!EsDesarrollador) return Forbid();
+        if (!ModelState.IsValid) return ValidationProblem(ModelState);
+        return FromServiceResult(await devCompanyService.CreateFirstAdminAsync(companyId, input));
+    }
+
+    [HttpGet("companies/lookup-ruc/{ruc}")]
+    public async Task<IActionResult> LookupRuc(string ruc, CancellationToken cancellationToken)
+    {
+        if (!EsDesarrollador || ObtenerUsuarioSeguro() <= 0) return Forbid();
+        return FromServiceResult(await devCompanyService.LookupRucAsync(ruc, ObtenerEmpresaSegura(), cancellationToken));
     }
 }
