@@ -25,7 +25,7 @@ namespace InventoryAPI.Controllers
         [HttpGet]
         public async Task<IActionResult> GetSuppliers()
         {
-            if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMasterCatalogsCatalogs)) return Forbid();
+            if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMasterCatalogs)) return Forbid();
             return Ok(await supplierService.GetAllByCompanyIdAsync(ObtenerEmpresaSegura()));
         }
 
