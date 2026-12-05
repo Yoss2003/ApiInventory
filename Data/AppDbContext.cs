@@ -112,6 +112,7 @@ namespace InventoryAPI.Data
             {
                 e.Property(x => x.ShowThumbnails).HasDefaultValue(true);
                 e.Property(x => x.CompactView).HasDefaultValue(false);
+                e.Property(x => x.ReduceMotion).HasDefaultValue(false);
                 e.HasIndex(x => new { x.CompanyId, x.UserId })
                     .IsUnique()
                     .HasDatabaseName("IX_UserPreferences_CompanyId_UserId");

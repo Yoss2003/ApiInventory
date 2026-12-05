@@ -16,4 +16,5 @@ public sealed class UserPreference
 
     public bool ShowThumbnails { get; set; } = true;
     public bool CompactView { get; set; }
+    public bool ReduceMotion { get; set; }
 }

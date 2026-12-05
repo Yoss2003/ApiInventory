@@ -69,13 +69,14 @@ namespace InventoryAPI.Services
                 .FirstOrDefaultAsync(item => item.UserId == userId && item.CompanyId == companyId);
 
             return preferences is null
-                ? new UserPreferencesDto(null, null, null, true, false)
+                ? new UserPreferencesDto(null, null, null, true, false, false)
                 : new UserPreferencesDto(
                     preferences.LanguageId,
                     preferences.ThemeId,
                     preferences.NotificationId,
                     preferences.ShowThumbnails,
-                    preferences.CompactView);
+                    preferences.CompactView,
+                    preferences.ReduceMotion);
         }
 
         public async Task<ServiceResult> UpdateUserPreferencesAsync(
@@ -135,6 +136,8 @@ namespace InventoryAPI.Services
             preferences.NotificationId = dto.NotificationId;
             preferences.ShowThumbnails = dto.ShowThumbnails.Value;
             preferences.CompactView = dto.CompactView.Value;
+            // La nueva preferencia es opcional para mantener compatibilidad con clientes anteriores.
+            preferences.ReduceMotion = dto.ReduceMotion ?? preferences.ReduceMotion;
 
             if (!isNew)
                 preferencesRepository.Update(preferences);
