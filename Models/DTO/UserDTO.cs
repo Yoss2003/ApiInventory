@@ -15,6 +15,7 @@
         public string PhoneNumber { get; set; } = string.Empty;
         public string ProfilePictureUrl { get; set; } = string.Empty;
         public bool IsActive { get; set; }
+        public bool IsTwoFactorEnabled { get; set; }
 
         public int RoleId { get; set; }
         public string RoleName { get; set; } = string.Empty;
