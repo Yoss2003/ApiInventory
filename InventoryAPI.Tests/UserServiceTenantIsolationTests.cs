@@ -209,9 +209,13 @@ public sealed class UserServiceTenantIsolationTests
             new User
             {
                 Id = 52, Username = "enabled-user", CompanyId = 5, RoleId = 3,
-                IsActive = true, Password = PasswordHashService.HashPassword("CorrectPassword!"),
-                IsTwoFactorEnabled = true, TwoFactorSecret = "JBSWY3DPEHPK3PXP"
+                IsActive = true, Password = PasswordHashService.HashPassword("CorrectPassword!")
             });
+        db.UserTwoFactorSettings.Add(new UserTwoFactorSetting
+        {
+            UserId = 52, CompanyId = 5, Secret = "JBSWY3DPEHPK3PXP",
+            IsEnabled = true, UpdatedAtUtc = DateTime.UtcNow
+        });
         await db.SaveChangesAsync();
 
         var service = CreateService(db);
@@ -219,9 +223,10 @@ public sealed class UserServiceTenantIsolationTests
         Assert.True((await service.Generate2FAAsync(51, 5, "CorrectPassword!")).Success);
         Assert.False((await service.Generate2FAAsync(52, 5, "CorrectPassword!")).Success);
 
-        var enabled = await db.Users.AsNoTracking().SingleAsync(user => user.Id == 52);
-        Assert.Equal("JBSWY3DPEHPK3PXP", enabled.TwoFactorSecret);
-        Assert.True(enabled.IsTwoFactorEnabled);
+        var enabled = await db.UserTwoFactorSettings.AsNoTracking()
+            .SingleAsync(setting => setting.UserId == 52 && setting.CompanyId == 5);
+        Assert.Equal("JBSWY3DPEHPK3PXP", enabled.Secret);
+        Assert.True(enabled.IsEnabled);
     }
 
     [Fact]
@@ -232,8 +237,12 @@ public sealed class UserServiceTenantIsolationTests
         db.Users.Add(new User
         {
             Id = 61, Username = "protected-user", CompanyId = 6, RoleId = 3,
-            IsActive = true, Password = PasswordHashService.HashPassword("CorrectPassword!"),
-            IsTwoFactorEnabled = true, TwoFactorSecret = secret
+            IsActive = true, Password = PasswordHashService.HashPassword("CorrectPassword!")
+        });
+        db.UserTwoFactorSettings.Add(new UserTwoFactorSetting
+        {
+            UserId = 61, CompanyId = 6, Secret = secret,
+            IsEnabled = true, UpdatedAtUtc = DateTime.UtcNow
         });
         await db.SaveChangesAsync();
 
@@ -244,9 +253,10 @@ public sealed class UserServiceTenantIsolationTests
         Assert.False(await service.Disable2FAAsync(61, 6, "CorrectPassword!", "000000"));
         Assert.True(await service.Disable2FAAsync(61, 6, "CorrectPassword!", code));
 
-        var disabled = await db.Users.AsNoTracking().SingleAsync(user => user.Id == 61);
-        Assert.False(disabled.IsTwoFactorEnabled);
-        Assert.Null(disabled.TwoFactorSecret);
+        var disabled = await db.UserTwoFactorSettings.AsNoTracking()
+            .SingleAsync(setting => setting.UserId == 61 && setting.CompanyId == 6);
+        Assert.False(disabled.IsEnabled);
+        Assert.Equal(string.Empty, disabled.Secret);
     }
 
 }
