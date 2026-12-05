@@ -24,6 +24,17 @@
 
 `VIEW_MASTER_CATALOGS` se concede como permiso de lectura de referencia a los usuarios autenticados con ámbito de empresa; no implica `VIEW_MASTER_INVENTORY`. Los endpoints de clientes, beneficios e inventarios mantienen la autorización explícita `VIEW_MASTER_INVENTORY`. El catálogo de permisos se siembra idempotentemente sin borrar permisos preexistentes. Roles 1 y 2 conservan capacidades implícitas para compatibilidad. **Solo el desarrollador puede cambiar la matriz de permisos de los roles 3+**, pues los roles son globales y afectan a todas las empresas. Los roles 1/2 están protegidos.
 
+
+## Autenticación en dos pasos por empresa
+
+- La configuración TOTP se identifica por la clave compuesta `(UserId, CompanyId)` en `UserTwoFactorSettings`. El mismo usuario puede tener 2FA activado en una empresa y desactivado en otra.
+- El login valida exclusivamente la configuración asociada a la empresa seleccionada en `LoginRequestDTO.CompanyId`; nunca toma el estado global heredado de `Users`.
+- La configuración autenticada usa el `CompanyId` del JWT activo: `GET /api/Users/{id}/2fa`, `POST /api/Users/{id}/generate-2fa`, `POST /api/Users/{id}/enable-2fa` y `POST /api/Users/{id}/disable-2fa`. El cliente no puede indicar otra empresa en el cuerpo de esas operaciones.
+- Los secretos existentes de usuarios que ya pertenecen a una empresa concreta se migran a esa empresa. Los secretos globales antiguos de cuentas desarrollador (sin `CompanyId`) no se replican automáticamente en todas las empresas, porque no existe información fiable para saber dónde se configuró originalmente. Cada empresa debe activar su propio 2FA desde su contexto.
+- El cambio de empresa debe establecer una sesión/token cuyo `CompanyId` corresponda a la empresa seleccionada antes de consultar o modificar el estado de 2FA.
+- La tabla conserva una fila por usuario y empresa; desactivar 2FA limpia el secreto y mantiene el registro para evitar reutilización accidental.
+
+
 ## Endpoints
 
 | Método y ruta | Acceso |
