@@ -89,9 +89,9 @@ namespace InventoryAPI.Services
             if (userId <= 0 || companyId <= 0)
                 return ServiceResult.NotFound();
 
-            if (dto.ShowThumbnails is null || dto.CompactView is null || dto.ReduceMotion is null)
+            if (dto.ShowThumbnails is null || dto.CompactView is null)
                 return ServiceResult.BadRequest(
-                    "Debes enviar las preferencias de miniaturas, densidad y movimiento.");
+                    "Debes enviar las preferencias de miniaturas y densidad de vista.");
 
             var userExists = await _workFlow.Repository<User>()
                 .Query(asNoTracking: true)
@@ -136,7 +136,8 @@ namespace InventoryAPI.Services
             preferences.NotificationId = dto.NotificationId;
             preferences.ShowThumbnails = dto.ShowThumbnails.Value;
             preferences.CompactView = dto.CompactView.Value;
-            preferences.ReduceMotion = dto.ReduceMotion.Value;
+            // La nueva preferencia es opcional para mantener compatibilidad con clientes anteriores.
+            preferences.ReduceMotion = dto.ReduceMotion ?? preferences.ReduceMotion;
 
             if (!isNew)
                 preferencesRepository.Update(preferences);
