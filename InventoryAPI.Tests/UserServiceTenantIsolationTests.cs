@@ -99,6 +99,14 @@ public sealed class UserServiceTenantIsolationTests
     public async Task UpdatingUserProfile_DoesNotClearTheForcedPasswordChangeFlag()
     {
         await using var db = CreateContext();
+        db.Companies.Add(new Company
+        {
+            Id = 3,
+            BusinessName = "Empresa de prueba",
+            Ruc = "20133333333",
+            IsActive = true
+        });
+        db.Roles.Add(new Role { Id = 4, Name = "Empleado" });
         db.Users.Add(new User
         {
             Id = 35,
