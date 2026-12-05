@@ -31,6 +31,12 @@ public sealed class InventoryAccessPolicy(AppDbContext db)
         if (role == 2 && code != InventoryPermissionCodes.ViewUsers &&
             code != InventoryPermissionCodes.ManageUsers) return true;
         if (role <= 0 || CompanyId(principal) <= 0) return false;
+
+        // La lectura de catálogos de referencia es transversal a los usuarios
+        // autenticados de la empresa; no concede acceso al inventario maestro,
+        // clientes, historial ni a otras operaciones protegidas por ViewMaster.
+        if (code == InventoryPermissionCodes.ViewMasterCatalogs) return true;
+
         return await db.RolePermissions.AsNoTracking().AnyAsync(p =>
             p.RoleId == role && p.Permission != null &&
             p.Permission.SystemCode == code);
@@ -68,9 +74,17 @@ public sealed class InventoryAccessPolicy(AppDbContext db)
             baseline.AddRange(allowed);
             return baseline.ToArray();
         }
-        if (role <= 0) return [];
-        return await db.RolePermissions.AsNoTracking()
+        if (role <= 0 || CompanyId(principal) <= 0) return [];
+
+        var assigned = await db.RolePermissions.AsNoTracking()
             .Where(p => p.RoleId == role && p.Permission != null)
-            .Select(p => p.Permission!.SystemCode).Distinct().ToArrayAsync();
+            .Select(p => p.Permission!.SystemCode).Distinct().ToListAsync();
+
+        // Se expone el permiso de lectura de catálogos en /Access/me,
+        // pero no se añade VIEW_MASTER_INVENTORY a usuarios sin asignación.
+        if (!assigned.Contains(InventoryPermissionCodes.ViewMasterCatalogs, StringComparer.Ordinal))
+            assigned.Add(InventoryPermissionCodes.ViewMasterCatalogs);
+
+        return assigned.ToArray();
     }
 }

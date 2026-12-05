@@ -13,7 +13,7 @@ namespace InventoryAPI.Controllers
         [HttpGet]
         public async Task<IActionResult> GetProfiles()
         {
-            if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMaster)) return Forbid();
+            if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMasterCatalogs)) return Forbid();
             var companyId = ObtenerEmpresaSegura();
             if (companyId <= 0) return Unauthorized();
 
