@@ -3,6 +3,7 @@ using System.Text;
 using InventoryAPI.Data;
 using InventoryAPI.Models;
 using InventoryAPI.Services;
+using InventoryAPI.Services.IServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 
