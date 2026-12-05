@@ -6,6 +6,8 @@ using InventoryAPI.Services.IServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using InventoryAPI.Security;
+using OtpNet;
 
 namespace InventoryAPI.Tests;
 
@@ -192,4 +194,59 @@ public sealed class UserServiceTenantIsolationTests
         Assert.Contains("no se pudo enviar", result.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(1, await db.Users.Where(u => u.Id == 42 && u.StatusId == 1).CountAsync());
     }
+
+    [Fact]
+    public async Task Generate2FA_RequiresCurrentPassword_AndDoesNotReplaceEnabledSecret()
+    {
+        await using var db = CreateContext();
+        db.Users.AddRange(
+            new User
+            {
+                Id = 51, Username = "setup-user", CompanyId = 5, RoleId = 3,
+                IsActive = true, Password = PasswordHashService.HashPassword("CorrectPassword!"),
+                IsTwoFactorEnabled = false
+            },
+            new User
+            {
+                Id = 52, Username = "enabled-user", CompanyId = 5, RoleId = 3,
+                IsActive = true, Password = PasswordHashService.HashPassword("CorrectPassword!"),
+                IsTwoFactorEnabled = true, TwoFactorSecret = "JBSWY3DPEHPK3PXP"
+            });
+        await db.SaveChangesAsync();
+
+        var service = CreateService(db);
+        Assert.False((await service.Generate2FAAsync(51, 5, "WrongPassword!")).Success);
+        Assert.True((await service.Generate2FAAsync(51, 5, "CorrectPassword!")).Success);
+        Assert.False((await service.Generate2FAAsync(52, 5, "CorrectPassword!")).Success);
+
+        var enabled = await db.Users.AsNoTracking().SingleAsync(user => user.Id == 52);
+        Assert.Equal("JBSWY3DPEHPK3PXP", enabled.TwoFactorSecret);
+        Assert.True(enabled.IsTwoFactorEnabled);
+    }
+
+    [Fact]
+    public async Task Disable2FA_RequiresPasswordAndCurrentTotpCode()
+    {
+        await using var db = CreateContext();
+        const string secret = "JBSWY3DPEHPK3PXP";
+        db.Users.Add(new User
+        {
+            Id = 61, Username = "protected-user", CompanyId = 6, RoleId = 3,
+            IsActive = true, Password = PasswordHashService.HashPassword("CorrectPassword!"),
+            IsTwoFactorEnabled = true, TwoFactorSecret = secret
+        });
+        await db.SaveChangesAsync();
+
+        var service = CreateService(db);
+        var code = new Totp(Base32Encoding.ToBytes(secret)).ComputeTotp();
+
+        Assert.False(await service.Disable2FAAsync(61, 6, "WrongPassword!", code));
+        Assert.False(await service.Disable2FAAsync(61, 6, "CorrectPassword!", "000000"));
+        Assert.True(await service.Disable2FAAsync(61, 6, "CorrectPassword!", code));
+
+        var disabled = await db.Users.AsNoTracking().SingleAsync(user => user.Id == 61);
+        Assert.False(disabled.IsTwoFactorEnabled);
+        Assert.Null(disabled.TwoFactorSecret);
+    }
+
 }
