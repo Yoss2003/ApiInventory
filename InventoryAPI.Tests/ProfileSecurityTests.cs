@@ -80,6 +80,81 @@ public sealed class ProfileSecurityTests
     }
 
     [Fact]
+    public async Task GetUserPreferencesAsync_AllowsDeveloperAcrossCompanyScopes()
+    {
+        await using var db = CreateContext();
+        db.Users.Add(new User
+        {
+            Id = 1,
+            Username = "developer",
+            RoleId = 1,
+            CompanyId = 10,
+            IsActive = true
+        });
+        await db.SaveChangesAsync();
+
+        var preferences = await new ProfileService(new WorkFlow(db))
+            .GetUserPreferencesAsync(userId: 1, companyId: 20);
+
+        Assert.NotNull(preferences);
+        Assert.Null(preferences.ThemeId);
+        Assert.True(preferences.ShowThumbnails);
+        Assert.False(preferences.CompactView);
+        Assert.False(preferences.ReduceMotion);
+        Assert.Empty(await db.UserPreferences.ToListAsync());
+    }
+
+    [Fact]
+    public async Task UpdateUserPreferencesAsync_AllowsDeveloperAcrossCompanyScopesAndKeepsTenantIsolation()
+    {
+        await using var db = CreateContext();
+        db.Users.Add(new User
+        {
+            Id = 1,
+            Username = "developer",
+            RoleId = 1,
+            CompanyId = 10,
+            IsActive = true
+        });
+        db.Themes.Add(new Theme { Id = 2, ThemeName = "Claro" });
+        db.Notifications.Add(new Notification
+        {
+            Id = 3,
+            CompanyId = 20,
+            NotificationName = "Correo"
+        });
+        await db.SaveChangesAsync();
+
+        var service = new ProfileService(new WorkFlow(db));
+        var update = await service.UpdateUserPreferencesAsync(1, 20, new UserPreferencesWriteDto
+        {
+            ThemeId = 2,
+            NotificationId = 3,
+            ShowThumbnails = false,
+            CompactView = true,
+            ReduceMotion = true
+        });
+
+        Assert.Equal(ServiceStatus.NoContent, update.Status);
+        var saved = await db.UserPreferences.AsNoTracking().SingleAsync();
+        Assert.Equal(1, saved.UserId);
+        Assert.Equal(20, saved.CompanyId);
+        Assert.Equal(2, saved.ThemeId);
+        Assert.Equal(3, saved.NotificationId);
+        Assert.False(saved.ShowThumbnails);
+        Assert.True(saved.CompactView);
+        Assert.True(saved.ReduceMotion);
+
+        var loaded = await service.GetUserPreferencesAsync(1, 20);
+        Assert.NotNull(loaded);
+        Assert.Equal(2, loaded.ThemeId);
+        Assert.Equal(3, loaded.NotificationId);
+        Assert.True(loaded.CompactView);
+        Assert.Empty(await db.UserPreferences.AsNoTracking()
+            .Where(item => item.CompanyId == 10).ToListAsync());
+    }
+
+    [Fact]
     public async Task UpdateUserPreferencesAsync_ChangesOnlyDedicatedUserPreference()
     {
         await using var db = CreateContext();
@@ -158,6 +233,9 @@ public sealed class ProfileSecurityTests
         await db.SaveChangesAsync();
 
         var service = new ProfileService(new WorkFlow(db));
+        var foreignRead = await service.GetUserPreferencesAsync(10, 21);
+        Assert.Null(foreignRead);
+
         var foreignUser = await service.UpdateUserPreferencesAsync(10, 21, new UserPreferencesWriteDto
         {
             ShowThumbnails = true,

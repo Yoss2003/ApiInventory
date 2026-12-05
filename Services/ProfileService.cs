@@ -9,6 +9,18 @@ namespace InventoryAPI.Services
 {
     public class ProfileService(IWorkFlow workFlow) : WorkContainer<Profile>(workFlow), IProfileService
     {
+        private const int DeveloperRoleId = 1;
+
+        private async Task<bool> CanUsePreferencesInCompanyAsync(int userId, int companyId)
+        {
+            if (userId <= 0 || companyId <= 0) return false;
+
+            return await _workFlow.Repository<User>()
+                .Query(asNoTracking: true)
+                .AnyAsync(user => user.Id == userId &&
+                    (user.RoleId == DeveloperRoleId || user.CompanyId == companyId));
+        }
+
         private static ProfileReadDto ToReadDto(Profile p) => new(
             p.Id,
             p.CompanyId,
@@ -58,11 +70,8 @@ namespace InventoryAPI.Services
         {
             if (userId <= 0 || companyId <= 0) return null;
 
-            var userExists = await _workFlow.Repository<User>()
-                .Query(asNoTracking: true)
-                .AnyAsync(user => user.Id == userId && user.CompanyId == companyId);
-
-            if (!userExists) return null;
+            if (!await CanUsePreferencesInCompanyAsync(userId, companyId))
+                return null;
 
             var preferences = await _workFlow.Repository<UserPreference>()
                 .Query(asNoTracking: true)
@@ -93,11 +102,8 @@ namespace InventoryAPI.Services
                 return ServiceResult.BadRequest(
                     "Debes enviar las preferencias de miniaturas y densidad de vista.");
 
-            var userExists = await _workFlow.Repository<User>()
-                .Query(asNoTracking: true)
-                .AnyAsync(user => user.Id == userId && user.CompanyId == companyId);
-
-            if (!userExists) return ServiceResult.NotFound();
+            if (!await CanUsePreferencesInCompanyAsync(userId, companyId))
+                return ServiceResult.NotFound();
 
             if (dto.LanguageId.HasValue &&
                 !await _workFlow.Repository<Language>().Query()
