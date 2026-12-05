@@ -83,7 +83,6 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IRolePermissionService, RolePermissionService>();
         services.AddScoped<ICategoryMeasurementUnitService, CategoryMeasurementUnitService>();
         services.AddScoped<ISharedInventoryService, SharedInventoryService>();
-        services.AddScoped<ISaleDetailService, SaleDetailService>();
         services.AddScoped<ICompanyService, CompanyService>();
         services.AddScoped<IEmployeePermissionService, EmployeePermissionService>();
         services.AddScoped<IFcmNotificationService, FcmNotificationService>();
