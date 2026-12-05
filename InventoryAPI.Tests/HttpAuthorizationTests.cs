@@ -99,6 +99,29 @@ public sealed class HttpAuthorizationTests : IClassFixture<HttpAuthorizationTest
     }
 
     [Fact]
+    public async Task CatalogReadPermission_DoesNotGrantMasterInventoryAccess()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var policy = new InventoryAPI.Security.InventoryAccessPolicy(db);
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim("RoleId", "5"),
+            new Claim("CompanyId", "1"),
+            new Claim("UserId", "50")
+        ], "Test"));
+
+        Assert.True(await policy.HasAsync(principal,
+            InventoryAPI.Security.InventoryPermissionCodes.ViewMasterCatalogs));
+        Assert.False(await policy.HasAsync(principal,
+            InventoryAPI.Security.InventoryPermissionCodes.ViewMaster));
+
+        var granted = await policy.GrantedAsync(principal);
+        Assert.Contains(InventoryAPI.Security.InventoryPermissionCodes.ViewMasterCatalogs, granted);
+        Assert.DoesNotContain(InventoryAPI.Security.InventoryPermissionCodes.ViewMaster, granted);
+    }
+
+    [Fact]
     public async Task CustomersEndpoint_AuthenticatedWithoutPermission_Returns403Forbidden()
     {
         using (var scope = _factory.Services.CreateScope())
