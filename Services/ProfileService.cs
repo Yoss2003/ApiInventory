@@ -69,13 +69,14 @@ namespace InventoryAPI.Services
                 .FirstOrDefaultAsync(item => item.UserId == userId && item.CompanyId == companyId);
 
             return preferences is null
-                ? new UserPreferencesDto(null, null, null, true, false)
+                ? new UserPreferencesDto(null, null, null, true, false, false)
                 : new UserPreferencesDto(
                     preferences.LanguageId,
                     preferences.ThemeId,
                     preferences.NotificationId,
                     preferences.ShowThumbnails,
-                    preferences.CompactView);
+                    preferences.CompactView,
+                    preferences.ReduceMotion);
         }
 
         public async Task<ServiceResult> UpdateUserPreferencesAsync(
@@ -88,9 +89,9 @@ namespace InventoryAPI.Services
             if (userId <= 0 || companyId <= 0)
                 return ServiceResult.NotFound();
 
-            if (dto.ShowThumbnails is null || dto.CompactView is null)
+            if (dto.ShowThumbnails is null || dto.CompactView is null || dto.ReduceMotion is null)
                 return ServiceResult.BadRequest(
-                    "Debes enviar las preferencias de miniaturas y densidad de vista.");
+                    "Debes enviar las preferencias de miniaturas, densidad y movimiento.");
 
             var userExists = await _workFlow.Repository<User>()
                 .Query(asNoTracking: true)
@@ -135,6 +136,7 @@ namespace InventoryAPI.Services
             preferences.NotificationId = dto.NotificationId;
             preferences.ShowThumbnails = dto.ShowThumbnails.Value;
             preferences.CompactView = dto.CompactView.Value;
+            preferences.ReduceMotion = dto.ReduceMotion.Value;
 
             if (!isNew)
                 preferencesRepository.Update(preferences);
