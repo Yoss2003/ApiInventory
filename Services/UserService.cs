@@ -85,8 +85,6 @@ namespace InventoryAPI.Services
 
             userDb.Email = userActualizado.Email;
             userDb.Username = userActualizado.Username;
-            userDb.PhoneNumber = userActualizado.PhoneNumber;
-            userDb.ProfilePictureUrl = userActualizado.ProfilePictureUrl;
             userDb.IsActive = userActualizado.IsActive;
 
             if (userActualizado.RoleId > 0) userDb.RoleId = userActualizado.RoleId;
