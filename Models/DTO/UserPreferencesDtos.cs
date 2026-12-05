@@ -5,7 +5,8 @@ public sealed record UserPreferencesDto(
     int? ThemeId,
     int? NotificationId,
     bool ShowThumbnails,
-    bool CompactView);
+    bool CompactView,
+    bool ReduceMotion);
 
 public sealed class UserPreferencesWriteDto
 {
@@ -14,4 +15,5 @@ public sealed class UserPreferencesWriteDto
     public int? NotificationId { get; set; }
     public bool? ShowThumbnails { get; set; }
     public bool? CompactView { get; set; }
+    public bool? ReduceMotion { get; set; }
 }
