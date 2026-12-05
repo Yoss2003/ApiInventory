@@ -887,6 +887,11 @@ namespace InventoryAPI.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false);
 
+                    b.Property<bool>("ReduceMotion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<int?>("ThemeId")
                         .HasColumnType("integer");
 
