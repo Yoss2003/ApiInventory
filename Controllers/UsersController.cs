@@ -262,10 +262,12 @@ namespace InventoryAPI.Controllers
 
         [EnableRateLimiting("auth")]
         [HttpPost("{id}/enable-2fa")]
-        public async Task<IActionResult> Enable2FA(int id, [FromBody] string code)
+        public async Task<IActionResult> Enable2FA(int id, [FromBody] TwoFactorEnableDto request)
         {
             if (id != ObtenerUsuarioSeguro()) return Forbid();
-            return await userService.Enable2FAAsync(id, ObtenerEmpresaSegura(), code)
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+
+            return await userService.Enable2FAAsync(id, ObtenerEmpresaSegura(), request.Code)
                 ? Ok(new { mensaje = "Activado" })
                 : BadRequest(new { mensaje = "Inválido" });
         }
@@ -349,6 +351,15 @@ namespace InventoryAPI.Controllers
             [System.ComponentModel.DataAnnotations.Required]
             public string Password { get; set; } = string.Empty;
 
+            public string Code { get; set; } = string.Empty;
+        }
+
+        public sealed class TwoFactorEnableDto
+        {
+            [System.ComponentModel.DataAnnotations.Required]
+            [System.ComponentModel.DataAnnotations.RegularExpression(
+                @"\A[0-9]{6}\z",
+                ErrorMessage = "El código de autenticación debe contener exactamente seis dígitos.")]
             public string Code { get; set; } = string.Empty;
         }
     }

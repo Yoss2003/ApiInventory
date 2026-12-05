@@ -1,6 +1,8 @@
 using InventoryAPI.Controllers;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using System.ComponentModel.DataAnnotations;
 using System.Reflection;
 
 namespace InventoryAPI.Tests;
@@ -48,6 +50,25 @@ public sealed class EndpointHardeningTests
     {
         Assert.Null(typeof(UsersController).GetMethod("TestEmailConfiguration"));
         Assert.Null(typeof(CompanySettingsController).GetMethod("TestSmtp"));
+    }
+
+    [Fact]
+    public void EnableTwoFactor_UsesJsonCodeDtoAndRejectsMalformedCodes()
+    {
+        var method = typeof(UsersController).GetMethod(nameof(UsersController.Enable2FA));
+        Assert.NotNull(method);
+
+        var requestParameter = method!.GetParameters()[1];
+        Assert.Equal(typeof(UsersController.TwoFactorEnableDto), requestParameter.ParameterType);
+        Assert.NotNull(requestParameter.GetCustomAttribute<FromBodyAttribute>());
+
+        var validRequest = new UsersController.TwoFactorEnableDto { Code = "123456" };
+        Assert.True(Validator.TryValidateObject(
+            validRequest, new ValidationContext(validRequest), new List<ValidationResult>(), validateAllProperties: true));
+
+        var invalidRequest = new UsersController.TwoFactorEnableDto { Code = "12A45" };
+        Assert.False(Validator.TryValidateObject(
+            invalidRequest, new ValidationContext(invalidRequest), new List<ValidationResult>(), validateAllProperties: true));
     }
 
     private static void AssertRateLimited(Type controller, string methodName)
