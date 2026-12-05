@@ -85,14 +85,11 @@ namespace InventoryAPI.Services
 
             userDb.Email = userActualizado.Email;
             userDb.Username = userActualizado.Username;
-            userDb.PhoneNumber = userActualizado.PhoneNumber;
-            userDb.ProfilePictureUrl = userActualizado.ProfilePictureUrl;
             userDb.IsActive = userActualizado.IsActive;
 
             if (userActualizado.RoleId > 0) userDb.RoleId = userActualizado.RoleId;
             if (!string.IsNullOrWhiteSpace(userActualizado.Password))
                 userDb.Password = PasswordHashService.HashPassword(userActualizado.Password);
-            userDb.MustChangePassword = userActualizado.MustChangePassword;
 
             if (userActualizado.Employee != null)
             {
@@ -123,7 +120,7 @@ namespace InventoryAPI.Services
         public async Task<(bool Success, User? User, string Message, bool Requires2FA, bool RequirePasswordChange, bool AccountPending)> LoginAsync(LoginRequestDTO request)
         {
             var candidates = await _workFlow.Repository<User>()
-                .Query(asNoTracking: true)
+                .Query(asNoTracking: false)
                 .Include(u => u.Role)
                 .Include(u => u.Employee)
                 .Include(u => u.Company)
@@ -169,6 +166,12 @@ namespace InventoryAPI.Services
                 bool isValid = totp.VerifyTotp(request.TwoFactorCode, out _, window: new VerificationWindow(2, 2));
 
                 if (!isValid) return (false, null, "El código de seguridad es incorrecto o ha expirado.", false, false, false);
+            }
+
+            if (PasswordHashService.NeedsRehash(targetUser.Password ?? string.Empty))
+            {
+                targetUser.Password = PasswordHashService.HashPassword(request.Password);
+                await _workFlow.CompleteAsync();
             }
 
             if (targetUser.MustChangePassword)

@@ -96,6 +96,51 @@ public sealed class UserServiceTenantIsolationTests
     }
 
     [Fact]
+    public async Task UpdatingUserProfile_DoesNotClearTheForcedPasswordChangeFlag()
+    {
+        await using var db = CreateContext();
+        db.Companies.Add(new Company
+        {
+            Id = 3,
+            BusinessName = "Empresa de prueba",
+            Ruc = "20133333333",
+            IsActive = true
+        });
+        db.Roles.Add(new Role { Id = 4, Name = "Empleado" });
+        db.Users.Add(new User
+        {
+            Id = 35,
+            Username = "employee",
+            Email = "employee@company-three.test",
+            CompanyId = 3,
+            RoleId = 4,
+            IsActive = true,
+            StatusId = 1,
+            MustChangePassword = true,
+            PhoneNumber = "+51999999999",
+            ProfilePictureUrl = "https://cdn.example.test/profile/35.jpg"
+        });
+        await db.SaveChangesAsync();
+
+        var result = await CreateService(db).UpdateUserAsync(35, new User
+        {
+            Id = 35,
+            CompanyId = 3,
+            Username = "employee.updated",
+            Email = "updated@company-three.test",
+            RoleId = 4,
+            IsActive = true
+        }, companyId: 3);
+
+        Assert.True(result.Success, result.Message);
+        var persisted = await db.Users.AsNoTracking().SingleAsync(user => user.Id == 35);
+        Assert.Equal("employee.updated", persisted.Username);
+        Assert.True(persisted.MustChangePassword);
+        Assert.Equal("+51999999999", persisted.PhoneNumber);
+        Assert.Equal("https://cdn.example.test/profile/35.jpg", persisted.ProfilePictureUrl);
+    }
+
+    [Fact]
     public async Task ApproveEmployee_UsesTheConfiguredGlobalEmailSender()
     {
         await using var db = CreateContext();
