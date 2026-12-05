@@ -32,10 +32,10 @@ public sealed class InventoryAccessPolicy(AppDbContext db)
             code != InventoryPermissionCodes.ManageUsers) return true;
         if (role <= 0 || CompanyId(principal) <= 0) return false;
 
-        // El catálogo maestro es información de referencia compartida por los
-        // inventarios operativos de la empresa. Todos los usuarios autenticados
-        // de esa empresa pueden consultarlo; la escritura sigue siendo explícita.
-        if (code == InventoryPermissionCodes.ViewMaster) return true;
+        // La lectura de catálogos de referencia es transversal a los usuarios
+        // autenticados de la empresa; no concede acceso al inventario maestro,
+        // clientes, historial ni a otras operaciones protegidas por ViewMaster.
+        if (code == InventoryPermissionCodes.ViewMasterCatalogs) return true;
 
         return await db.RolePermissions.AsNoTracking().AnyAsync(p =>
             p.RoleId == role && p.Permission != null &&
@@ -80,10 +80,10 @@ public sealed class InventoryAccessPolicy(AppDbContext db)
             .Where(p => p.RoleId == role && p.Permission != null)
             .Select(p => p.Permission!.SystemCode).Distinct().ToListAsync();
 
-        // Mantener el permiso visible en Access/me para que Angular no oculte
-        // catálogos que la API permite consultar a cualquier miembro de empresa.
-        if (!assigned.Contains(InventoryPermissionCodes.ViewMaster, StringComparer.Ordinal))
-            assigned.Add(InventoryPermissionCodes.ViewMaster);
+        // Se expone el permiso de lectura de catálogos en /Access/me,
+        // pero no se añade VIEW_MASTER_INVENTORY a usuarios sin asignación.
+        if (!assigned.Contains(InventoryPermissionCodes.ViewMasterCatalogs, StringComparer.Ordinal))
+            assigned.Add(InventoryPermissionCodes.ViewMasterCatalogs);
 
         return assigned.ToArray();
     }
