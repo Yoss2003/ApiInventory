@@ -13,7 +13,8 @@ public sealed class InventoryControllerRouteContractTests
         var action = typeof(InventoriesController).GetMethod(actionName);
 
         Assert.NotNull(action);
-        var routes = action!.GetCustomAttributes<HttpGetAttribute>(inherit: false)
+        var routes = action!.GetCustomAttributes(typeof(HttpGetAttribute), inherit: false)
+            .Cast<HttpGetAttribute>()
             .Select(attribute => attribute.Template);
 
         Assert.Contains(expectedRoute, routes);
