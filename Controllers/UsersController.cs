@@ -252,6 +252,7 @@ namespace InventoryAPI.Controllers
             if (id != ObtenerUsuarioSeguro()) return Forbid();
 
             var enabled = await userService.GetTwoFactorStatusAsync(id, ObtenerEmpresaSegura());
+            Response.Headers.CacheControl = "no-store";
             return Ok(new { isTwoFactorEnabled = enabled });
         }
 
