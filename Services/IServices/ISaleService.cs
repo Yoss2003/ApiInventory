@@ -35,6 +35,7 @@ public sealed record InstallmentReceiptRequest(
 public interface ISaleService : IWorkContainer<Sale>
 {
     Task<List<Sale>> GetVisibleSalesAsync(int companyId, int userId, bool isDeveloper);
+    Task<List<SaleDetail>> GetVisibleSaleDetailsAsync(int companyId, int userId, bool isDeveloper);
     Task<ServiceResult> CreateAuthorizedSaleAsync(Sale sale, int companyId, int userId, bool isDeveloper);
     Task<object> GetCancellationsAsync(int companyId);
     object[] GetPaymentMethods();

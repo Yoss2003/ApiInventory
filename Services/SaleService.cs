@@ -30,6 +30,12 @@ public class SaleService(
             .ToListAsync();
     }
 
+    public async Task<List<SaleDetail>> GetVisibleSaleDetailsAsync(int companyId, int userId, bool isDeveloper)
+    {
+        var sales = await GetVisibleSalesAsync(companyId, userId, isDeveloper);
+        return sales.SelectMany(s => s.SaleDetails).ToList();
+    }
+
     public async Task<ServiceResult> CreateAuthorizedSaleAsync(Sale sale, int companyId, int userId, bool isDeveloper)
     {
         if (!SalePaymentResolver.TryResolve(sale.PaymentGroup, sale.DigitalWallet, sale.PaymentType,
