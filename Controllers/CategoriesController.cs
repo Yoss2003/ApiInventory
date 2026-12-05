@@ -13,7 +13,7 @@ public sealed class CategoriesController(
     [HttpGet]
     public async Task<IActionResult> GetCategories()
     {
-        if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMaster)) return Forbid();
+        if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMasterCatalogsCatalogs)) return Forbid();
         if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
         return Ok(await categoryService.GetVisibleCategoriesAsync(companyId, userId, EsDesarrollador));
     }
