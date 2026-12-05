@@ -87,6 +87,16 @@ public sealed class UserServiceLoginTests
         Assert.True(companyB.Success);
         Assert.False(companyB.Requires2FA);
 
+        Assert.True(await service.GetTwoFactorStatusAsync(90, 11));
+        Assert.False(await service.GetTwoFactorStatusAsync(90, 12));
+
+        var companyBSetup = await service.Generate2FAAsync(90, 12, password);
+        Assert.True(companyBSetup.Success);
+        var companyBCode = new OtpNet.Totp(OtpNet.Base32Encoding.ToBytes(companyBSetup.Secret)).ComputeTotp();
+        Assert.True(await service.Enable2FAAsync(90, 12, companyBCode));
+        Assert.True(await service.GetTwoFactorStatusAsync(90, 12));
+        Assert.True(await service.GetTwoFactorStatusAsync(90, 11));
+
         var companyACode = new OtpNet.Totp(OtpNet.Base32Encoding.ToBytes(secret)).ComputeTotp();
         var companyA = await service.LoginAsync(new LoginRequestDTO
         {
