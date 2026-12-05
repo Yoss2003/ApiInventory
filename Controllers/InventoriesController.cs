@@ -9,6 +9,7 @@ namespace InventoryAPI.Controllers;
 
 public sealed class InventoriesController(
     IInventoryService inventoryService,
+    ISharedInventoryService sharedInventoryService,
     InventoryAccessPolicy permissions) : BaseApiController
 {
     private bool IsManager => EsDesarrollador || EsAdministrador;
@@ -147,5 +148,24 @@ public sealed class InventoriesController(
         if (!await permissions.HasAsync(User, InventoryPermissionCodes.ManageInventoryAccess)) return Forbid();
 
         return FromServiceResult(await inventoryService.RevokeAccessAuthorizedAsync(sharedInventoryId, company, user, IsManager));
+    }
+
+    // Legacy endpoints are retained at their existing URLs for any clients still consuming them.
+    [HttpGet("/api/SharedInventories")]
+    public async Task<IActionResult> GetCompanySharedInventoryRecords()
+    {
+        if (!TryObtenerAmbito(out var companyId, out _)) return Unauthorized();
+        if (!await permissions.HasAsync(User, InventoryPermissionCodes.ManageInventoryAccess)) return Forbid();
+
+        return Ok(await sharedInventoryService.GetAllByCompanyIdAsync(companyId));
+    }
+
+    [HttpGet("/api/SharedInventories/inventory/{inventoryId:int}")]
+    public async Task<IActionResult> GetSharedWithUsers(int inventoryId)
+    {
+        if (!TryObtenerAmbito(out var companyId, out _)) return Unauthorized();
+        if (!await permissions.HasAsync(User, InventoryPermissionCodes.ManageInventoryAccess)) return Forbid();
+
+        return Ok(await sharedInventoryService.GetSharedWithUsersAsync(inventoryId, companyId));
     }
 }
