@@ -131,6 +131,25 @@ public sealed class ProfileSecurityTests
     }
 
     [Fact]
+    public async Task UpdateUserPreferencesAsync_KeepsMotionDefaultForOlderClients()
+    {
+        await using var db = CreateContext();
+        db.Users.Add(new User { Id = 10, Username = "ana", CompanyId = 20, IsActive = true });
+        await db.SaveChangesAsync();
+
+        var service = new ProfileService(new WorkFlow(db));
+        var update = await service.UpdateUserPreferencesAsync(10, 20, new UserPreferencesWriteDto
+        {
+            ShowThumbnails = true,
+            CompactView = false
+        });
+
+        Assert.Equal(ServiceStatus.NoContent, update.Status);
+        var saved = await db.UserPreferences.AsNoTracking().SingleAsync();
+        Assert.False(saved.ReduceMotion);
+    }
+
+    [Fact]
     public async Task UpdateUserPreferencesAsync_RejectsAnotherCompanyAndInvalidCompanyNotification()
     {
         await using var db = CreateContext();
