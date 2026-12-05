@@ -246,6 +246,16 @@ namespace InventoryAPI.Controllers
             return Ok(new { result.Url, mensaje = result.Message });
         }
 
+        [HttpGet("{id}/2fa")]
+        public async Task<IActionResult> GetTwoFactorStatus(int id)
+        {
+            if (id != ObtenerUsuarioSeguro()) return Forbid();
+
+            var enabled = await userService.GetTwoFactorStatusAsync(id, ObtenerEmpresaSegura());
+            Response.Headers.CacheControl = "no-store";
+            return Ok(new { isTwoFactorEnabled = enabled });
+        }
+
         [EnableRateLimiting("auth")]
         [HttpPost("{id}/generate-2fa")]
         public async Task<IActionResult> Generate2FA(int id, [FromBody] TwoFactorReauthenticationDto request)

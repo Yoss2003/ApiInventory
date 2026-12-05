@@ -31,6 +31,7 @@ namespace InventoryAPI.Data
         public DbSet<SaleCustomerBenefitUsage> SaleCustomerBenefitUsages { get; set; }
         public DbSet<Profile> Profiles { get; set; }
         public DbSet<UserPreference> UserPreferences { get; set; }
+        public DbSet<UserTwoFactorSetting> UserTwoFactorSettings { get; set; }
         public DbSet<CompanySettings> CompanySettings { get; set; }
         public DbSet<Company> Companies { get; set; }
         public DbSet<Movement> Movements { get; set; }
@@ -108,6 +109,20 @@ namespace InventoryAPI.Data
                 e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
                 e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
             });
+            modelBuilder.Entity<UserTwoFactorSetting>(e =>
+            {
+                e.HasKey(x => new { x.UserId, x.CompanyId });
+                e.Property(x => x.Secret).HasMaxLength(128).IsRequired();
+                e.Property(x => x.UpdatedAtUtc).HasDefaultValueSql("CURRENT_TIMESTAMP");
+                e.HasIndex(x => x.CompanyId);
+                e.HasOne<User>().WithMany()
+                    .HasForeignKey(x => x.UserId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                e.HasOne<Company>().WithMany()
+                    .HasForeignKey(x => x.CompanyId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
             modelBuilder.Entity<UserPreference>(e =>
             {
                 e.Property(x => x.ShowThumbnails).HasDefaultValue(true);

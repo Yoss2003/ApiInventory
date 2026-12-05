@@ -14,6 +14,7 @@ namespace InventoryAPI.Services.IServices
         Task<(bool Success, string Url, string Message)> UpdatePhotoAsync(int id, int companyId, string base64Image, string contentRootPath);
         Task<(bool Success, string Secret, string QrUri)> Generate2FAAsync(int id, int companyId, string password);
         Task<(bool Success, string Message)> ApproveEmployeeAsync(int id, int companyId);
+        Task<bool> GetTwoFactorStatusAsync(int id, int companyId);
         Task<bool> Enable2FAAsync(int id, int companyId, string code);
         Task<bool> Disable2FAAsync(int id, int companyId, string password, string code);
         Task<bool> UpdateFcmTokenAsync(int userId, int companyId, string fcmToken);

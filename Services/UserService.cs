@@ -42,10 +42,10 @@ namespace InventoryAPI.Services
                 .Include(u => u.Employee)
                 .FirstOrDefaultAsync(u => u.Id == id && u.CompanyId == companyId);
 
-            return user is null ? null : MapToDto(user, includeSecurityState: true);
+            return user is null ? null : MapToDto(user);
         }
 
-        private static UserDTO MapToDto(User u, bool includeSecurityState = false)
+        private static UserDTO MapToDto(User u)
         {
             return new UserDTO
             {
@@ -60,7 +60,6 @@ namespace InventoryAPI.Services
                 PhoneNumber = u.PhoneNumber ?? "",
                 ProfilePictureUrl = u.ProfilePictureUrl ?? "",
                 IsActive = u.IsActive,
-                IsTwoFactorEnabled = includeSecurityState && u.IsTwoFactorEnabled,
                 RoleName = u.Role?.Name ?? "Usuario",
                 JobPositionId = u.Employee?.JobPositionId ?? 0,
                 AreaId = u.Employee?.AreaId ?? 0,
@@ -157,16 +156,28 @@ namespace InventoryAPI.Services
             if (!targetUser.IsActive || targetUser.StatusId != 1)
                 return (false, null, "Tu cuenta se encuentra inactiva o pendiente de validación.", false, false, true);
 
-            if (targetUser.IsTwoFactorEnabled)
+            var twoFactorSetting = await _workFlow.Repository<UserTwoFactorSetting>()
+                .Query(asNoTracking: true)
+                .FirstOrDefaultAsync(x => x.UserId == targetUser.Id && x.CompanyId == request.CompanyId);
+
+            if (twoFactorSetting?.IsEnabled == true)
             {
                 if (string.IsNullOrWhiteSpace(request.TwoFactorCode))
                     return (false, null, "Código 2FA requerido", true, false, false);
 
-                var secretBytes = Base32Encoding.ToBytes(targetUser.TwoFactorSecret);
-                var totp = new Totp(secretBytes);
-                bool isValid = totp.VerifyTotp(request.TwoFactorCode, out _, window: new VerificationWindow(2, 2));
+                bool isValid;
+                try
+                {
+                    var totp = new Totp(Base32Encoding.ToBytes(twoFactorSetting.Secret));
+                    isValid = totp.VerifyTotp(request.TwoFactorCode, out _, window: new VerificationWindow(2, 2));
+                }
+                catch (FormatException)
+                {
+                    isValid = false;
+                }
 
-                if (!isValid) return (false, null, "El código de seguridad es incorrecto o ha expirado.", false, false, false);
+                if (!isValid)
+                    return (false, null, "El código de seguridad es incorrecto o ha expirado.", false, false, false);
             }
 
             if (PasswordHashService.NeedsRehash(targetUser.Password ?? string.Empty))
@@ -237,35 +248,84 @@ namespace InventoryAPI.Services
             if (companyId <= 0 || string.IsNullOrWhiteSpace(password)) return (false, "", "");
 
             var user = await _workFlow.Repository<User>()
-                .Query(asNoTracking: false)
-                .FirstOrDefaultAsync(u => u.Id == id && u.CompanyId == companyId);
-            if (user == null || user.IsTwoFactorEnabled ||
-                !PasswordHashService.Verify(password, user.Password ?? string.Empty))
+                .Query(asNoTracking: true)
+                .FirstOrDefaultAsync(u => u.Id == id && (u.CompanyId == companyId || u.RoleId == 1));
+            if (user == null || !PasswordHashService.Verify(password, user.Password ?? string.Empty))
                 return (false, "", "");
-            var key = KeyGeneration.GenerateRandomKey(20);
-            var secret = Base32Encoding.ToString(key);
-            user.TwoFactorSecret = secret;
+
+            var settings = _workFlow.Repository<UserTwoFactorSetting>();
+            var setting = await settings.Query(asNoTracking: false)
+                .FirstOrDefaultAsync(x => x.UserId == id && x.CompanyId == companyId);
+            if (setting?.IsEnabled == true) return (false, "", "");
+
+            var secret = Base32Encoding.ToString(KeyGeneration.GenerateRandomKey(20));
+            if (setting is null)
+            {
+                setting = new UserTwoFactorSetting
+                {
+                    UserId = id,
+                    CompanyId = companyId,
+                    Secret = secret,
+                    IsEnabled = false,
+                    UpdatedAtUtc = DateTime.UtcNow
+                };
+                await settings.AddAsync(setting);
+            }
+            else
+            {
+                setting.Secret = secret;
+                setting.UpdatedAtUtc = DateTime.UtcNow;
+            }
+
             await _workFlow.CompleteAsync();
-            var qrUri = $"otpauth://totp/OmniStock:{user.Username}?secret={secret}&issuer=OmniStock";
+            var qrUri = $"otpauth://totp/OmniStock:{Uri.EscapeDataString(user.Username ?? "Usuario")}?secret={secret}&issuer=OmniStock";
             return (true, secret, qrUri);
+        }
+
+        public async Task<bool> GetTwoFactorStatusAsync(int id, int companyId)
+        {
+            if (companyId <= 0) return false;
+
+            var userExists = await _workFlow.Repository<User>()
+                .Query(asNoTracking: true)
+                .AnyAsync(u => u.Id == id && (u.CompanyId == companyId || u.RoleId == 1));
+            if (!userExists) return false;
+
+            return await _workFlow.Repository<UserTwoFactorSetting>()
+                .Query(asNoTracking: true)
+                .AnyAsync(x => x.UserId == id && x.CompanyId == companyId && x.IsEnabled);
         }
 
         public async Task<bool> Enable2FAAsync(int id, int companyId, string code)
         {
-            if (companyId <= 0) return false;
+            if (companyId <= 0 || string.IsNullOrWhiteSpace(code)) return false;
 
             var user = await _workFlow.Repository<User>()
+                .Query(asNoTracking: true)
+                .FirstOrDefaultAsync(u => u.Id == id && (u.CompanyId == companyId || u.RoleId == 1));
+            if (user is null) return false;
+
+            var setting = await _workFlow.Repository<UserTwoFactorSetting>()
                 .Query(asNoTracking: false)
-                .FirstOrDefaultAsync(u => u.Id == id && u.CompanyId == companyId);
-            if (user == null || string.IsNullOrEmpty(user.TwoFactorSecret)) return false;
-            var totp = new Totp(Base32Encoding.ToBytes(user.TwoFactorSecret));
-            if (totp.VerifyTotp(code, out _, window: new VerificationWindow(2, 2)))
+                .FirstOrDefaultAsync(x => x.UserId == id && x.CompanyId == companyId);
+            if (setting is null || setting.IsEnabled || string.IsNullOrWhiteSpace(setting.Secret)) return false;
+
+            bool validCode;
+            try
             {
-                user.IsTwoFactorEnabled = true;
-                await _workFlow.CompleteAsync();
-                return true;
+                var totp = new Totp(Base32Encoding.ToBytes(setting.Secret));
+                validCode = totp.VerifyTotp(code, out _, window: new VerificationWindow(2, 2));
             }
-            return false;
+            catch (FormatException)
+            {
+                return false;
+            }
+
+            if (!validCode) return false;
+            setting.IsEnabled = true;
+            setting.UpdatedAtUtc = DateTime.UtcNow;
+            await _workFlow.CompleteAsync();
+            return true;
         }
 
         public async Task<bool> Disable2FAAsync(int id, int companyId, string password, string code)
@@ -274,17 +334,21 @@ namespace InventoryAPI.Services
                 return false;
 
             var user = await _workFlow.Repository<User>()
+                .Query(asNoTracking: true)
+                .FirstOrDefaultAsync(u => u.Id == id && (u.CompanyId == companyId || u.RoleId == 1));
+            if (user is null || !PasswordHashService.Verify(password, user.Password ?? string.Empty))
+                return false;
+
+            var setting = await _workFlow.Repository<UserTwoFactorSetting>()
                 .Query(asNoTracking: false)
-                .FirstOrDefaultAsync(u => u.Id == id && u.CompanyId == companyId);
-            if (user == null || !user.IsTwoFactorEnabled ||
-                !PasswordHashService.Verify(password, user.Password ?? string.Empty) ||
-                string.IsNullOrWhiteSpace(user.TwoFactorSecret))
+                .FirstOrDefaultAsync(x => x.UserId == id && x.CompanyId == companyId);
+            if (setting is null || !setting.IsEnabled || string.IsNullOrWhiteSpace(setting.Secret))
                 return false;
 
             bool validCode;
             try
             {
-                var totp = new Totp(Base32Encoding.ToBytes(user.TwoFactorSecret));
+                var totp = new Totp(Base32Encoding.ToBytes(setting.Secret));
                 validCode = totp.VerifyTotp(code, out _, window: new VerificationWindow(1, 1));
             }
             catch (FormatException)
@@ -293,8 +357,9 @@ namespace InventoryAPI.Services
             }
 
             if (!validCode) return false;
-            user.IsTwoFactorEnabled = false;
-            user.TwoFactorSecret = null;
+            setting.IsEnabled = false;
+            setting.Secret = string.Empty;
+            setting.UpdatedAtUtc = DateTime.UtcNow;
             await _workFlow.CompleteAsync();
             return true;
         }
