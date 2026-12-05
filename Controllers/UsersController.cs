@@ -246,12 +246,18 @@ namespace InventoryAPI.Controllers
             return Ok(new { result.Url, mensaje = result.Message });
         }
 
+        [EnableRateLimiting("auth")]
         [HttpPost("{id}/generate-2fa")]
-        public async Task<IActionResult> Generate2FA(int id)
+        public async Task<IActionResult> Generate2FA(int id, [FromBody] TwoFactorReauthenticationDto request)
         {
             if (id != ObtenerUsuarioSeguro()) return Forbid();
-            var (Success, Secret, QrUri) = await userService.Generate2FAAsync(id, ObtenerEmpresaSegura());
-            return Success ? Ok(new { secret = Secret, qrUri = QrUri }) : NotFound();
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+
+            var (Success, Secret, QrUri) = await userService.Generate2FAAsync(
+                id, ObtenerEmpresaSegura(), request.Password);
+            return Success
+                ? Ok(new { secret = Secret, qrUri = QrUri })
+                : BadRequest(new { mensaje = "No se pudo iniciar la configuración de 2FA. Verifica tu contraseña y el estado actual." });
         }
 
         [EnableRateLimiting("auth")]
@@ -264,11 +270,17 @@ namespace InventoryAPI.Controllers
                 : BadRequest(new { mensaje = "Inválido" });
         }
 
+        [EnableRateLimiting("auth")]
         [HttpPost("{id}/disable-2fa")]
-        public async Task<IActionResult> Disable2FA(int id)
+        public async Task<IActionResult> Disable2FA(int id, [FromBody] TwoFactorReauthenticationDto request)
         {
             if (id != ObtenerUsuarioSeguro()) return Forbid();
-            return await userService.Disable2FAAsync(id, ObtenerEmpresaSegura()) ? Ok(new { mensaje = "Desactivado" }) : NotFound();
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+
+            return await userService.Disable2FAAsync(
+                id, ObtenerEmpresaSegura(), request.Password, request.Code)
+                ? Ok(new { mensaje = "Desactivado" })
+                : BadRequest(new { mensaje = "No se pudo desactivar 2FA. Verifica tu contraseña y el código vigente." });
         }
 
         [HttpGet("ApproveAccount/{id:int}")]
@@ -330,6 +342,14 @@ namespace InventoryAPI.Controllers
         public class PhotoUpdateDTO
         {
             public string Base64Image { get; set; } = string.Empty;
+        }
+
+        public sealed class TwoFactorReauthenticationDto
+        {
+            [System.ComponentModel.DataAnnotations.Required]
+            public string Password { get; set; } = string.Empty;
+
+            public string Code { get; set; } = string.Empty;
         }
     }
 }
