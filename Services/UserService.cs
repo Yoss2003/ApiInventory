@@ -29,7 +29,7 @@ namespace InventoryAPI.Services
                 .Include(u => u.Employee)
                 .Where(u => u.CompanyId == companyId)
                 .ToListAsync();
-            return [.. users.Select(MapToDto)];
+            return [.. users.Select(user => MapToDto(user))];
         }
 
         public async Task<UserDTO?> GetUserDtoByIdAsync(int id, int companyId)
@@ -42,10 +42,10 @@ namespace InventoryAPI.Services
                 .Include(u => u.Employee)
                 .FirstOrDefaultAsync(u => u.Id == id && u.CompanyId == companyId);
 
-            return user is null ? null : MapToDto(user);
+            return user is null ? null : MapToDto(user, includeSecurityState: true);
         }
 
-        private static UserDTO MapToDto(User u)
+        private static UserDTO MapToDto(User u, bool includeSecurityState = false)
         {
             return new UserDTO
             {
@@ -60,7 +60,7 @@ namespace InventoryAPI.Services
                 PhoneNumber = u.PhoneNumber ?? "",
                 ProfilePictureUrl = u.ProfilePictureUrl ?? "",
                 IsActive = u.IsActive,
-                IsTwoFactorEnabled = u.IsTwoFactorEnabled,
+                IsTwoFactorEnabled = includeSecurityState && u.IsTwoFactorEnabled,
                 RoleName = u.Role?.Name ?? "Usuario",
                 JobPositionId = u.Employee?.JobPositionId ?? 0,
                 AreaId = u.Employee?.AreaId ?? 0,
