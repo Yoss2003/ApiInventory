@@ -37,7 +37,6 @@ namespace InventoryAPI.Repositories
         public IGenericRepository<RolePermission> RolePermissions => Repository<RolePermission>();
         public IGenericRepository<Sale> Sales => Repository<Sale>();
         public IGenericRepository<SalesMode> SalesModes => Repository<SalesMode>();
-        public IGenericRepository<SecurityQuestion> SecurityQuestions => Repository<SecurityQuestion>();
         public IGenericRepository<Supplier> Suppliers => Repository<Supplier>();
         public IGenericRepository<Theme> Themes => Repository<Theme>();
         public IGenericRepository<TimeZoneItem> TimeZones => Repository<TimeZoneItem>();
