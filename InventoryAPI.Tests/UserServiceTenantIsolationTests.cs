@@ -108,7 +108,9 @@ public sealed class UserServiceTenantIsolationTests
             RoleId = 4,
             IsActive = true,
             StatusId = 1,
-            MustChangePassword = true
+            MustChangePassword = true,
+            PhoneNumber = "+51999999999",
+            ProfilePictureUrl = "https://cdn.example.test/profile/35.jpg"
         });
         await db.SaveChangesAsync();
 
@@ -126,6 +128,8 @@ public sealed class UserServiceTenantIsolationTests
         var persisted = await db.Users.AsNoTracking().SingleAsync(user => user.Id == 35);
         Assert.Equal("employee.updated", persisted.Username);
         Assert.True(persisted.MustChangePassword);
+        Assert.Equal("+51999999999", persisted.PhoneNumber);
+        Assert.Equal("https://cdn.example.test/profile/35.jpg", persisted.ProfilePictureUrl);
     }
 
     [Fact]
