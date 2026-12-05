@@ -7,6 +7,13 @@ namespace InventoryAPI.Controllers;
 
 public sealed class SalesController(ISaleService saleService) : BaseApiController
 {
+    [HttpGet("/api/SaleDetails")]
+    public async Task<IActionResult> GetSaleDetails()
+    {
+        if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
+        return Ok(await saleService.GetVisibleSaleDetailsAsync(companyId, userId, EsDesarrollador));
+    }
+
     [HttpGet]
     public async Task<IActionResult> GetSales()
     {
