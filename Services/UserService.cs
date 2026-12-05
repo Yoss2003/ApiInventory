@@ -231,14 +231,16 @@ namespace InventoryAPI.Services
             return (false, "", "No se envió ninguna imagen.");
         }
 
-        public async Task<(bool Success, string Secret, string QrUri)> Generate2FAAsync(int id, int companyId)
+        public async Task<(bool Success, string Secret, string QrUri)> Generate2FAAsync(int id, int companyId, string password)
         {
-            if (companyId <= 0) return (false, "", "");
+            if (companyId <= 0 || string.IsNullOrWhiteSpace(password)) return (false, "", "");
 
             var user = await _workFlow.Repository<User>()
                 .Query(asNoTracking: false)
                 .FirstOrDefaultAsync(u => u.Id == id && u.CompanyId == companyId);
-            if (user == null) return (false, "", "");
+            if (user == null || user.IsTwoFactorEnabled ||
+                !PasswordHashService.Verify(password, user.Password ?? string.Empty))
+                return (false, "", "");
             var key = KeyGeneration.GenerateRandomKey(20);
             var secret = Base32Encoding.ToString(key);
             user.TwoFactorSecret = secret;
@@ -265,14 +267,31 @@ namespace InventoryAPI.Services
             return false;
         }
 
-        public async Task<bool> Disable2FAAsync(int id, int companyId)
+        public async Task<bool> Disable2FAAsync(int id, int companyId, string password, string code)
         {
-            if (companyId <= 0) return false;
+            if (companyId <= 0 || string.IsNullOrWhiteSpace(password) || string.IsNullOrWhiteSpace(code))
+                return false;
 
             var user = await _workFlow.Repository<User>()
                 .Query(asNoTracking: false)
                 .FirstOrDefaultAsync(u => u.Id == id && u.CompanyId == companyId);
-            if (user == null) return false;
+            if (user == null || !user.IsTwoFactorEnabled ||
+                !PasswordHashService.Verify(password, user.Password ?? string.Empty) ||
+                string.IsNullOrWhiteSpace(user.TwoFactorSecret))
+                return false;
+
+            bool validCode;
+            try
+            {
+                var totp = new Totp(Base32Encoding.ToBytes(user.TwoFactorSecret));
+                validCode = totp.VerifyTotp(code, out _, window: new VerificationWindow(1, 1));
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
+
+            if (!validCode) return false;
             user.IsTwoFactorEnabled = false;
             user.TwoFactorSecret = null;
             await _workFlow.CompleteAsync();
