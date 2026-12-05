@@ -1,5 +1,6 @@
 using InventoryAPI.Services.IServices;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace InventoryAPI.Controllers;
 
@@ -7,6 +8,7 @@ namespace InventoryAPI.Controllers;
 // registros internos de Supplier de otras empresas.
 public sealed class ConsultasController(ISupplierService suppliers) : BaseApiController
 {
+    [EnableRateLimiting("external")]
     [HttpGet("ruc/{ruc}")]
     public async Task<IActionResult> Ruc(string ruc)
     {
