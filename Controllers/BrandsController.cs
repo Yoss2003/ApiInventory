@@ -13,7 +13,7 @@ public sealed class BrandsController(
     [HttpGet]
     public async Task<IActionResult> GetBrands()
     {
-        if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMaster)) return Forbid();
+        if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMasterCatalogsCatalogs)) return Forbid();
         if (!TryObtenerAmbito(out var companyId, out var userId)) return Unauthorized();
         return Ok(await brandService.GetVisibleBrandsAsync(companyId, userId, EsDesarrollador));
     }
