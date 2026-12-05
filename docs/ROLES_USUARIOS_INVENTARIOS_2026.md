@@ -15,13 +15,14 @@
 
 | Código | Uso |
 |---|---|
-| `VIEW_MASTER_INVENTORY` | Consultar el maestro de la empresa |
+| `VIEW_MASTER_INVENTORY` | Consultar el inventario maestro y los datos operativos protegidos de la empresa |
+| `VIEW_MASTER_CATALOGS` | Consultar catálogos de referencia (categorías, marcas, proveedores, perfiles y parámetros) sin acceso al inventario maestro ni a clientes |
 | `MANAGE_MASTER_CATALOG` | Crear/editar catálogos de la empresa |
 | `CREATE_INVENTORIES` | Crear, renombrar y desactivar inventarios operativos |
 | `MANAGE_INVENTORY_ACCESS` | Gestionar acceso a inventarios |
 | `MANAGE_USERS` | Crear y administrar usuarios de la empresa |
 
-El catálogo se siembra idempotentemente sin borrar permisos preexistentes. Roles 1 y 2 conservan capacidades implícitas para compatibilidad. **Solo el desarrollador puede cambiar la matriz de permisos de los roles 3+**, pues los roles son globales y afectan a todas las empresas. Los roles 1/2 están protegidos.
+`VIEW_MASTER_CATALOGS` se concede como permiso de lectura de referencia a los usuarios autenticados con ámbito de empresa; no implica `VIEW_MASTER_INVENTORY`. Los endpoints de clientes, beneficios e inventarios mantienen la autorización explícita `VIEW_MASTER_INVENTORY`. El catálogo de permisos se siembra idempotentemente sin borrar permisos preexistentes. Roles 1 y 2 conservan capacidades implícitas para compatibilidad. **Solo el desarrollador puede cambiar la matriz de permisos de los roles 3+**, pues los roles son globales y afectan a todas las empresas. Los roles 1/2 están protegidos.
 
 ## Endpoints
 
