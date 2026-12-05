@@ -132,7 +132,7 @@ public sealed class UserServiceTenantIsolationTests
             IsActive = true
         }, companyId: 3);
 
-        Assert.True(result.Success);
+        Assert.True(result.Success, result.Message);
         var persisted = await db.Users.AsNoTracking().SingleAsync(user => user.Id == 35);
         Assert.Equal("employee.updated", persisted.Username);
         Assert.True(persisted.MustChangePassword);
