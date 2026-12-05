@@ -78,9 +78,9 @@ public sealed class UserServiceTenantIsolationTests
         Assert.False(update.Success);
         Assert.False((await service.ApproveEmployeeAsync(25, companyId: 1)).Success);
         Assert.False((await service.UpdatePhotoAsync(25, companyId: 1, "not-base64", Path.GetTempPath())).Success);
-        Assert.False((await service.Generate2FAAsync(25, companyId: 1)).Success);
+        Assert.False((await service.Generate2FAAsync(25, companyId: 1, password: "wrong")).Success);
         Assert.False(await service.Enable2FAAsync(25, companyId: 1, "123456"));
-        Assert.False(await service.Disable2FAAsync(25, companyId: 1));
+        Assert.False(await service.Disable2FAAsync(25, companyId: 1, password: "wrong", code: "000000"));
         Assert.False(await service.UpdateFcmTokenAsync(25, companyId: 1, "foreign-fid"));
         Assert.False((await service.ChangeInitialPasswordAsync(25, companyId: 1, "NewPassword123!")).Success);
         Assert.False(await service.DeleteUserInCompanyAsync(25, companyId: 1, "1"));
