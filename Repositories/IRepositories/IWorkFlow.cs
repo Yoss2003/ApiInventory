@@ -30,7 +30,6 @@ namespace InventoryAPI.Repositories.IRepositories
         IGenericRepository<RolePermission> RolePermissions { get; }
         IGenericRepository<Sale> Sales { get; }
         IGenericRepository<SalesMode> SalesModes { get; }
-        IGenericRepository<SecurityQuestion> SecurityQuestions { get; }
         IGenericRepository<Supplier> Suppliers { get; }
         IGenericRepository<Theme> Themes { get; }
         IGenericRepository<TimeZoneItem> TimeZones { get; }

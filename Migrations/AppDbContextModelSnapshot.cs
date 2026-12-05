@@ -2091,59 +2091,6 @@ namespace InventoryAPI.Migrations
                     b.ToTable("SalesModes");
                 });
 
-            modelBuilder.Entity("InventoryAPI.Models.SecurityQuestion", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
-
-                    b.Property<string>("Answer1")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("Answer2")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("Answer3")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("Question1")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<int>("Question1Id")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Question2")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<int>("Question2Id")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Question3")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<int>("Question3Id")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("UserId")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Username")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.HasKey("Id");
-
-                    b.ToTable("SecurityQuestions");
-                });
-
             modelBuilder.Entity("InventoryAPI.Models.SharedInventory", b =>
                 {
                     b.Property<int>("Id")

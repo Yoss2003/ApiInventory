@@ -40,7 +40,6 @@ namespace InventoryAPI.Data
         public DbSet<SaleDetail> SaleDetails { get; set; }
         public DbSet<SaleInstallment> SaleInstallments { get; set; }
         public DbSet<SaleInstallmentReceipt> SaleInstallmentReceipts { get; set; }
-        public DbSet<SecurityQuestion> SecurityQuestions { get; set; }
         public DbSet<RecoveryAttempt> RecoveryAttempts { get; set; }
         public DbSet<HistoryLog> HistoryLogs { get; set; }
         public DbSet<ExportRoute> ExportRoutes { get; set; }

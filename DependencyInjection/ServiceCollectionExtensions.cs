@@ -73,7 +73,6 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IRoleService, RoleService>();
         services.AddScoped<ISaleService, SaleService>();
         services.AddScoped<ISalesModeService, SalesModeService>();
-        services.AddScoped<ISecurityQuestionService, SecurityQuestionService>();
         services.AddScoped<IThemeService, ThemeService>();
         services.AddScoped<ITimeZoneItemService, TimeZoneItemService>();
         services.AddScoped<IUserService, UserService>();
