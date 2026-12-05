@@ -18,6 +18,16 @@ public sealed class EndpointHardeningTests
     }
 
     [Fact]
+    public void LegacyRucConsultation_UsesExternalRateLimitPolicy()
+    {
+        var method = typeof(ConsultasController).GetMethod(nameof(ConsultasController.Ruc));
+        Assert.NotNull(method);
+        var attribute = method!.GetCustomAttribute<EnableRateLimitingAttribute>();
+        Assert.NotNull(attribute);
+        Assert.Equal("external", attribute!.PolicyName);
+    }
+
+    [Fact]
     public void SensitiveUserOperations_UseAuthenticationRateLimitPolicy()
     {
         AssertRateLimited(typeof(UsersController), nameof(UsersController.Enable2FA));
