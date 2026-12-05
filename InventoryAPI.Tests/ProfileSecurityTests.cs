@@ -108,7 +108,8 @@ public sealed class ProfileSecurityTests
             ThemeId = 2,
             NotificationId = 3,
             ShowThumbnails = true,
-            CompactView = false
+            CompactView = false,
+            ReduceMotion = true
         });
 
         Assert.Equal(ServiceStatus.NoContent, update.Status);
@@ -118,6 +119,7 @@ public sealed class ProfileSecurityTests
         Assert.Equal(3, saved.NotificationId);
         Assert.True(saved.ShowThumbnails);
         Assert.False(saved.CompactView);
+        Assert.True(saved.ReduceMotion);
 
         var legacyProfile = await db.Profiles.AsNoTracking().SingleAsync(p => p.Id == 5);
         Assert.Equal(2, legacyProfile.LanguageId);
@@ -140,13 +142,15 @@ public sealed class ProfileSecurityTests
         var foreignUser = await service.UpdateUserPreferencesAsync(10, 21, new UserPreferencesWriteDto
         {
             ShowThumbnails = true,
-            CompactView = false
+            CompactView = false,
+            ReduceMotion = false
         });
         var foreignNotification = await service.UpdateUserPreferencesAsync(10, 20, new UserPreferencesWriteDto
         {
             NotificationId = 3,
             ShowThumbnails = true,
-            CompactView = false
+            CompactView = false,
+            ReduceMotion = false
         });
 
         Assert.Equal(ServiceStatus.NotFound, foreignUser.Status);
@@ -172,6 +176,7 @@ public sealed class ProfileSecurityTests
         Assert.Null(typeof(UserPreferencesWriteDto).GetProperty("TimeZoneId"));
         Assert.True(preferences.ShowThumbnails);
         Assert.False(preferences.CompactView);
+        Assert.False(preferences.ReduceMotion);
         Assert.Empty(await db.UserPreferences.ToListAsync());
         Assert.Empty(await db.Profiles.ToListAsync());
     }
