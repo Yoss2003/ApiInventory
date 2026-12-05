@@ -1,13 +1,9 @@
-using InventoryAPI.Data;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
 namespace InventoryAPI.Migrations;
 
-[DbContext(typeof(AppDbContext))]
-[Migration("20261205020000_RemoveLegacySecurityQuestions")]
 public partial class RemoveLegacySecurityQuestions : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
