@@ -10,8 +10,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 namespace InventoryAPI.Migrations
 {
-    [DbContext(typeof(AppDbContext))]
-    partial class CompanyScopedTwoFactor
+        partial class CompanyScopedTwoFactor
     {
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
         {
