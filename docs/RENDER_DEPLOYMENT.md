@@ -50,6 +50,13 @@ Después de confirmar que puedes iniciar sesión con la cuenta desarrollador, el
 
 La clave secreta solo debe estar en el entorno del servidor. El bucket debe existir y conservar su configuración privada.
 
+
+### Protección de acceso a PostgreSQL
+
+OmniStock utiliza PostgreSQL exclusivamente desde esta API .NET; Angular no consulta las tablas mediante la Data API de Supabase. La migración `20261206011500_SecureSupabasePublicSchema` cierra el esquema `public` para `anon`, `authenticated` y `service_role`, elimina los permisos predeterminados que Supabase concede a esos roles y habilita RLS en las tablas de la aplicación. Las futuras tablas creadas por EF Core también nacen sin permisos para esos roles.
+
+Esta protección no afecta el bucket privado de Supabase Storage: la API continúa usando `Supabase__SecretKey` únicamente en el servidor. No agregar claves de Supabase al frontend ni conceder acceso directo a las tablas desde Angular.
+
 ### Correo saliente (SMTP)
 
 La configuración preferida usa:
