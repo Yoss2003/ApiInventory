@@ -36,9 +36,11 @@ En una base de datos nueva, la API crea de forma idempotente los roles reservado
 | `Bootstrap__Developer__Enabled` | Debe ser `true` únicamente para autorizar la creación inicial. |
 | `Bootstrap__Developer__Username` | Usuario único, entre 3 y 50 caracteres, sin espacios. |
 | `Bootstrap__Developer__Email` | Correo válido y único. |
+| `Bootstrap__Developer__FirstName` | Nombres del desarrollador, hasta 100 caracteres. |
+| `Bootstrap__Developer__LastName` | Apellidos del desarrollador, hasta 100 caracteres. |
 | `Bootstrap__Developer__Password` | Contraseña elegida por el responsable, entre 16 y 128 caracteres. |
 
-La cuenta se asocia a **Administración Central** (RUC `00000000000`), se guarda con hash PBKDF2 y no se envía por correo ni se devuelve en respuestas. No se crea un endpoint público de bootstrap. La API falla al iniciar si no existe un desarrollador y el bootstrap no está habilitado/configurado.
+La cuenta se asocia a **Administración Central** (RUC `00000000000`), crea su ficha de empleado con los nombres y apellidos configurados, se guarda con hash PBKDF2 y no se envía por correo ni se devuelve en respuestas. No se crea un endpoint público de bootstrap. La API falla al iniciar si no existe un desarrollador y el bootstrap no está habilitado/configurado.
 
 Después de confirmar que puedes iniciar sesión con la cuenta desarrollador, elimina las cuatro variables `Bootstrap__Developer__*` del servicio. La cuenta ya creada permanece; los siguientes arranques no vuelven a crearla ni cambian su contraseña. Si se pierde la contraseña, utiliza el proceso normal de recuperación/autorización, no vuelvas a habilitar el bootstrap para reemplazar una cuenta existente.
 
