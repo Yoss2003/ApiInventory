@@ -27,6 +27,21 @@ Configurar valores sensibles en Render > servicio > Environment. No guardar secr
 
 La configuración CORS acepta tanto un origen completo (`https://app.example.com`) como un hostname sin esquema (`app.example.com`). El Blueprint usa referencias de servicio para entregar el hostname público del frontend; el backend lo normaliza a HTTPS y elimina rutas, query y fragmentos.
 
+### Inicialización de la primera cuenta desarrollador
+
+En una base de datos nueva, la API crea de forma idempotente los roles reservados 1 (Desarrollador) y 2 (Administrador). Si todavía no existe ningún usuario con rol 1, el arranque exige estas variables temporales:
+
+| Variable de Render | Uso |
+| --- | --- |
+| `Bootstrap__Developer__Enabled` | Debe ser `true` únicamente para autorizar la creación inicial. |
+| `Bootstrap__Developer__Username` | Usuario único, entre 3 y 50 caracteres, sin espacios. |
+| `Bootstrap__Developer__Email` | Correo válido y único. |
+| `Bootstrap__Developer__Password` | Contraseña elegida por el responsable, entre 16 y 128 caracteres. |
+
+La cuenta se asocia a **Administración Central** (RUC `00000000000`), se guarda con hash PBKDF2 y no se envía por correo ni se devuelve en respuestas. No se crea un endpoint público de bootstrap. La API falla al iniciar si no existe un desarrollador y el bootstrap no está habilitado/configurado.
+
+Después de confirmar que puedes iniciar sesión con la cuenta desarrollador, elimina las cuatro variables `Bootstrap__Developer__*` del servicio. La cuenta ya creada permanece; los siguientes arranques no vuelven a crearla ni cambian su contraseña. Si se pierde la contraseña, utiliza el proceso normal de recuperación/autorización, no vuelvas a habilitar el bootstrap para reemplazar una cuenta existente.
+
 ### Almacenamiento privado de archivos
 
 - `Supabase__Url`
