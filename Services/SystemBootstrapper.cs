@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Data;
 using InventoryAPI.Data;
 using InventoryAPI.Models;
 using InventoryAPI.Security;
@@ -22,12 +23,31 @@ public static class SystemBootstrapper
         ILogger logger,
         CancellationToken cancellationToken = default)
     {
+        var isPostgres = string.Equals(
+            db.Database.ProviderName,
+            "Npgsql.EntityFrameworkCore.PostgreSQL",
+            StringComparison.Ordinal);
+
+        await using var transaction = isPostgres
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken)
+            : null;
+
+        if (isPostgres)
+        {
+            // Serializa el bootstrap si Render inicia más de una instancia simultáneamente.
+            await db.Database.ExecuteSqlRawAsync(
+                "SELECT pg_advisory_xact_lock(731904221);",
+                cancellationToken);
+        }
+
         await EnsureSystemRolesAsync(db, cancellationToken);
         await SynchronizeRoleSequenceAsync(db, cancellationToken);
 
         if (await db.Users.AnyAsync(user => user.RoleId == DeveloperRoleId, cancellationToken))
         {
             logger.LogInformation("La cuenta desarrollador ya está inicializada.");
+            if (transaction is not null)
+                await transaction.CommitAsync(cancellationToken);
             return;
         }
 
@@ -85,6 +105,9 @@ public static class SystemBootstrapper
 
         db.Users.Add(developer);
         await db.SaveChangesAsync(cancellationToken);
+
+        if (transaction is not null)
+            await transaction.CommitAsync(cancellationToken);
 
         logger.LogWarning(
             "Se creó la cuenta inicial de desarrollador con UserId {UserId}. Retira los secretos Bootstrap__Developer del entorno después de verificar el acceso.",
