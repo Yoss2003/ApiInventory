@@ -65,6 +65,30 @@ builder.Services.AddInventoryApplicationServices();
 builder.Services.AddInventoryAuthentication(builder.Configuration, jwtKey);
 
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+allowedOrigins = allowedOrigins
+    .Where(origin => !string.IsNullOrWhiteSpace(origin))
+    .Select(origin =>
+    {
+        var normalizedOrigin = origin.Trim();
+        if (!normalizedOrigin.Contains("://", StringComparison.Ordinal))
+            normalizedOrigin = $"https://{normalizedOrigin}";
+
+        if (!Uri.TryCreate(normalizedOrigin, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            (uri.AbsolutePath != "/" && uri.AbsolutePath.Length > 0) ||
+            !string.IsNullOrEmpty(uri.Query) ||
+            !string.IsNullOrEmpty(uri.Fragment))
+        {
+            throw new InvalidOperationException(
+                $"Cors:AllowedOrigins contiene un origen inválido: '{origin}'.");
+        }
+
+        return uri.GetLeftPart(UriPartial.Authority);
+    })
+    .Distinct(StringComparer.OrdinalIgnoreCase)
+    .ToArray();
+
 if (allowedOrigins.Length == 0 && builder.Environment.IsDevelopment())
     allowedOrigins = ["http://localhost:4200"];
 
