@@ -59,6 +59,8 @@ public static class SystemBootstrapper
 
         var username = configuration["Bootstrap:Developer:Username"]?.Trim();
         var email = configuration["Bootstrap:Developer:Email"]?.Trim();
+        var firstName = configuration["Bootstrap:Developer:FirstName"]?.Trim();
+        var lastName = configuration["Bootstrap:Developer:LastName"]?.Trim();
         var password = configuration["Bootstrap:Developer:Password"];
 
         if (string.IsNullOrWhiteSpace(username) || username.Length is < 3 or > 50 ||
@@ -68,6 +70,12 @@ public static class SystemBootstrapper
         if (string.IsNullOrWhiteSpace(email) || email.Length > 254 ||
             !new EmailAddressAttribute().IsValid(email))
             throw new InvalidOperationException("Bootstrap__Developer__Email debe ser un correo válido.");
+
+        if (string.IsNullOrWhiteSpace(firstName) || firstName.Length > 100)
+            throw new InvalidOperationException("Bootstrap__Developer__FirstName debe tener entre 1 y 100 caracteres.");
+
+        if (string.IsNullOrWhiteSpace(lastName) || lastName.Length > 100)
+            throw new InvalidOperationException("Bootstrap__Developer__LastName debe tener entre 1 y 100 caracteres.");
 
         if (string.IsNullOrWhiteSpace(password) || password.Length is < 16 or > 128)
             throw new InvalidOperationException("Bootstrap__Developer__Password debe tener entre 16 y 128 caracteres.");
@@ -104,6 +112,17 @@ public static class SystemBootstrapper
         };
 
         db.Users.Add(developer);
+        await db.SaveChangesAsync(cancellationToken);
+
+        db.Employees.Add(new Employee
+        {
+            UserId = developer.Id,
+            CompanyId = centralCompany.Id,
+            FirstName = firstName,
+            LastName = lastName,
+            IsActive = true,
+            StatusId = 1
+        });
         await db.SaveChangesAsync(cancellationToken);
 
         if (transaction is not null)
