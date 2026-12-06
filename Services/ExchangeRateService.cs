@@ -4,10 +4,15 @@ using InventoryAPI.Repositories.IRepositories;
 using InventoryAPI.Services.IServices;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 
 namespace InventoryAPI.Services;
 
-public sealed class ExchangeRateService(IWorkFlow workFlow, HttpClient httpClient, IDecolectaTokenProvider decolectaTokens)
+public sealed class ExchangeRateService(
+    IWorkFlow workFlow,
+    HttpClient httpClient,
+    IDecolectaTokenProvider decolectaTokens,
+    ILogger<ExchangeRateService> logger)
     : WorkContainer<ExchangeRate>(workFlow), IExchangeRateService
 {
     public async Task<ExchangeRate> GetTodayExchangeRateAsync(string? currency)
@@ -29,7 +34,13 @@ public sealed class ExchangeRateService(IWorkFlow workFlow, HttpClient httpClien
                 using var request = new HttpRequestMessage(HttpMethod.Get, url);
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 using var response = await httpClient.SendAsync(request);
-                if (response.IsSuccessStatusCode)
+                if (!response.IsSuccessStatusCode)
+                {
+                    logger.LogWarning(
+                        "Decolecta devolvió HTTP {StatusCode} al consultar el tipo de cambio {Currency}.",
+                        (int)response.StatusCode, code);
+                }
+                else
                 {
                     using var data = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
                     var root = data.RootElement;
@@ -43,7 +54,36 @@ public sealed class ExchangeRateService(IWorkFlow workFlow, HttpClient httpClien
                     }
                 }
             }
-            catch (Exception) { /* Usar únicamente historial real, nunca tasas inventadas. */ }
+            catch (HttpRequestException ex)
+            {
+                logger.LogWarning(ex,
+                    "No se pudo consultar Decolecta para el tipo de cambio {Currency}; se intentará usar el último dato histórico.",
+                    code);
+            }
+            catch (TaskCanceledException ex)
+            {
+                logger.LogWarning(ex,
+                    "La consulta a Decolecta agotó el tiempo de espera para {Currency}; se intentará usar el último dato histórico.",
+                    code);
+            }
+            catch (JsonException ex)
+            {
+                logger.LogWarning(ex,
+                    "Decolecta devolvió una respuesta JSON no válida para {Currency}; se intentará usar el último dato histórico.",
+                    code);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex,
+                    "Error inesperado al procesar el tipo de cambio {Currency}; se intentará usar el último dato histórico.",
+                    code);
+            }
+        }
+        else
+        {
+            logger.LogWarning(
+                "No hay un token de Decolecta configurado para tipo de cambio {Currency}; se intentará usar el último dato histórico.",
+                code);
         }
         var history = await _workFlow.Repository<ExchangeRate>().FindAsync(x => x.BaseCurrency == code);
         var previous = history.OrderByDescending(x => x.Date).FirstOrDefault();
