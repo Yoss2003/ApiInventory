@@ -471,7 +471,7 @@ namespace InventoryAPI.Services
             if (user is InventoryAPI.Models.Interfaces.ISoftDelete softDeleteEntity)
             {
                 softDeleteEntity.IsActive = false;
-                softDeleteEntity.DeletionDate = DateTime.Now;
+                softDeleteEntity.DeletionDate = DateTime.UtcNow;
                 softDeleteEntity.DeletionUser = deletedBy;
                 _workFlow.Repository<User>().Update(user);
             }

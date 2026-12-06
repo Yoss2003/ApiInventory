@@ -14,7 +14,7 @@ namespace InventoryAPI.Models
         public int InventoryId { get; set; }
         public int UserId { get; set; }
         public AccessMode AccessLevel { get; set; }
-        public DateTime SharedDate { get; set; } = DateTime.Now;
+        public DateTime SharedDate { get; set; } = DateTime.UtcNow;
         [JsonIgnore]
         public Inventory? Inventory { get; set; }
         public User? User { get; set; }

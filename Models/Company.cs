@@ -23,7 +23,7 @@ namespace InventoryAPI.Models
         public string? PrimaryColorHex { get; set; }
 
         public bool IsActive { get; set; } = true;
-        public DateTime RegistrationDate { get; set; } = DateTime.Now;
+        public DateTime RegistrationDate { get; set; } = DateTime.UtcNow;
         public List<User>? Users { get; set; }
         public DateTime? DeletionDate { get; set; }
         public string? DeletionUser { get; set; }
