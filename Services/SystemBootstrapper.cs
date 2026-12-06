@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using InventoryAPI.Data;
 using InventoryAPI.Models;
+using InventoryAPI.Security;
 using Microsoft.EntityFrameworkCore;
 
 namespace InventoryAPI.Services;
@@ -73,7 +74,7 @@ public static class SystemBootstrapper
         {
             Username = username,
             Email = email,
-            Password = Security.PasswordHashService.HashPassword(password),
+            Password = PasswordHashService.HashPassword(password),
             RoleId = DeveloperRoleId,
             CompanyId = centralCompany.Id,
             IsActive = true,
