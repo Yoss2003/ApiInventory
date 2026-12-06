@@ -27,6 +27,6 @@ namespace InventoryAPI.Models
         public bool IsActive { get; set; } = true;
 
         [Required]
-        public DateTime RegistrationDate { get; set; } = DateTime.Now;
+        public DateTime RegistrationDate { get; set; } = DateTime.UtcNow;
     }
 }

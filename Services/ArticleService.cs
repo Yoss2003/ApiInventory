@@ -535,7 +535,7 @@ namespace InventoryAPI.Services
 
                 var nuevoLog = new HistoryLog
                 {
-                    LogDate = DateTime.Now,
+                    LogDate = DateTime.UtcNow,
                     Username = nombreEmpleado,
                     ModuleName = "Inventario",
                     ActionName = "Modificación",

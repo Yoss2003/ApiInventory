@@ -24,7 +24,7 @@ namespace InventoryAPI.Models
 
         // Puente hacia sus datos biográficos
         public Employee? Employee { get; set; }
-        public DateTime? CreatedAt { get; set; } = DateTime.Now;
+        public DateTime? CreatedAt { get; set; } = DateTime.UtcNow;
         public string? FcmToken { get; set; }
 
         [NotMapped]

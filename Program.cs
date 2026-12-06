@@ -187,7 +187,7 @@ if (!app.Environment.IsEnvironment("Testing"))
                     LogoUrl = "dotnet_bot.png",
                     PrimaryColorHex = "#8A2BE2",
                     IsActive = true,
-                    RegistrationDate = DateTime.Now
+                    RegistrationDate = DateTime.UtcNow
                 };
 
                 context.Companies.Add(defaultCompany);
