@@ -8,6 +8,7 @@ using InventoryAPI.Services;
 using InventoryAPI.Security;
 using InventoryAPI.Services.IServices;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -84,7 +85,18 @@ builder.Services.AddCors(options =>
 if (!builder.Environment.IsDevelopment() && allowedOrigins.Length == 0)
     throw new InvalidOperationException("Cors:AllowedOrigins debe tener al menos un origen configurado en producción.");
 
+// Render terminates TLS at its ingress and forwards the original scheme.
+// Trust forwarded headers from the hosting proxy so HTTPS redirection and
+// generated absolute URLs use the public request scheme.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
 var app = builder.Build();
+app.UseForwardedHeaders();
 
 try
 {
