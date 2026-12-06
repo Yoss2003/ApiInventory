@@ -20,7 +20,7 @@ public sealed class MigrationSnapshotTests
         var modelDiffer = context.GetService<IMigrationsModelDiffer>();
         var latestMigration = migrationsAssembly.Migrations.Last();
 
-        Assert.Equal("20261205230000_CompanyScopedTwoFactor", latestMigration.Key);
+        Assert.Equal("20261206011500_SecureSupabasePublicSchema", latestMigration.Key);
 
         var migration = migrationsAssembly.CreateMigration(
             latestMigration.Value,
