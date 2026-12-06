@@ -42,7 +42,7 @@ En una base de datos nueva, la API crea de forma idempotente los roles reservado
 
 La cuenta se asocia a **Administración Central** (RUC `00000000000`), crea su ficha de empleado con los nombres y apellidos configurados, se guarda con hash PBKDF2 y no se envía por correo ni se devuelve en respuestas. No se crea un endpoint público de bootstrap. La API falla al iniciar si no existe un desarrollador y el bootstrap no está habilitado/configurado.
 
-Después de confirmar que puedes iniciar sesión con la cuenta desarrollador, elimina las cuatro variables `Bootstrap__Developer__*` del servicio. La cuenta ya creada permanece; los siguientes arranques no vuelven a crearla ni cambian su contraseña. Si se pierde la contraseña, utiliza el proceso normal de recuperación/autorización, no vuelvas a habilitar el bootstrap para reemplazar una cuenta existente.
+Después de confirmar que puedes iniciar sesión con la cuenta desarrollador, elimina las seis variables `Bootstrap__Developer__*` del servicio. La cuenta ya creada permanece; los siguientes arranques no vuelven a crearla ni cambian su contraseña. Si se pierde la contraseña, utiliza el proceso normal de recuperación/autorización, no vuelvas a habilitar el bootstrap para reemplazar una cuenta existente.
 
 ### Almacenamiento privado de archivos
 
