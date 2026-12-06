@@ -27,6 +27,8 @@ public sealed class SystemBootstrapperTests
             ("Bootstrap:Developer:Enabled", "true"),
             ("Bootstrap:Developer:Username", "omnistock.dev"),
             ("Bootstrap:Developer:Email", "developer@example.test"),
+            ("Bootstrap:Developer:FirstName", "Yossimar"),
+            ("Bootstrap:Developer:LastName", "Mercado Garcia"),
             ("Bootstrap:Developer:Password", "Initial-Developer-Password-2026!"));
 
         await SystemBootstrapper.EnsureAsync(
@@ -53,6 +55,12 @@ public sealed class SystemBootstrapperTests
         Assert.True(PasswordHashService.Verify(
             "Initial-Developer-Password-2026!", developer.Password!));
         Assert.False(developer.MustChangePassword);
+
+        var employee = await db.Employees.SingleAsync();
+        Assert.Equal(developer.Id, employee.UserId);
+        Assert.Equal("Yossimar", employee.FirstName);
+        Assert.Equal("Mercado Garcia", employee.LastName);
+        Assert.Equal(1, employee.CompanyId);
     }
 
     [Fact]
@@ -72,6 +80,8 @@ public sealed class SystemBootstrapperTests
             ("Bootstrap:Developer:Enabled", "true"),
             ("Bootstrap:Developer:Username", "omnistock.dev"),
             ("Bootstrap:Developer:Email", "developer@example.test"),
+            ("Bootstrap:Developer:FirstName", "Yossimar"),
+            ("Bootstrap:Developer:LastName", "Mercado Garcia"),
             ("Bootstrap:Developer:Password", "Initial-Developer-Password-2026!"));
         await SystemBootstrapper.EnsureAsync(db, firstConfiguration, NullLogger.Instance);
 
@@ -81,6 +91,8 @@ public sealed class SystemBootstrapperTests
             ("Bootstrap:Developer:Enabled", "true"),
             ("Bootstrap:Developer:Username", "another.dev"),
             ("Bootstrap:Developer:Email", "another@example.test"),
+            ("Bootstrap:Developer:FirstName", "Another"),
+            ("Bootstrap:Developer:LastName", "Developer"),
             ("Bootstrap:Developer:Password", "Different-Password-For-Later-2026!"));
         await SystemBootstrapper.EnsureAsync(db, laterConfiguration, NullLogger.Instance);
 
@@ -126,6 +138,8 @@ public sealed class SystemBootstrapperTests
             ("Bootstrap:Developer:Enabled", "true"),
             ("Bootstrap:Developer:Username", "omnistock.dev"),
             ("Bootstrap:Developer:Email", "developer@example.test"),
+            ("Bootstrap:Developer:FirstName", "Yossimar"),
+            ("Bootstrap:Developer:LastName", "Mercado Garcia"),
             ("Bootstrap:Developer:Password", "short"));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
