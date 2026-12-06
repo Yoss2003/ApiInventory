@@ -205,6 +205,10 @@ if (!app.Environment.IsEnvironment("Testing"))
                 await context.SaveChangesAsync();
             }
 
+            var bootstrapLogger = services.GetRequiredService<ILoggerFactory>()
+                .CreateLogger("SystemBootstrapper");
+            await SystemBootstrapper.EnsureAsync(context, builder.Configuration, bootstrapLogger);
+
             await InventoryProvisioner.EnsureExistingAsync(context);
 
             await using (var permissionsTx = await context.Database.BeginTransactionAsync())
