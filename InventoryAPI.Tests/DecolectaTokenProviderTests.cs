@@ -46,7 +46,7 @@ public sealed class DecolectaTokenProviderTests
     }
 
     [Fact]
-    public async Task PrefersSpecificTokens_OverDatabaseFallback()
+    public async Task PrefersSharedDecolectaToken_ForExchange_WhenAccountUsesSingleApiKey()
     {
         await using var db = CreateContext();
         db.Parameters.Add(new Parameters
@@ -71,6 +71,6 @@ public sealed class DecolectaTokenProviderTests
         var provider = new DecolectaTokenProvider(config, db);
 
         Assert.Equal("doc-token", await provider.GetDocumentTokenAsync());
-        Assert.Equal("fx-token", await provider.GetExchangeTokenAsync());
+        Assert.Equal("doc-token", await provider.GetExchangeTokenAsync());
     }
 }
