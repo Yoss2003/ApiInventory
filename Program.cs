@@ -208,6 +208,7 @@ if (!app.Environment.IsEnvironment("Testing"))
             var bootstrapLogger = services.GetRequiredService<ILoggerFactory>()
                 .CreateLogger("SystemBootstrapper");
             await SystemBootstrapper.EnsureAsync(context, builder.Configuration, bootstrapLogger);
+            await ReferenceDataBootstrapper.EnsureAsync(context, bootstrapLogger);
 
             await InventoryProvisioner.EnsureExistingAsync(context);
 
