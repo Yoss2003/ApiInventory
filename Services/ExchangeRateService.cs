@@ -80,7 +80,7 @@ public sealed class ExchangeRateService(
                     using var request = new HttpRequestMessage(HttpMethod.Get, url);
                     request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                     request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-                    response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+                    response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead);
 
                     if (response.StatusCode == HttpStatusCode.TooManyRequests)
                     {
@@ -140,7 +140,7 @@ public sealed class ExchangeRateService(
                 if (ProviderCooldowns.TryGetValue("*", out var providerCooldown) && providerCooldown <= DateTimeOffset.UtcNow)
                     ProviderCooldowns.TryRemove("*", out _);
                 return record;
-                    }
+                }
             }
             catch (HttpRequestException ex)
             {
