@@ -1242,7 +1242,10 @@ namespace InventoryAPI.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
 
-                    b.Property<decimal>("BuyPrice")
+                    b.Property<decimal?>("AccountingPrice")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal?>("BuyPrice")
                         .HasColumnType("decimal(18,4)");
 
                     b.Property<DateTime>("Date")
@@ -1253,7 +1256,7 @@ namespace InventoryAPI.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
 
-                    b.Property<decimal>("SellPrice")
+                    b.Property<decimal?>("SellPrice")
                         .HasColumnType("decimal(18,4)");
 
                     b.HasKey("Id");
