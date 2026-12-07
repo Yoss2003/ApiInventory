@@ -23,6 +23,7 @@ public sealed class ExchangeRateService(
     private static readonly SemaphoreSlim ProviderRequestLock = new(1, 1);
     private static readonly ConcurrentDictionary<string, DateTimeOffset> ProviderCooldowns = new();
     private static readonly ConcurrentDictionary<string, (ExchangeRate Rate, DateTimeOffset ExpiresAt)> MemoryCache = new();
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> AccountingRetryAt = new();
 
     public async Task<ExchangeRate> GetTodayExchangeRateAsync(string? currency)
     {
@@ -32,27 +33,27 @@ public sealed class ExchangeRateService(
         var peruToday = GetPeruToday();
         var memoryKey = $"{code}:{peruToday:yyyy-MM-dd}";
         if (MemoryCache.TryGetValue(memoryKey, out var cached) && cached.ExpiresAt > DateTimeOffset.UtcNow)
-            return cached.Rate;
+            return await EnsureAccountingPriceAsync(cached.Rate, code);
 
         var repository = _workFlow.Repository<ExchangeRate>();
         var todayRecord = (await repository.FindAsync(x =>
                 x.BaseCurrency == code && x.Date.Date == peruToday &&
                 x.BuyPrice != null && x.SellPrice != null))
             .FirstOrDefault();
-        if (todayRecord != null) return todayRecord;
+        if (todayRecord != null) return await EnsureAccountingPriceAsync(todayRecord, code);
 
         var requestLock = RequestLocks.GetOrAdd(memoryKey, _ => new SemaphoreSlim(1, 1));
         await requestLock.WaitAsync();
         try
         {
             if (MemoryCache.TryGetValue(memoryKey, out cached) && cached.ExpiresAt > DateTimeOffset.UtcNow)
-                return cached.Rate;
+                return await EnsureAccountingPriceAsync(cached.Rate, code);
 
             todayRecord = (await repository.FindAsync(x =>
                 x.BaseCurrency == code && x.Date.Date == peruToday &&
                 x.BuyPrice != null && x.SellPrice != null))
                 .FirstOrDefault();
-            if (todayRecord != null) return todayRecord;
+            if (todayRecord != null) return await EnsureAccountingPriceAsync(todayRecord, code);
 
             if (ProviderCooldowns.TryGetValue("*", out var providerRetryAt) && providerRetryAt > DateTimeOffset.UtcNow)
                 return await GetHistoricalOrThrowAsync(code);
@@ -146,8 +147,11 @@ public sealed class ExchangeRateService(
                         QuoteCurrency = "PEN",
                         BuyPrice = buy,
                         SellPrice = sell,
+                        AccountingPrice = await FetchAccountingPriceAsync(token, code, rateDate),
                         Date = rateDate
                     };
+                    if (record.AccountingPrice is null)
+                        AccountingRetryAt[$"{code}:{rateDate:yyyy-MM-dd}"] = DateTimeOffset.UtcNow.AddMinutes(30);
 
                     await repository.AddAsync(record);
                 }
@@ -158,7 +162,11 @@ public sealed class ExchangeRateService(
                     record.QuoteCurrency = "PEN";
                     record.BuyPrice = buy;
                     record.SellPrice = sell;
-                    record.AccountingPrice = null;
+                    record.AccountingPrice ??= await FetchAccountingPriceAsync(token, code, rateDate);
+                    if (record.AccountingPrice is null)
+                        AccountingRetryAt[$"{code}:{rateDate:yyyy-MM-dd}"] = DateTimeOffset.UtcNow.AddMinutes(30);
+                    else
+                        AccountingRetryAt.TryRemove($"{code}:{rateDate:yyyy-MM-dd}", out _);
                     record.Date = rateDate;
                     repository.Update(record);
                 }
@@ -194,6 +202,101 @@ public sealed class ExchangeRateService(
         finally
         {
             requestLock.Release();
+        }
+    }
+
+    private async Task<ExchangeRate> EnsureAccountingPriceAsync(ExchangeRate rate, string code)
+    {
+        if (rate.AccountingPrice is > 0) return rate;
+
+        var key = $"{code}:{rate.Date:yyyy-MM-dd}";
+        if (AccountingRetryAt.TryGetValue(key, out var retryAt) && retryAt > DateTimeOffset.UtcNow)
+            return rate;
+
+        try
+        {
+            var token = await decolectaTokens.GetExchangeTokenAsync();
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                AccountingRetryAt[key] = DateTimeOffset.UtcNow.AddMinutes(30);
+                return rate;
+            }
+
+            var accounting = await FetchAccountingPriceAsync(token, code, rate.Date);
+            if (accounting is null)
+            {
+                AccountingRetryAt[key] = DateTimeOffset.UtcNow.AddMinutes(30);
+                return rate;
+            }
+
+            rate.AccountingPrice = accounting;
+            _workFlow.Repository<ExchangeRate>().Update(rate);
+            await _workFlow.CompleteAsync();
+            AccountingRetryAt.TryRemove(key, out _);
+            MemoryCache[key] = (rate, DateTimeOffset.UtcNow.AddMinutes(30));
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "No se pudo consultar la cotización contable SBS para {Currency}.", code);
+            AccountingRetryAt[key] = DateTimeOffset.UtcNow.AddMinutes(30);
+        }
+
+        return rate;
+    }
+
+    private async Task<decimal?> FetchAccountingPriceAsync(string token, string code, DateTime rateDate)
+    {
+        var date = rateDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var url = $"https://api.decolecta.com/v1/tipo-cambio/sbs/accounting?currency={code}&date={date}";
+
+        await ProviderRequestLock.WaitAsync();
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead);
+            if (!response.IsSuccessStatusCode)
+            {
+                logger.LogWarning("Decolecta devolvió HTTP {StatusCode} al consultar cotización contable {Currency} para {Date}.",
+                    (int)response.StatusCode, code, date);
+                return null;
+            }
+
+            using var data = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var root = data.RootElement;
+            if (root.ValueKind == JsonValueKind.Array)
+            {
+                if (root.GetArrayLength() == 0) return null;
+                root = root[0];
+            }
+
+            if (root.ValueKind != JsonValueKind.Object ||
+                !TryRate(root, "price", out var price) || price <= 0)
+                return null;
+
+            if (root.TryGetProperty("base_currency", out var currency) &&
+                currency.ValueKind == JsonValueKind.String &&
+                !string.Equals(currency.GetString(), code, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            if (root.TryGetProperty("date", out var returnedDate) &&
+                returnedDate.ValueKind == JsonValueKind.String &&
+                DateTime.TryParse(returnedDate.GetString(), CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal, out var parsedDate) &&
+                parsedDate.Date != rateDate.Date)
+                return null;
+
+            return price;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Error al procesar la cotización contable SBS de {Currency} para {Date}.", code, date);
+            return null;
+        }
+        finally
+        {
+            ProviderRequestLock.Release();
         }
     }
 
