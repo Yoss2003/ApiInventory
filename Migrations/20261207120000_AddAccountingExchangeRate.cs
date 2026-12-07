@@ -37,6 +37,15 @@ public partial class AddAccountingExchangeRate : Migration
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        // The legacy schema has no accounting-only field. Preserve the EUR numeric
+        // value when downgrading, while acknowledging that the old schema cannot
+        // represent the distinction between an accounting quote and a buy/sell spread.
+        migrationBuilder.Sql("""
+            UPDATE "ExchangeRates"
+            SET "BuyPrice" = "AccountingPrice", "SellPrice" = "AccountingPrice"
+            WHERE "BaseCurrency" = 'EUR' AND "AccountingPrice" IS NOT NULL;
+            """);
+
         migrationBuilder.DropColumn(name: "AccountingPrice", table: "ExchangeRates");
 
         migrationBuilder.AlterColumn<decimal>(
