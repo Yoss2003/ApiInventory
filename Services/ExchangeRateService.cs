@@ -141,13 +141,15 @@ public sealed class ExchangeRateService(
 
                 if (record is null)
                 {
+                    var accountingRate = await FetchAccountingPriceAsync(token, code, rateDate);
                     record = new ExchangeRate
                     {
                         BaseCurrency = code,
                         QuoteCurrency = "PEN",
                         BuyPrice = buy,
                         SellPrice = sell,
-                        AccountingPrice = await FetchAccountingPriceAsync(token, code, rateDate),
+                        AccountingPrice = accountingRate?.Price,
+                        AccountingDate = accountingRate?.Date,
                         Date = rateDate
                     };
                     if (record.AccountingPrice is null)
@@ -162,7 +164,15 @@ public sealed class ExchangeRateService(
                     record.QuoteCurrency = "PEN";
                     record.BuyPrice = buy;
                     record.SellPrice = sell;
-                    record.AccountingPrice ??= await FetchAccountingPriceAsync(token, code, rateDate);
+                    if (record.AccountingPrice is null)
+                    {
+                        var accountingRate = await FetchAccountingPriceAsync(token, code, rateDate);
+                        if (accountingRate is not null)
+                        {
+                            record.AccountingPrice = accountingRate.Price;
+                            record.AccountingDate = accountingRate.Date;
+                        }
+                    }
                     if (record.AccountingPrice is null)
                         AccountingRetryAt[$"{code}:{rateDate:yyyy-MM-dd}"] = DateTimeOffset.UtcNow.AddMinutes(30);
                     else
@@ -234,7 +244,8 @@ public sealed class ExchangeRateService(
                 return rate;
             }
 
-            rate.AccountingPrice = accounting;
+            rate.AccountingPrice = accounting.Price;
+            rate.AccountingDate = accounting.Date;
             _workFlow.Repository<ExchangeRate>().Update(rate);
             await _workFlow.CompleteAsync();
             AccountingRetryAt.TryRemove(key, out _);
@@ -249,7 +260,7 @@ public sealed class ExchangeRateService(
         return rate;
     }
 
-    private async Task<decimal?> FetchAccountingPriceAsync(string token, string code, DateTime rateDate)
+    private async Task<AccountingRate?> FetchAccountingPriceAsync(string token, string code, DateTime rateDate)
     {
         var date = rateDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var url = $"https://api.decolecta.com/v1/tipo-cambio/sbs/accounting?currency={code}&date={date}";
@@ -278,21 +289,31 @@ public sealed class ExchangeRateService(
 
             if (root.ValueKind != JsonValueKind.Object ||
                 !TryRate(root, "price", out var price) || price <= 0)
+            {
+                logger.LogWarning("Decolecta devolvió una respuesta contable sin un precio válido para {Currency} en {Date}.", code, date);
                 return null;
+            }
 
             if (root.TryGetProperty("base_currency", out var currency) &&
                 currency.ValueKind == JsonValueKind.String &&
                 !string.Equals(currency.GetString(), code, StringComparison.OrdinalIgnoreCase))
+            {
+                logger.LogWarning("Decolecta devolvió una moneda distinta al consultar cotización contable {Currency} para {Date}.", code, date);
                 return null;
+            }
 
-            if (root.TryGetProperty("date", out var returnedDate) &&
-                returnedDate.ValueKind == JsonValueKind.String &&
-                DateTime.TryParse(returnedDate.GetString(), CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal, out var parsedDate) &&
-                parsedDate.Date != rateDate.Date)
+            if (!root.TryGetProperty("date", out var returnedDate) ||
+                returnedDate.ValueKind != JsonValueKind.String ||
+                !DateTime.TryParse(returnedDate.GetString(), CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal, out var parsedDate))
+            {
+                logger.LogWarning("Decolecta no devolvió una fecha de publicación válida para la cotización contable {Currency} solicitada para {Date}.", code, date);
                 return null;
+            }
 
-            return price;
+            // SBS accounting publication date can differ from the SUNAT rate date.
+            // Preserve both dates instead of discarding a valid accounting quote.
+            return new AccountingRate(price, DateTime.SpecifyKind(parsedDate.Date, DateTimeKind.Utc));
         }
         catch (Exception ex)
         {
@@ -304,6 +325,8 @@ public sealed class ExchangeRateService(
             ProviderRequestLock.Release();
         }
     }
+
+    private sealed record AccountingRate(decimal Price, DateTime Date);
 
     private async Task<ExchangeRate> GetHistoricalOrThrowAsync(string code)
     {
