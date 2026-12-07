@@ -35,7 +35,9 @@ public sealed class ExchangeRateService(
             return cached.Rate;
 
         var repository = _workFlow.Repository<ExchangeRate>();
-        var todayRecord = (await repository.FindAsync(x => x.BaseCurrency == code && x.Date.Date == peruToday))
+        var todayRecord = (await repository.FindAsync(x =>
+                x.BaseCurrency == code && x.Date.Date == peruToday &&
+                x.BuyPrice != null && x.SellPrice != null))
             .FirstOrDefault();
         if (todayRecord != null) return todayRecord;
 
@@ -46,7 +48,9 @@ public sealed class ExchangeRateService(
             if (MemoryCache.TryGetValue(memoryKey, out cached) && cached.ExpiresAt > DateTimeOffset.UtcNow)
                 return cached.Rate;
 
-            todayRecord = (await repository.FindAsync(x => x.BaseCurrency == code && x.Date.Date == peruToday))
+            todayRecord = (await repository.FindAsync(x =>
+                x.BaseCurrency == code && x.Date.Date == peruToday &&
+                x.BuyPrice != null && x.SellPrice != null))
                 .FirstOrDefault();
             if (todayRecord != null) return todayRecord;
 
@@ -65,7 +69,7 @@ public sealed class ExchangeRateService(
 
             var url = code == "USD"
                 ? "https://api.decolecta.com/v1/tipo-cambio/sunat"
-                : "https://api.decolecta.com/v1/tipo-cambio/sbs/accounting?currency=EUR";
+                : "https://api.decolecta.com/v1/tipo-cambio/sbs/average?currency=EUR";
 
             try
             {
@@ -117,7 +121,7 @@ public sealed class ExchangeRateService(
 
                 var responseBody = await response.Content.ReadAsStringAsync();
                 using var data = JsonDocument.Parse(responseBody);
-                if (!TryReadRate(data.RootElement, code, out var buy, out var sell, out var accountingPrice, out var publishedDate))
+                if (!TryReadRate(data.RootElement, out var buy, out var sell, out var publishedDate) || buy <= 0 || sell <= 0)
                 {
                     // Log only the provider payload, never request headers or credentials.
                     var diagnosticPayload = responseBody.Length > 1500
@@ -129,17 +133,36 @@ public sealed class ExchangeRateService(
                     return await GetHistoricalOrThrowAsync(code);
                 }
 
-                var record = new ExchangeRate
-                {
-                    BaseCurrency = code,
-                    QuoteCurrency = "PEN",
-                    BuyPrice = buy,
-                    SellPrice = sell,
-                    AccountingPrice = accountingPrice,
-                    Date = DateTime.SpecifyKind(publishedDate ?? peruToday, DateTimeKind.Utc)
-                };
+                var rateDate = DateTime.SpecifyKind(publishedDate ?? peruToday, DateTimeKind.Utc);
+                var record = (await repository.FindAsync(x =>
+                    x.BaseCurrency == code && x.Date.Date == rateDate.Date))
+                    .FirstOrDefault();
 
-                await repository.AddAsync(record);
+                if (record is null)
+                {
+                    record = new ExchangeRate
+                    {
+                        BaseCurrency = code,
+                        QuoteCurrency = "PEN",
+                        BuyPrice = buy,
+                        SellPrice = sell,
+                        Date = rateDate
+                    };
+
+                    await repository.AddAsync(record);
+                }
+                else
+                {
+                    // Replace an earlier accounting-only EUR row for the same published date.
+                    // This avoids duplicate historical rows and restores the buy/sell values in place.
+                    record.QuoteCurrency = "PEN";
+                    record.BuyPrice = buy;
+                    record.SellPrice = sell;
+                    record.AccountingPrice = null;
+                    record.Date = rateDate;
+                    repository.Update(record);
+                }
+
                 await _workFlow.CompleteAsync();
 
                 MemoryCache[memoryKey] = (record, DateTimeOffset.UtcNow.AddMinutes(30));
@@ -176,23 +199,17 @@ public sealed class ExchangeRateService(
 
     private async Task<ExchangeRate> GetHistoricalOrThrowAsync(string code)
     {
-        var history = await _workFlow.Repository<ExchangeRate>().FindAsync(x => x.BaseCurrency == code);
+        var history = await _workFlow.Repository<ExchangeRate>().FindAsync(x =>
+            x.BaseCurrency == code && x.BuyPrice != null && x.SellPrice != null);
         var previous = history.OrderByDescending(x => x.Date).FirstOrDefault();
         if (previous != null) return previous;
         throw new InvalidOperationException("No hay una cotización verificada disponible para " + code);
     }
 
-    private static bool TryReadRate(
-        JsonElement root,
-        string currency,
-        out decimal? buy,
-        out decimal? sell,
-        out decimal? accountingPrice,
-        out DateTime? date)
+    private static bool TryReadRate(JsonElement root, out decimal buy, out decimal sell, out DateTime? date)
     {
-        buy = null;
-        sell = null;
-        accountingPrice = null;
+        buy = 0;
+        sell = 0;
         date = null;
 
         if (root.ValueKind == JsonValueKind.Array)
@@ -201,36 +218,10 @@ public sealed class ExchangeRateService(
             root = root[0];
         }
 
-        if (root.ValueKind != JsonValueKind.Object) return false;
-
-        // Decolecta SBS accounting returns one price for EUR. It is not a
-        // buy/sell spread, so keep it in its own field instead of duplicating it.
-        if (currency == "EUR")
-        {
-            if (!TryRate(root, "price", out var accounting) || accounting <= 0)
-                return false;
-
-            if (root.TryGetProperty("base_currency", out var baseCurrency) &&
-                baseCurrency.ValueKind == JsonValueKind.String &&
-                !string.Equals(baseCurrency.GetString(), "EUR", StringComparison.OrdinalIgnoreCase))
-                return false;
-
-            if (root.TryGetProperty("quote_currency", out var quoteCurrency) &&
-                quoteCurrency.ValueKind == JsonValueKind.String &&
-                !string.Equals(quoteCurrency.GetString(), "PEN", StringComparison.OrdinalIgnoreCase))
-                return false;
-
-            accountingPrice = accounting;
-        }
-        else
-        {
-            if (!TryRate(root, "buy_price", out var buyValue) || buyValue <= 0 ||
-                !TryRate(root, "sell_price", out var sellValue) || sellValue <= 0)
-                return false;
-
-            buy = buyValue;
-            sell = sellValue;
-        }
+        if (root.ValueKind != JsonValueKind.Object ||
+            !TryRate(root, "buy_price", out buy) ||
+            !TryRate(root, "sell_price", out sell))
+            return false;
 
         if (root.TryGetProperty("date", out var dateProperty) &&
             dateProperty.ValueKind == JsonValueKind.String &&
