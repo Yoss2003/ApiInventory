@@ -157,7 +157,7 @@ public sealed class ExchangeRateService(
                 }
                 else
                 {
-                    // Replace an earlier accounting-only EUR row for the same published date.
+                    // Replace an earlier partial row for the same published date without discarding its accounting value.
                     // This avoids duplicate historical rows and restores the buy/sell values in place.
                     record.QuoteCurrency = "PEN";
                     record.BuyPrice = buy;
@@ -212,6 +212,11 @@ public sealed class ExchangeRateService(
         var key = $"{code}:{rate.Date:yyyy-MM-dd}";
         if (AccountingRetryAt.TryGetValue(key, out var retryAt) && retryAt > DateTimeOffset.UtcNow)
             return rate;
+        if (ProviderCooldowns.TryGetValue("*", out var providerRetryAt) && providerRetryAt > DateTimeOffset.UtcNow)
+        {
+            AccountingRetryAt[key] = providerRetryAt;
+            return rate;
+        }
 
         try
         {
