@@ -17,13 +17,14 @@ namespace InventoryAPI.Models
         [StringLength(10)]
         public string QuoteCurrency { get; set; } = "PEN"; // Siempre "PEN" para Perú (Soles)
 
-        [Required]
         [Column(TypeName = "decimal(18,4)")]
-        public decimal BuyPrice { get; set; } // Tipo de cambio: Compra (Ej: 3.7450)
+        public decimal? BuyPrice { get; set; } // SUNAT USD: cotización de compra
 
-        [Required]
         [Column(TypeName = "decimal(18,4)")]
-        public decimal SellPrice { get; set; } // Tipo de cambio: Venta (Ej: 3.7550)
+        public decimal? SellPrice { get; set; } // SUNAT USD: cotización de venta
+
+        [Column(TypeName = "decimal(18,4)")]
+        public decimal? AccountingPrice { get; set; } // SBS: cotización contable única (EUR)
 
         [Required]
         public DateTime Date { get; set; } // Fecha oficial del tipo de cambio asignado por SUNAT
