@@ -32,8 +32,11 @@ public sealed class DecolectaTokenProvider(IConfiguration configuration, AppDbCo
 
     public async Task<string> GetExchangeTokenAsync()
     {
-        var token = CleanToken(configuration["DecolectaApi:ExchangeToken"])
-                 ?? CleanToken(configuration["Decolecta:Token"]);
+        // Decolecta emite una sola API Key por cuenta para sus servicios.
+        // Priorizar el token compartido evita que una variable FX antigua o incorrecta
+        // sustituya al token que ya funciona para RUC.
+        var token = CleanToken(configuration["Decolecta:Token"])
+                 ?? CleanToken(configuration["DecolectaApi:ExchangeToken"]);
 
         if (!string.IsNullOrWhiteSpace(token))
             return token;
