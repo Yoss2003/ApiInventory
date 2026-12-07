@@ -24,7 +24,7 @@ namespace InventoryAPI.Models
         public decimal? SellPrice { get; set; } // SUNAT USD: cotización de venta
 
         [Column(TypeName = "decimal(18,4)")]
-        public decimal? AccountingPrice { get; set; } // SBS: cotización contable única (EUR)
+        public decimal? AccountingPrice { get; set; } // SBS: cotización contable única (USD/EUR)
 
         [Required]
         public DateTime Date { get; set; } // Fecha oficial del tipo de cambio asignado por SUNAT
