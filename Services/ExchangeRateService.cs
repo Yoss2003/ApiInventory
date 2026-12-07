@@ -90,10 +90,13 @@ public sealed class ExchangeRateService(
                 }
 
                 using var data = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
-                if (!TryReadRate(data.RootElement, out var buy, out var sell, out var publishedDate) ||
+                if (!TryReadRate(data.RootElement, code, out var buy, out var sell, out var publishedDate) ||
                     buy <= 0 || sell <= 0)
                 {
-                    logger.LogWarning("Decolecta devolvió una estructura de tipo de cambio no reconocida para {Currency}.", code);
+                    var responseFields = DescribeJsonFields(data.RootElement);
+                    logger.LogWarning(
+                        "Decolecta devolvió una estructura de tipo de cambio no reconocida para {Currency}. Campos recibidos: {ResponseFields}.",
+                        code, responseFields);
                     return await GetHistoricalOrThrowAsync(code);
                 }
 
@@ -141,48 +144,167 @@ public sealed class ExchangeRateService(
     private async Task<ExchangeRate> GetHistoricalOrThrowAsync(string code)
     {
         var history = await _workFlow.Repository<ExchangeRate>().FindAsync(x => x.BaseCurrency == code);
-        var previous = history.OrderByDescending(x => x.Date).FirstOrDefault();
-        if (previous != null) return previous;
-        throw new InvalidOperationException("No hay una cotización verificada disponible para " + code);
-    }
-
-    private static bool TryReadRate(JsonElement root, out decimal buy, out decimal sell, out DateTime? date)
+        var previous = history.OrderByDescending(x =>    private static bool TryReadRate(
+        JsonElement root,
+        string currency,
+        out decimal buy,
+        out decimal sell,
+        out DateTime? date)
     {
         buy = 0;
         sell = 0;
         date = null;
 
-        if (root.ValueKind == JsonValueKind.Array)
+        return TryReadRateRecursive(root, currency, out buy, out sell, out date, 0);
+    }
+
+    private static bool TryReadRateRecursive(
+        JsonElement element,
+        string currency,
+        out decimal buy,
+        out decimal sell,
+        out DateTime? date,
+        int depth)
+    {
+        buy = 0;
+        sell = 0;
+        date = null;
+        if (depth > 5) return false;
+
+        if (element.ValueKind == JsonValueKind.Array)
         {
-            if (root.GetArrayLength() == 0) return false;
-            root = root[0];
+            foreach (var item in element.EnumerateArray())
+            {
+                if (!MatchesCurrency(item, currency)) continue;
+                if (TryReadRateRecursive(item, currency, out buy, out sell, out date, depth + 1))
+                    return true;
+            }
+
+            // Some provider responses wrap a single quote in an array without a currency field.
+            foreach (var item in element.EnumerateArray())
+            {
+                if (HasCurrency(item)) continue;
+                if (TryReadRateRecursive(item, currency, out buy, out sell, out date, depth + 1))
+                    return true;
+            }
+
+            return false;
         }
 
-        if (root.ValueKind != JsonValueKind.Object ||
-            !TryRate(root, "buy_price", out buy) ||
-            !TryRate(root, "sell_price", out sell))
-            return false;
+        if (element.ValueKind != JsonValueKind.Object) return false;
 
-        if (root.TryGetProperty("date", out var dateProperty) &&
-            dateProperty.ValueKind == JsonValueKind.String &&
-            DateTime.TryParse(dateProperty.GetString(), CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal, out var parsedDate))
+        if (TryReadAnyRate(element, new[] { "buy_price", "compra", "buy", "purchase", "purchase_price", "precio_compra" }, out buy) &&
+            TryReadAnyRate(element, new[] { "sell_price", "venta", "sell", "sale", "sale_price", "precio_venta" }, out sell) &&
+            buy > 0 && sell > 0)
         {
-            // ExchangeRate.Date maps to PostgreSQL timestamptz; store the provider's
-            // calendar date as UTC midnight to keep its date semantics and satisfy Npgsql.
-            date = DateTime.SpecifyKind(parsedDate.Date, DateTimeKind.Utc);
+            date = ReadProviderDate(element);
+            return true;
+        }
+
+        foreach (var propertyName in new[] { "data", "result", "rate", "exchange_rate", "tipo_cambio", "cotizacion", "cotizaciones", "items" })
+        {
+            if (TryGetPropertyIgnoreCase(element, propertyName, out var nested) &&
+                TryReadRateRecursive(nested, currency, out buy, out sell, out date, depth + 1))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryReadAnyRate(JsonElement root, IEnumerable<string> keys, out decimal value)
+    {
+        value = 0;
+        foreach (var key in keys)
+        {
+            if (TryGetPropertyIgnoreCase(root, key, out var property) && TryReadDecimal(property, out value))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryReadDecimal(JsonElement property, out decimal value)
+    {
+        value = 0;
+        if (property.ValueKind == JsonValueKind.Number) return property.TryGetDecimal(out value);
+        if (property.ValueKind != JsonValueKind.String) return false;
+
+        var raw = property.GetString()?.Trim();
+        if (string.IsNullOrEmpty(raw)) return false;
+        if (decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out value))
+            return true;
+
+        return decimal.TryParse(raw, NumberStyles.Number, CultureInfo.GetCultureInfo("es-PE"), out value);
+    }
+
+    private static DateTime? ReadProviderDate(JsonElement root)
+    {
+        foreach (var key in new[] { "date", "fecha", "published_date", "fecha_publicacion" })
+        {
+            if (TryGetPropertyIgnoreCase(root, key, out var property) &&
+                property.ValueKind == JsonValueKind.String &&
+                DateTime.TryParse(property.GetString(), CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal, out var parsedDate))
+            {
+                return DateTime.SpecifyKind(parsedDate.Date, DateTimeKind.Utc);
+            }
+        }
+
+        return null;
+    }
+
+    private static bool MatchesCurrency(JsonElement element, string currency)
+    {
+        if (!HasCurrency(element)) return true;
+
+        foreach (var key in new[] { "base_currency", "currency", "moneda", "code", "codigo", "currency_code" })
+        {
+            if (!TryGetPropertyIgnoreCase(element, key, out var property) ||
+                property.ValueKind != JsonValueKind.String) continue;
+
+            var value = property.GetString()?.Trim();
+            if (string.IsNullOrEmpty(value)) continue;
+            if (string.Equals(value, currency, StringComparison.OrdinalIgnoreCase)) return true;
+            if (currency == "EUR" && value.Contains("euro", StringComparison.OrdinalIgnoreCase)) return true;
+            if (currency == "USD" && (value.Contains("dolar", StringComparison.OrdinalIgnoreCase) ||
+                                      value.Contains("dólar", StringComparison.OrdinalIgnoreCase))) return true;
+            return false;
         }
 
         return true;
     }
 
-    private static bool TryRate(JsonElement root, string key, out decimal value)
+    private static bool HasCurrency(JsonElement element) =>
+        element.ValueKind == JsonValueKind.Object &&
+        new[] { "base_currency", "currency", "moneda", "code", "codigo", "currency_code" }
+            .Any(key => TryGetPropertyIgnoreCase(element, key, out _));
+
+    private static bool TryGetPropertyIgnoreCase(JsonElement element, string name, out JsonElement value)
     {
-        value = 0;
-        if (!root.TryGetProperty(key, out var prop)) return false;
-        if (prop.ValueKind == JsonValueKind.Number) return prop.TryGetDecimal(out value);
-        return prop.ValueKind == JsonValueKind.String &&
-               decimal.TryParse(prop.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out value);
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in element.EnumerateObject())
+            {
+                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = property.Value;
+                    return true;
+                }
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static string DescribeJsonFields(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+            return string.Join(", ", element.EnumerateObject().Select(property => property.Name));
+        if (element.ValueKind == JsonValueKind.Array && element.GetArrayLength() > 0 &&
+            element[0].ValueKind == JsonValueKind.Object)
+            return "array[" + string.Join(", ", element[0].EnumerateObject().Select(property => property.Name)) + "]";
+        return element.ValueKind.ToString();
     }
 
     private static DateTime GetPeruToday() =>
