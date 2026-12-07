@@ -77,15 +77,36 @@ namespace InventoryAPI.Services
                 .Query(asNoTracking: true)
                 .FirstOrDefaultAsync(item => item.UserId == userId && item.CompanyId == companyId);
 
-            return preferences is null
-                ? new UserPreferencesDto(null, null, null, true, false, false)
-                : new UserPreferencesDto(
+            if (preferences is not null)
+            {
+                return new UserPreferencesDto(
                     preferences.LanguageId,
                     preferences.ThemeId,
                     preferences.NotificationId,
                     preferences.ShowThumbnails,
                     preferences.CompactView,
                     preferences.ReduceMotion);
+            }
+
+            var defaultLanguageId = await _workFlow.Repository<Language>()
+                .Query(asNoTracking: true)
+                .Where(item => item.LanguageName == "Español")
+                .Select(item => (int?)item.Id)
+                .FirstOrDefaultAsync();
+
+            var defaultThemeId = await _workFlow.Repository<Theme>()
+                .Query(asNoTracking: true)
+                .Where(item => item.ThemeName == "Oscuro")
+                .Select(item => (int?)item.Id)
+                .FirstOrDefaultAsync();
+
+            return new UserPreferencesDto(
+                defaultLanguageId,
+                defaultThemeId,
+                null,
+                true,
+                false,
+                false);
         }
 
         public async Task<ServiceResult> UpdateUserPreferencesAsync(
