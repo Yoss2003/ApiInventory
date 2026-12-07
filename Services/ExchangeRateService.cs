@@ -20,6 +20,7 @@ public sealed class ExchangeRateService(
 {
     private static readonly TimeZoneInfo PeruTimeZone = ResolvePeruTimeZone();
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> RequestLocks = new();
+    private static readonly SemaphoreSlim ProviderRequestLock = new(1, 1);
     private static readonly ConcurrentDictionary<string, DateTimeOffset> ProviderCooldowns = new();
     private static readonly ConcurrentDictionary<string, (ExchangeRate Rate, DateTimeOffset ExpiresAt)> MemoryCache = new();
 
@@ -49,6 +50,9 @@ public sealed class ExchangeRateService(
                 .FirstOrDefault();
             if (todayRecord != null) return todayRecord;
 
+            if (ProviderCooldowns.TryGetValue("*", out var providerRetryAt) && providerRetryAt > DateTimeOffset.UtcNow)
+                return await GetHistoricalOrThrowAsync(code);
+
             if (ProviderCooldowns.TryGetValue(code, out var retryAt) && retryAt > DateTimeOffset.UtcNow)
                 return await GetHistoricalOrThrowAsync(code);
 
@@ -65,29 +69,51 @@ public sealed class ExchangeRateService(
 
             try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, url);
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-
-                using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-                if (!response.IsSuccessStatusCode)
+                HttpResponseMessage response;
+                await ProviderRequestLock.WaitAsync();
+                try
                 {
+                    // Recheck after waiting: another currency may have received HTTP 429.
+                    if (ProviderCooldowns.TryGetValue("*", out providerRetryAt) && providerRetryAt > DateTimeOffset.UtcNow)
+                        return await GetHistoricalOrThrowAsync(code);
+
+                    using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                    response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead);
+
                     if (response.StatusCode == HttpStatusCode.TooManyRequests)
                     {
-                        var retry = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(2);
-                        ProviderCooldowns[code] = DateTimeOffset.UtcNow.Add(retry > TimeSpan.Zero ? retry : TimeSpan.FromMinutes(2));
+                        var retryAfter = response.Headers.RetryAfter;
+                        var retry = retryAfter?.Delta ??
+                            (retryAfter?.Date is DateTimeOffset retryDate ? retryDate - DateTimeOffset.UtcNow : TimeSpan.FromMinutes(2));
+                        var cooldown = retry > TimeSpan.Zero ? retry : TimeSpan.FromMinutes(2);
+                        ProviderCooldowns["*"] = DateTimeOffset.UtcNow.Add(cooldown);
+                        ProviderCooldowns[code] = DateTimeOffset.UtcNow.Add(cooldown);
                     }
-                    else if (response.StatusCode == HttpStatusCode.Unauthorized ||
-                             response.StatusCode == HttpStatusCode.Forbidden)
-                    {
-                        ProviderCooldowns[code] = DateTimeOffset.UtcNow.AddMinutes(10);
-                    }
-
-                    logger.LogWarning(
-                        "Decolecta devolvió HTTP {StatusCode} al consultar el tipo de cambio {Currency}. Se evitarán reintentos repetidos durante el periodo de espera.",
-                        (int)response.StatusCode, code);
-                    return await GetHistoricalOrThrowAsync(code);
                 }
+                finally
+                {
+                    ProviderRequestLock.Release();
+                }
+
+                using (response)
+                {
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        if (response.StatusCode == HttpStatusCode.Unauthorized ||
+                            response.StatusCode == HttpStatusCode.Forbidden)
+                        {
+                            var authCooldown = DateTimeOffset.UtcNow.AddMinutes(10);
+                            ProviderCooldowns["*"] = authCooldown;
+                            ProviderCooldowns[code] = authCooldown;
+                        }
+
+                        logger.LogWarning(
+                            "Decolecta devolvió HTTP {StatusCode} al consultar el tipo de cambio {Currency}. Se evitarán nuevas consultas con el token durante el periodo de espera.",
+                            (int)response.StatusCode, code);
+                        return await GetHistoricalOrThrowAsync(code);
+                    }
 
                 using var data = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
                 if (!TryReadRate(data.RootElement, out var buy, out var sell, out var publishedDate) ||
@@ -111,7 +137,10 @@ public sealed class ExchangeRateService(
 
                 MemoryCache[memoryKey] = (record, DateTimeOffset.UtcNow.AddMinutes(30));
                 ProviderCooldowns.TryRemove(code, out _);
+                if (ProviderCooldowns.TryGetValue("*", out var providerCooldown) && providerCooldown <= DateTimeOffset.UtcNow)
+                    ProviderCooldowns.TryRemove("*", out _);
                 return record;
+                }
             }
             catch (HttpRequestException ex)
             {
