@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace InventoryAPI.Migrations;
 
-public partial class AddAccountingExchangeRate
+public partial class AddAccountingExchangeRate : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
