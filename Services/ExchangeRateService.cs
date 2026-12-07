@@ -115,11 +115,18 @@ public sealed class ExchangeRateService(
                         return await GetHistoricalOrThrowAsync(code);
                     }
 
-                using var data = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+                var responseBody = await response.Content.ReadAsStringAsync();
+                using var data = JsonDocument.Parse(responseBody);
                 if (!TryReadRate(data.RootElement, out var buy, out var sell, out var publishedDate) ||
                     buy <= 0 || sell <= 0)
                 {
-                    logger.LogWarning("Decolecta devolvió una estructura de tipo de cambio no reconocida para {Currency}.", code);
+                    // Log only the provider payload, never request headers or credentials.
+                    var diagnosticPayload = responseBody.Length > 1500
+                        ? responseBody[..1500]
+                        : responseBody;
+                    logger.LogWarning(
+                        "Decolecta devolvió una estructura no reconocida para {Currency}. HTTP {StatusCode}. Payload: {Payload}",
+                        code, (int)response.StatusCode, diagnosticPayload);
                     return await GetHistoricalOrThrowAsync(code);
                 }
 
