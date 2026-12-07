@@ -35,10 +35,10 @@ public sealed class ReferenceDataBootstrapperTests
         Assert.Equal(2, settings.Count);
         Assert.All(settings, item =>
         {
-            Assert.Equal(1, item.DateFormatId);
-            Assert.Equal(1, item.TimeZoneId);
+            Assert.Equal<int?>(1, item.DateFormatId);
+            Assert.Equal<int?>(1, item.TimeZoneId);
             Assert.False(item.ApplyLateFee);
-            Assert.Equal(0, item.GraceDays);
+            Assert.Equal<int?>(0, item.GraceDays);
         });
 
         Assert.Equal(2, await db.Notifications.CountAsync());
@@ -80,8 +80,8 @@ public sealed class ReferenceDataBootstrapperTests
 
         var settings = await db.CompanySettings.SingleAsync();
         Assert.True(settings.ApplyLateFee);
-        Assert.Equal(1.5f, settings.LateFeePercentage);
-        Assert.Equal(5, settings.GraceDays);
+        Assert.Equal<float?>(1.5f, settings.LateFeePercentage);
+        Assert.Equal<int?>(5, settings.GraceDays);
     }
 
     private static AppDbContext CreateContext()
