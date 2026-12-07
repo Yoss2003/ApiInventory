@@ -103,7 +103,7 @@ public sealed class ExchangeRateService(
                     QuoteCurrency = "PEN",
                     BuyPrice = buy,
                     SellPrice = sell,
-                    Date = publishedDate ?? peruToday
+                    Date = DateTime.SpecifyKind(publishedDate ?? peruToday, DateTimeKind.Utc)
                 };
 
                 await repository.AddAsync(record);
@@ -168,7 +168,9 @@ public sealed class ExchangeRateService(
             DateTime.TryParse(dateProperty.GetString(), CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal, out var parsedDate))
         {
-            date = parsedDate.Date;
+            // ExchangeRate.Date maps to PostgreSQL timestamptz; store the provider's
+            // calendar date as UTC midnight to keep its date semantics and satisfy Npgsql.
+            date = DateTime.SpecifyKind(parsedDate.Date, DateTimeKind.Utc);
         }
 
         return true;
@@ -184,7 +186,9 @@ public sealed class ExchangeRateService(
     }
 
     private static DateTime GetPeruToday() =>
-        TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, PeruTimeZone).Date;
+        DateTime.SpecifyKind(
+            TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, PeruTimeZone).Date,
+            DateTimeKind.Utc);
 
     private static TimeZoneInfo ResolvePeruTimeZone()
     {
