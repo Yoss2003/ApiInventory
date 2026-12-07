@@ -1245,6 +1245,9 @@ namespace InventoryAPI.Migrations
                     b.Property<decimal?>("AccountingPrice")
                         .HasColumnType("decimal(18,4)");
 
+                    b.Property<DateTime?>("AccountingDate")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<decimal?>("BuyPrice")
                         .HasColumnType("decimal(18,4)");
 
