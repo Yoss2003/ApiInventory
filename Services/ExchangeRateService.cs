@@ -2,6 +2,9 @@ using InventoryAPI.Models;
 using InventoryAPI.Repositories;
 using InventoryAPI.Repositories.IRepositories;
 using InventoryAPI.Services.IServices;
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -15,88 +18,177 @@ public sealed class ExchangeRateService(
     ILogger<ExchangeRateService> logger)
     : WorkContainer<ExchangeRate>(workFlow), IExchangeRateService
 {
+    private static readonly TimeZoneInfo PeruTimeZone = ResolvePeruTimeZone();
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> RequestLocks = new();
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> ProviderCooldowns = new();
+    private static readonly ConcurrentDictionary<string, (ExchangeRate Rate, DateTimeOffset ExpiresAt)> MemoryCache = new();
+
     public async Task<ExchangeRate> GetTodayExchangeRateAsync(string? currency)
     {
         string code = string.IsNullOrWhiteSpace(currency) ? "USD" : currency.Trim().ToUpperInvariant();
         if (code is not ("USD" or "EUR")) throw new ArgumentException("Solo USD o EUR.");
-        var today = DateTime.UtcNow.Date;
-        var cache = (await _workFlow.Repository<ExchangeRate>().FindAsync(x => x.BaseCurrency == code && x.Date.Date == today))
-            .FirstOrDefault();
-        if (cache != null) return cache;
 
-        var token = await decolectaTokens.GetExchangeTokenAsync();
-        if (!string.IsNullOrWhiteSpace(token))
+        var peruToday = GetPeruToday();
+        var memoryKey = $"{code}:{peruToday:yyyy-MM-dd}";
+        if (MemoryCache.TryGetValue(memoryKey, out var cached) && cached.ExpiresAt > DateTimeOffset.UtcNow)
+            return cached.Rate;
+
+        var repository = _workFlow.Repository<ExchangeRate>();
+        var todayRecord = (await repository.FindAsync(x => x.BaseCurrency == code && x.Date.Date == peruToday))
+            .FirstOrDefault();
+        if (todayRecord != null) return todayRecord;
+
+        var requestLock = RequestLocks.GetOrAdd(memoryKey, _ => new SemaphoreSlim(1, 1));
+        await requestLock.WaitAsync();
+        try
         {
+            if (MemoryCache.TryGetValue(memoryKey, out cached) && cached.ExpiresAt > DateTimeOffset.UtcNow)
+                return cached.Rate;
+
+            todayRecord = (await repository.FindAsync(x => x.BaseCurrency == code && x.Date.Date == peruToday))
+                .FirstOrDefault();
+            if (todayRecord != null) return todayRecord;
+
+            if (ProviderCooldowns.TryGetValue(code, out var retryAt) && retryAt > DateTimeOffset.UtcNow)
+                return await GetHistoricalOrThrowAsync(code);
+
+            var token = await decolectaTokens.GetExchangeTokenAsync();
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                logger.LogWarning("No hay un token de Decolecta configurado para tipo de cambio {Currency}.", code);
+                return await GetHistoricalOrThrowAsync(code);
+            }
+
+            var url = code == "USD"
+                ? "https://api.decolecta.com/v1/tipo-cambio/sunat"
+                : "https://api.decolecta.com/v1/tipo-cambio/sbs/accounting?currency=EUR";
+
             try
             {
-                var url = code == "EUR" ? "https://api.decolecta.com/v1/tipo-cambio/sbs/accounting?currency=EUR"
-                    : "https://api.decolecta.com/v1/tipo-cambio/sunat";
                 using var request = new HttpRequestMessage(HttpMethod.Get, url);
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                using var response = await httpClient.SendAsync(request);
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+                using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
                 if (!response.IsSuccessStatusCode)
                 {
-                    logger.LogWarning(
-                        "Decolecta devolvió HTTP {StatusCode} al consultar el tipo de cambio {Currency}.",
-                        (int)response.StatusCode, code);
-                }
-                else
-                {
-                    using var data = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-                    var root = data.RootElement;
-                    if (TryRate(root, "buy_price", out decimal buy) && TryRate(root, "sell_price", out decimal sell) && buy > 0 && sell > 0)
+                    if (response.StatusCode == HttpStatusCode.TooManyRequests)
                     {
-                        var record = new ExchangeRate { BaseCurrency = code, QuoteCurrency = "PEN",
-                            BuyPrice = buy, SellPrice = sell, Date = today };
-                        await _workFlow.Repository<ExchangeRate>().AddAsync(record);
-                        await _workFlow.CompleteAsync();
-                        return record;
+                        var retry = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(2);
+                        ProviderCooldowns[code] = DateTimeOffset.UtcNow.Add(retry > TimeSpan.Zero ? retry : TimeSpan.FromMinutes(2));
                     }
+                    else if (response.StatusCode == HttpStatusCode.Unauthorized ||
+                             response.StatusCode == HttpStatusCode.Forbidden)
+                    {
+                        ProviderCooldowns[code] = DateTimeOffset.UtcNow.AddMinutes(10);
+                    }
+
+                    logger.LogWarning(
+                        "Decolecta devolvió HTTP {StatusCode} al consultar el tipo de cambio {Currency}. Se evitarán reintentos repetidos durante el periodo de espera.",
+                        (int)response.StatusCode, code);
+                    return await GetHistoricalOrThrowAsync(code);
                 }
+
+                using var data = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+                if (!TryReadRate(data.RootElement, out var buy, out var sell, out var publishedDate) ||
+                    buy <= 0 || sell <= 0)
+                {
+                    logger.LogWarning("Decolecta devolvió una estructura de tipo de cambio no reconocida para {Currency}.", code);
+                    return await GetHistoricalOrThrowAsync(code);
+                }
+
+                var record = new ExchangeRate
+                {
+                    BaseCurrency = code,
+                    QuoteCurrency = "PEN",
+                    BuyPrice = buy,
+                    SellPrice = sell,
+                    Date = publishedDate ?? peruToday
+                };
+
+                await repository.AddAsync(record);
+                await _workFlow.CompleteAsync();
+
+                MemoryCache[memoryKey] = (record, DateTimeOffset.UtcNow.AddMinutes(30));
+                ProviderCooldowns.TryRemove(code, out _);
+                return record;
             }
             catch (HttpRequestException ex)
             {
-                logger.LogWarning(ex,
-                    "No se pudo consultar Decolecta para el tipo de cambio {Currency}; se intentará usar el último dato histórico.",
-                    code);
+                logger.LogWarning(ex, "No se pudo consultar Decolecta para el tipo de cambio {Currency}.", code);
             }
             catch (TaskCanceledException ex)
             {
-                logger.LogWarning(ex,
-                    "La consulta a Decolecta agotó el tiempo de espera para {Currency}; se intentará usar el último dato histórico.",
-                    code);
+                logger.LogWarning(ex, "La consulta a Decolecta agotó el tiempo de espera para {Currency}.", code);
             }
             catch (JsonException ex)
             {
-                logger.LogWarning(ex,
-                    "Decolecta devolvió una respuesta JSON no válida para {Currency}; se intentará usar el último dato histórico.",
-                    code);
+                logger.LogWarning(ex, "Decolecta devolvió JSON no válido para {Currency}.", code);
             }
             catch (Exception ex)
             {
-                logger.LogError(ex,
-                    "Error inesperado al procesar el tipo de cambio {Currency}; se intentará usar el último dato histórico.",
-                    code);
+                logger.LogError(ex, "Error inesperado al procesar el tipo de cambio {Currency}.", code);
             }
+
+            return await GetHistoricalOrThrowAsync(code);
         }
-        else
+        finally
         {
-            logger.LogWarning(
-                "No hay un token de Decolecta configurado para tipo de cambio {Currency}; se intentará usar el último dato histórico.",
-                code);
+            requestLock.Release();
         }
+    }
+
+    private async Task<ExchangeRate> GetHistoricalOrThrowAsync(string code)
+    {
         var history = await _workFlow.Repository<ExchangeRate>().FindAsync(x => x.BaseCurrency == code);
         var previous = history.OrderByDescending(x => x.Date).FirstOrDefault();
-        if (previous != null) return previous; // Fecha explícita: Angular muestra si es histórico.
+        if (previous != null) return previous;
         throw new InvalidOperationException("No hay una cotización verificada disponible para " + code);
     }
+
+    private static bool TryReadRate(JsonElement root, out decimal buy, out decimal sell, out DateTime? date)
+    {
+        buy = 0;
+        sell = 0;
+        date = null;
+
+        if (root.ValueKind == JsonValueKind.Array)
+        {
+            if (root.GetArrayLength() == 0) return false;
+            root = root[0];
+        }
+
+        if (root.ValueKind != JsonValueKind.Object ||
+            !TryRate(root, "buy_price", out buy) ||
+            !TryRate(root, "sell_price", out sell))
+            return false;
+
+        if (root.TryGetProperty("date", out var dateProperty) &&
+            dateProperty.ValueKind == JsonValueKind.String &&
+            DateTime.TryParse(dateProperty.GetString(), CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal, out var parsedDate))
+        {
+            date = parsedDate.Date;
+        }
+
+        return true;
+    }
+
     private static bool TryRate(JsonElement root, string key, out decimal value)
     {
         value = 0;
         if (!root.TryGetProperty(key, out var prop)) return false;
         if (prop.ValueKind == JsonValueKind.Number) return prop.TryGetDecimal(out value);
-        return prop.ValueKind == JsonValueKind.String && decimal.TryParse(prop.GetString(),
-            System.Globalization.NumberStyles.Number,
-            System.Globalization.CultureInfo.InvariantCulture, out value);
+        return prop.ValueKind == JsonValueKind.String &&
+               decimal.TryParse(prop.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out value);
+    }
+
+    private static DateTime GetPeruToday() =>
+        TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, PeruTimeZone).Date;
+
+    private static TimeZoneInfo ResolvePeruTimeZone()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("America/Lima"); }
+        catch (TimeZoneNotFoundException) { return TimeZoneInfo.FindSystemTimeZoneById("SA Pacific Standard Time"); }
     }
 }
