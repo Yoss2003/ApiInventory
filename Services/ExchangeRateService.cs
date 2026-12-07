@@ -35,7 +35,9 @@ public sealed class ExchangeRateService(
             return cached.Rate;
 
         var repository = _workFlow.Repository<ExchangeRate>();
-        var todayRecord = (await repository.FindAsync(x => x.BaseCurrency == code && x.Date.Date == peruToday))
+        var todayRecord = (await repository.FindAsync(x =>
+                x.BaseCurrency == code && x.Date.Date == peruToday &&
+                x.BuyPrice != null && x.SellPrice != null))
             .FirstOrDefault();
         if (todayRecord != null) return todayRecord;
 
@@ -46,7 +48,9 @@ public sealed class ExchangeRateService(
             if (MemoryCache.TryGetValue(memoryKey, out cached) && cached.ExpiresAt > DateTimeOffset.UtcNow)
                 return cached.Rate;
 
-            todayRecord = (await repository.FindAsync(x => x.BaseCurrency == code && x.Date.Date == peruToday))
+            todayRecord = (await repository.FindAsync(x =>
+                x.BaseCurrency == code && x.Date.Date == peruToday &&
+                x.BuyPrice != null && x.SellPrice != null))
                 .FirstOrDefault();
             if (todayRecord != null) return todayRecord;
 
@@ -129,16 +133,36 @@ public sealed class ExchangeRateService(
                     return await GetHistoricalOrThrowAsync(code);
                 }
 
-                var record = new ExchangeRate
-                {
-                    BaseCurrency = code,
-                    QuoteCurrency = "PEN",
-                    BuyPrice = buy,
-                    SellPrice = sell,
-                    Date = DateTime.SpecifyKind(publishedDate ?? peruToday, DateTimeKind.Utc)
-                };
+                var rateDate = DateTime.SpecifyKind(publishedDate ?? peruToday, DateTimeKind.Utc);
+                var record = (await repository.FindAsync(x =>
+                    x.BaseCurrency == code && x.Date.Date == rateDate.Date))
+                    .FirstOrDefault();
 
-                await repository.AddAsync(record);
+                if (record is null)
+                {
+                    record = new ExchangeRate
+                    {
+                        BaseCurrency = code,
+                        QuoteCurrency = "PEN",
+                        BuyPrice = buy,
+                        SellPrice = sell,
+                        Date = rateDate
+                    };
+
+                    await repository.AddAsync(record);
+                }
+                else
+                {
+                    // Replace an earlier accounting-only EUR row for the same published date.
+                    // This avoids duplicate historical rows and restores the buy/sell values in place.
+                    record.QuoteCurrency = "PEN";
+                    record.BuyPrice = buy;
+                    record.SellPrice = sell;
+                    record.AccountingPrice = null;
+                    record.Date = rateDate;
+                    repository.Update(record);
+                }
+
                 await _workFlow.CompleteAsync();
 
                 MemoryCache[memoryKey] = (record, DateTimeOffset.UtcNow.AddMinutes(30));
@@ -175,7 +199,8 @@ public sealed class ExchangeRateService(
 
     private async Task<ExchangeRate> GetHistoricalOrThrowAsync(string code)
     {
-        var history = await _workFlow.Repository<ExchangeRate>().FindAsync(x => x.BaseCurrency == code);
+        var history = await _workFlow.Repository<ExchangeRate>().FindAsync(x =>
+            x.BaseCurrency == code && x.BuyPrice != null && x.SellPrice != null);
         var previous = history.OrderByDescending(x => x.Date).FirstOrDefault();
         if (previous != null) return previous;
         throw new InvalidOperationException("No hay una cotización verificada disponible para " + code);
