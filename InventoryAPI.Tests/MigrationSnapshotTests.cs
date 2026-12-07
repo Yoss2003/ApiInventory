@@ -20,7 +20,7 @@ public sealed class MigrationSnapshotTests
         var modelDiffer = context.GetService<IMigrationsModelDiffer>();
         var latestMigration = migrationsAssembly.Migrations.Last();
 
-        Assert.Equal("20261207120000_AddAccountingExchangeRate", latestMigration.Key);
+        Assert.Equal("20261207123000_AddAccountingPublicationDate", latestMigration.Key);
 
         var migration = migrationsAssembly.CreateMigration(
             latestMigration.Value,
