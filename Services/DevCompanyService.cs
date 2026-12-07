@@ -136,6 +136,20 @@ public sealed class DevCompanyService(
             UpdatedAt = now
         });
 
+        db.CompanySettings.Add(new CompanySettings
+        {
+            CompanyId = company.Id,
+            DateFormatId = 1,
+            TimeZoneId = 1,
+            ApplyLateFee = false,
+            GraceDays = 0
+        });
+        db.Notifications.Add(new Notification
+        {
+            CompanyId = company.Id,
+            NotificationName = "Correo"
+        });
+
         var masterInventory = InventoryProvisioner.NewMaster(company.Id);
         db.Inventories.Add(masterInventory);
         await db.SaveChangesAsync();
@@ -254,7 +268,7 @@ public sealed class DevCompanyService(
         if (!Regex.IsMatch(ruc ?? "", @"^\d{11}$"))
             return ServiceResult.BadRequest("El RUC debe tener exactamente 11 dígitos.");
 
-        var token = config["Decolecta:Token"];
+        var token = config["Decolecta:Token"] ?? config["DecolectaApi:ReniecToken"];
         if (string.IsNullOrWhiteSpace(token))
         {
             if (adminCompanyId <= 0) return ServiceResult.Forbid();
