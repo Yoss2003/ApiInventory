@@ -4,6 +4,7 @@
 - **Generación:** Generar una clave aleatoria de al menos 32 bytes (256 bits), independiente de `Jwt:Key`:
   ```powershell
   [Convert]::ToBase64String((1..32 | ForEach-Object { [byte](Get-Random -Minimum 0 -Maximum 256) }))
+  ```
 
 ## 2. Sesiones y credenciales
 - Los refresh tokens son opacos; en la base de datos se almacena su hash, no el valor original.
