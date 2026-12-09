@@ -5,6 +5,7 @@ using System.Text;
 using InventoryAPI.Data;
 using InventoryAPI.Models;
 using InventoryAPI.Models.DTO;
+using InventoryAPI.Repositories.IRepositories;
 using InventoryAPI.Services.IServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -14,7 +15,8 @@ namespace InventoryAPI.Services;
 public sealed class UserSessionService(
     AppDbContext db,
     IUserService userService,
-    IConfiguration configuration) : IUserSessionService
+    IConfiguration configuration,
+    IPessimisticLockRepository locks) : IUserSessionService
 {
     private const int AccessTokenLifetimeMinutes = 15;
     private static readonly TimeSpan StandardSessionLifetime = TimeSpan.FromHours(8);
@@ -106,86 +108,122 @@ public sealed class UserSessionService(
 
         var tokenHash = HashToken(refreshToken);
         var now = DateTime.UtcNow;
-        var session = await db.RefreshSessions.FirstOrDefaultAsync(
-            x => x.TokenHash == tokenHash && x.RevokedAt == null && x.ExpiresAt > now,
-            cancellationToken);
+        var usePostgresRowLock = string.Equals(
+            db.Database.ProviderName,
+            "Npgsql.EntityFrameworkCore.PostgreSQL",
+            StringComparison.Ordinal);
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction = null;
 
-        if (session is null)
-            return new UserSessionResult(UserSessionStatus.Unauthorized, ClearRefreshCookie: true);
-
-        var lastActivity = session.LastUsedAt ?? session.CreatedAt;
-        if (lastActivity <= now.Subtract(InactivityLimit))
+        try
         {
-            session.RevokedAt = now;
+            if (usePostgresRowLock)
+                transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+            // FOR UPDATE serializa renovaciones simultáneas del mismo refresh token.
+            // Cuando la primera rota el hash y confirma, la segunda ya no encuentra
+            // el hash anterior y no puede emitir otro token.
+            var session = usePostgresRowLock
+                ? await locks.LockRefreshSessionByHashAsync(tokenHash)
+                : await db.RefreshSessions.FirstOrDefaultAsync(
+                    x => x.TokenHash == tokenHash && x.RevokedAt == null && x.ExpiresAt > now,
+                    cancellationToken);
+
+            if (session is null)
+                return await CompleteAsync(new UserSessionResult(
+                    UserSessionStatus.Unauthorized,
+                    ClearRefreshCookie: true));
+
+            if (session.RevokedAt is not null || session.ExpiresAt <= now)
+                return await CompleteAsync(new UserSessionResult(
+                    UserSessionStatus.Unauthorized,
+                    ClearRefreshCookie: true));
+
+            var lastActivity = session.LastUsedAt ?? session.CreatedAt;
+            if (lastActivity <= now.Subtract(InactivityLimit))
+            {
+                session.RevokedAt = now;
+                await db.SaveChangesAsync(cancellationToken);
+                return await CompleteAsync(new UserSessionResult(
+                    UserSessionStatus.Unauthorized,
+                    new { error = "La sesión expiró por cinco minutos de inactividad." },
+                    ClearRefreshCookie: true));
+            }
+
+            var user = await db.Users.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == session.UserId, cancellationToken);
+            var company = await db.Companies.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == session.CompanyId, cancellationToken);
+            var valid = user is not null && company is not null &&
+                user.IsActive && user.StatusId == 1 &&
+                (user.RoleId == 1 || user.CompanyId == session.CompanyId) &&
+                company.IsActive;
+
+            if (valid && user!.RoleId != 1)
+            {
+                var license = await db.CompanyLicenses.AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.CompanyId == session.CompanyId, cancellationToken);
+                valid = license is null || (license.IsEnabled && license.ExpiresAt > now);
+            }
+
+            if (valid)
+            {
+                var lastPasswordRecovery = await db.PasswordRecoveryRequests.AsNoTracking()
+                    .Where(x => x.UserId == session.UserId && x.CompletedAt != null)
+                    .MaxAsync(x => (DateTime?)x.CompletedAt, cancellationToken);
+
+                if (lastPasswordRecovery.HasValue && lastPasswordRecovery.Value >= session.CreatedAt)
+                    valid = false;
+            }
+
+            if (!valid)
+            {
+                session.RevokedAt = now;
+                await db.SaveChangesAsync(cancellationToken);
+                return await CompleteAsync(new UserSessionResult(
+                    UserSessionStatus.Unauthorized,
+                    ClearRefreshCookie: true));
+            }
+
+            var nextRefreshToken = CreateOpaqueToken();
+            var nextExpiry = now.Add(session.RememberMe
+                ? RememberedSessionLifetime
+                : StandardSessionLifetime);
+
+            session.TokenHash = HashToken(nextRefreshToken);
+            session.LastUsedAt = now;
+            session.ExpiresAt = nextExpiry;
             await db.SaveChangesAsync(cancellationToken);
 
-            return new UserSessionResult(
-                UserSessionStatus.Unauthorized,
-                new { error = "La sesión expiró por cinco minutos de inactividad." },
-                ClearRefreshCookie: true);
+            var accessToken = CreateAccessToken(user!, session.CompanyId, session.Id, now);
+            var payload = new
+            {
+                id = user!.Id,
+                username = user.Username,
+                email = user.Email,
+                roleId = user.RoleId,
+                companyId = session.CompanyId,
+                token = accessToken
+            };
+
+            return await CompleteAsync(new UserSessionResult(
+                UserSessionStatus.Success,
+                payload,
+                nextRefreshToken,
+                nextExpiry,
+                session.RememberMe));
+        }
+        finally
+        {
+            if (transaction is not null)
+                await transaction.DisposeAsync();
         }
 
-        var user = await db.Users.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == session.UserId, cancellationToken);
-        var company = await db.Companies.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == session.CompanyId, cancellationToken);
-        var valid = user is not null && company is not null &&
-            user.IsActive && user.StatusId == 1 &&
-            (user.RoleId == 1 || user.CompanyId == session.CompanyId) &&
-            company.IsActive;
-
-        if (valid && user!.RoleId != 1)
+        async Task<UserSessionResult> CompleteAsync(UserSessionResult result)
         {
-            var license = await db.CompanyLicenses.AsNoTracking()
-                .FirstOrDefaultAsync(x => x.CompanyId == session.CompanyId, cancellationToken);
-            valid = license is null || (license.IsEnabled && license.ExpiresAt > now);
+            if (transaction is not null)
+                await transaction.CommitAsync(cancellationToken);
+            return result;
         }
-
-        if (valid)
-        {
-            var lastPasswordRecovery = await db.PasswordRecoveryRequests.AsNoTracking()
-                .Where(x => x.UserId == session.UserId && x.CompletedAt != null)
-                .MaxAsync(x => (DateTime?)x.CompletedAt, cancellationToken);
-
-            if (lastPasswordRecovery.HasValue && lastPasswordRecovery.Value >= session.CreatedAt)
-                valid = false;
-        }
-
-        if (!valid)
-        {
-            session.RevokedAt = now;
-            await db.SaveChangesAsync(cancellationToken);
-            return new UserSessionResult(UserSessionStatus.Unauthorized, ClearRefreshCookie: true);
-        }
-
-        // Rotar el refresh token antes de emitir una nueva sesión de acceso.
-        var nextRefreshToken = CreateOpaqueToken();
-        var nextExpiry = now.Add(session.RememberMe
-            ? RememberedSessionLifetime
-            : StandardSessionLifetime);
-
-        session.TokenHash = HashToken(nextRefreshToken);
-        session.LastUsedAt = now;
-        session.ExpiresAt = nextExpiry;
-        await db.SaveChangesAsync(cancellationToken);
-
-        var accessToken = CreateAccessToken(user!, session.CompanyId, session.Id, now);
-        var payload = new
-        {
-            id = user!.Id,
-            username = user.Username,
-            email = user.Email,
-            roleId = user.RoleId,
-            companyId = session.CompanyId,
-            token = accessToken
-        };
-
-        return new UserSessionResult(
-            UserSessionStatus.Success,
-            payload,
-            nextRefreshToken,
-            nextExpiry,
-            session.RememberMe);
     }
 
     public async Task LogoutAsync(
