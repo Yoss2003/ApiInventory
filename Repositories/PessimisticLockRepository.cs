@@ -43,6 +43,12 @@ public sealed class PessimisticLockRepository(AppDbContext db) : IPessimisticLoc
             $"SELECT * FROM \"ArticleAssignments\" WHERE \"Id\" = {assignmentId} AND \"CompanyId\" = {companyId} FOR UPDATE")
             .SingleOrDefaultAsync();
 
+    private const int PasswordRecoveryLockNamespace = 0x4F4D5259;
+
+    public Task AcquirePasswordRecoveryUserLockAsync(int userId) =>
+        db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock({PasswordRecoveryLockNamespace}, {userId})");
+
     public Task<PasswordRecoveryRequest?> LockPasswordRecoveryByHashAsync(string tokenHash) =>
         db.PasswordRecoveryRequests.FromSqlInterpolated(
             $"SELECT * FROM \"PasswordRecoveryRequests\" WHERE \"TokenHash\" = {tokenHash} FOR UPDATE")

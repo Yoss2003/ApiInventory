@@ -13,6 +13,7 @@ public interface IPessimisticLockRepository
     Task<Movement?> LockMovementAsync(int movementId, int companyId);
     Task<ArticleAssignment?> LockAssignmentAsync(int assignmentId, int companyId);
     Task<PasswordRecoveryRequest?> LockPasswordRecoveryByHashAsync(string tokenHash);
+    Task AcquirePasswordRecoveryUserLockAsync(int userId);
     Task<User?> LockUserAsync(int userId);
     Task AcquireCompanyAdvisoryLockAsync(int lockNamespace, int companyId);
 }

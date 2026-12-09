@@ -402,3 +402,8 @@ FodyWeavers.xsd
 
 firebase-key.json
 SalidaLimpiaFinal/
+
+
+# Local legacy media may contain private customer or inventory files.
+# Keep this directory out of future commits; tracked historical files need separate cleanup.
+/PrivateFiles/
