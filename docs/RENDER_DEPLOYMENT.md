@@ -59,19 +59,17 @@ OmniStock utiliza PostgreSQL exclusivamente desde esta API .NET; Angular no cons
 
 Esta protección no afecta el bucket privado de Supabase Storage: la API continúa usando `Supabase__SecretKey` únicamente en el servidor. No agregar claves de Supabase al frontend ni conceder acceso directo a las tablas desde Angular.
 
-### Correo saliente (SMTP)
+### Correo saliente transaccional (Brevo API)
 
-La configuración preferida usa:
+Configurar en Render > servicio de API > Environment:
 
-- `Email__SmtpHost`
-- `Email__SmtpPort` (por defecto 587)
-- `Email__SenderEmail`
-- `Email__SenderName` (opcional; por defecto OmniStock)
-- `Email__SmtpUser`
-- `Email__SmtpPassword`
-- `Email__EnableSsl` (por defecto true)
+- `Email__BrevoApiKey` (secreto API de Brevo).
+- `Email__SenderEmail` (remitente verificado/autorizado en Brevo).
+- `Email__SenderName` (opcional; por defecto OmniStock).
 
-El código mantiene compatibilidad con las claves heredadas bajo `PasswordRecovery__*`. La instancia Free de Render bloquea el tráfico saliente por los puertos SMTP 25, 465 y 587; el correo debe validarse en un plan y puerto compatibles antes de producción.
+El backend envía mediante HTTPS a la API transaccional de Brevo (`POST https://api.brevo.com/v3/smtp/email`). No requiere puertos SMTP salientes, por lo que evita la restricción de SMTP de Render Free. La clave API solo existe en el servidor; nunca agregarla a Angular ni al repositorio. Durante la transición se admite `PasswordRecovery__SenderEmail` como fallback del remitente.
+
+El envío depende de que la cuenta Brevo tenga habilitado el correo transaccional y de que el remitente esté registrado/verificado. Revisar `docs/GLOBAL-EMAIL.md` para la validación operativa y los flujos de correo.
 
 ### Otras integraciones
 
