@@ -1,11 +1,12 @@
 using InventoryAPI.Models;
 using InventoryAPI.Models.DTO;
 using InventoryAPI.Services.IServices;
+using InventoryAPI.Security;
 using Microsoft.AspNetCore.Mvc;
 
 namespace InventoryAPI.Controllers;
 
-public sealed class SalesController(ISaleService saleService) : BaseApiController
+public sealed class SalesController(ISaleService saleService, InventoryAccessPolicy access) : BaseApiController
 {
     [HttpGet("/api/SaleDetails")]
     public async Task<IActionResult> GetSaleDetails()
@@ -55,6 +56,7 @@ public sealed class SalesController(ISaleService saleService) : BaseApiControlle
     [HttpGet("cancellations")]
     public async Task<IActionResult> Cancellations()
     {
+        if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMaster)) return Forbid();
         var companyId = ObtenerEmpresaSegura();
         if (companyId <= 0) return Unauthorized();
         return Ok(await saleService.GetCancellationsAsync(companyId));
