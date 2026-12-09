@@ -83,6 +83,7 @@ namespace InventoryAPI.Controllers
         [EnableRateLimiting("external")]
         public async Task<IActionResult> ConsultarDniExterno(string dni)
         {
+            if (!await access.HasAsync(User, InventoryPermissionCodes.ManageMaster)) return Forbid();
             var companyId = ObtenerEmpresaSegura();
             if (companyId <= 0) return Unauthorized();
 

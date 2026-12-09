@@ -15,6 +15,9 @@ namespace InventoryAPI.Services
 
         public async Task<(bool Success, string Message)> UpdateRolePermissionsAsync(int roleId, List<int> permissionIds)
         {
+            if (roleId <= 2)
+                return (false, "Los roles de sistema están protegidos y no pueden editarse.");
+
             var rol = await _workFlow.Repository<Role>().GetByIdAsync(roleId);
             if (rol == null)
             {

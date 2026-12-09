@@ -15,5 +15,6 @@ public interface IPessimisticLockRepository
     Task<PasswordRecoveryRequest?> LockPasswordRecoveryByHashAsync(string tokenHash);
     Task AcquirePasswordRecoveryUserLockAsync(int userId);
     Task<User?> LockUserAsync(int userId);
+    Task<RefreshSession?> LockRefreshSessionByHashAsync(string tokenHash);
     Task AcquireCompanyAdvisoryLockAsync(int lockNamespace, int companyId);
 }
