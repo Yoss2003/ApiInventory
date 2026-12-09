@@ -110,6 +110,8 @@ public sealed class PasswordRecoveryEmailTests
         Assert.Contains("Empresa Roja", email.Body);
         Assert.Contains("#C62828", email.Body);
         Assert.Contains("Crear nueva contraseña", email.Body);
+        Assert.Contains("Abrir enlace de recuperación", email.Body);
+        Assert.Contains("<a href=\"https://app.omnistock.test/reset-password?token=", email.Body);
         Assert.Contains("reset-password?token=", email.Body);
         var persisted = await db.PasswordRecoveryRequests.SingleAsync(item => item.Id == 21);
         Assert.NotNull(persisted.ApprovedAt);
