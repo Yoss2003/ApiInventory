@@ -302,6 +302,7 @@ public sealed class PaymentOrderCheckoutTests
             Task.FromResult<ArticleAssignment?>(null);
         public Task<PasswordRecoveryRequest?> LockPasswordRecoveryByHashAsync(string tokenHash) =>
             Task.FromResult<PasswordRecoveryRequest?>(null);
+        public Task<InventoryAPI.Models.RefreshSession?> LockRefreshSessionByHashAsync(string tokenHash) => Task.FromResult<InventoryAPI.Models.RefreshSession?>(null);
         public Task AcquirePasswordRecoveryUserLockAsync(int userId) => Task.CompletedTask;
         public Task<User?> LockUserAsync(int userId) => Task.FromResult<User?>(null);
         public Task AcquireCompanyAdvisoryLockAsync(int lockNamespace, int companyId) => Task.CompletedTask;
