@@ -23,6 +23,12 @@ public sealed class PasswordRecoveryService(
     private Task SendEmailAsync(string to, string subject, string body, bool isHtml = false) =>
         emailSender.SendAsync(new OutboundEmail(to, subject, body, IsHtml: isHtml));
 
+    private static ServiceResult GenericRequestResponse() =>
+        ServiceResult.Ok(new
+        {
+            message = "Si los datos corresponden a una cuenta activa con correo registrado, recibirás una notificación cuando tu solicitud pueda continuar."
+        });
+
     public async Task<ServiceResult> RequestResetAsync(PasswordRecoveryRequestDto input)
     {
         if (input.CompanyId <= 0 || string.IsNullOrWhiteSpace(input.UsernameOrEmail))
@@ -33,29 +39,39 @@ public sealed class PasswordRecoveryService(
             u.CompanyId == input.CompanyId &&
             (u.Username == name || u.Email == name));
 
-        if (user is null)
-            return ServiceResult.BadRequest("El usuario o correo no pertenece a la empresa seleccionada.");
+        // Todas las respuestas relacionadas con la elegibilidad de una cuenta son públicas e indistinguibles.
+        if (user is null || !user.IsActive || user.StatusId != 1 || string.IsNullOrWhiteSpace(user.Email))
+            return GenericRequestResponse();
 
-        if (!user.IsActive || user.StatusId != 1)
-            return ServiceResult.BadRequest("La cuenta no se encuentra activa.");
+        // PostgreSQL serializa las solicitudes de recuperación por usuario dentro de esta transacción.
+        // La segunda petición concurrente vuelve a consultar el estado después de adquirir el bloqueo.
+        await using var transaction = db.Database.IsRelational()
+            ? await db.Database.BeginTransactionAsync()
+            : null;
 
-        if (string.IsNullOrWhiteSpace(user.Email))
-            return ServiceResult.BadRequest("La cuenta no tiene un correo registrado para recuperación.");
+        if (transaction is not null)
+            await locks.AcquirePasswordRecoveryUserLockAsync(user.Id);
+
+        var currentUser = await db.Users.AsNoTracking().FirstOrDefaultAsync(u =>
+            u.Id == user.Id && u.CompanyId == input.CompanyId);
+
+        if (currentUser is null || !currentUser.IsActive || currentUser.StatusId != 1 ||
+            string.IsNullOrWhiteSpace(currentUser.Email))
+            return GenericRequestResponse();
 
         var now = DateTime.UtcNow;
-
         var hasPendingRequest = await db.PasswordRecoveryRequests.AsNoTracking().AnyAsync(r =>
-            r.UserId == user.Id &&
+            r.UserId == currentUser.Id &&
             r.CompanyId == input.CompanyId &&
             !r.Rejected &&
             r.ApprovedAt == null &&
             r.CompletedAt == null);
 
         if (hasPendingRequest)
-            return ServiceResult.Conflict("Ya tienes una solicitud de recuperación pendiente de revisión.");
+            return GenericRequestResponse();
 
         var hasActiveApprovedRequest = await db.PasswordRecoveryRequests.AsNoTracking().AnyAsync(r =>
-            r.UserId == user.Id &&
+            r.UserId == currentUser.Id &&
             r.CompanyId == input.CompanyId &&
             !r.Rejected &&
             r.ApprovedAt != null &&
@@ -63,11 +79,30 @@ public sealed class PasswordRecoveryService(
             r.ExpiresAt > now);
 
         if (hasActiveApprovedRequest)
-            return ServiceResult.Conflict("Tu solicitud ya fue aprobada. Revisa tu correo para usar el enlace vigente.");
+            return GenericRequestResponse();
 
-        var request = new PasswordRecoveryRequest { CompanyId = input.CompanyId, UserId = user.Id };
+        // Los enlaces aprobados pero expirados dejan de bloquear una nueva solicitud.
+        var expiredRequests = await db.PasswordRecoveryRequests
+            .Where(r => r.UserId == currentUser.Id &&
+                r.CompanyId == input.CompanyId &&
+                !r.Rejected &&
+                r.ApprovedAt != null &&
+                r.CompletedAt == null &&
+                (r.ExpiresAt == null || r.ExpiresAt <= now))
+            .ToListAsync();
+
+        foreach (var expiredRequest in expiredRequests)
+        {
+            expiredRequest.Rejected = true;
+            expiredRequest.TokenHash = null;
+        }
+
+        var request = new PasswordRecoveryRequest { CompanyId = input.CompanyId, UserId = currentUser.Id };
         db.PasswordRecoveryRequests.Add(request);
         await db.SaveChangesAsync();
+
+        if (transaction is not null)
+            await transaction.CommitAsync();
 
         var developerMail = config["PasswordRecovery:DeveloperEmail"];
         if (!string.IsNullOrWhiteSpace(developerMail))
@@ -77,10 +112,15 @@ public sealed class PasswordRecoveryService(
                 await SendEmailAsync(developerMail, "OmniStock: solicitud de recuperación",
                     $"Solicitud #{request.Id} pendiente de revisión. Ingresa a Gestión Dev para aprobarla. No responda con contraseñas.");
             }
-            catch { }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "No se pudo notificar al desarrollador sobre la solicitud de recuperación {RequestId}.",
+                    request.Id);
+            }
         }
 
-        return ServiceResult.Ok(new { message = "Solicitud enviada. El desarrollador revisará tu petición." });
+        return GenericRequestResponse();
     }
 
     public async Task<object> GetPendingAsync()

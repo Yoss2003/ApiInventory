@@ -78,6 +78,84 @@ public sealed class PasswordRecoveryEmailTests
         Assert.Contains("pendiente de revisión", sender.Messages[0].Body);
     }
 
+
+    [Fact]
+    public async Task RequestReset_DoesNotRevealWhetherAnAccountCanRecoverItsPassword()
+    {
+        await using var db = CreateContext();
+        db.Companies.Add(new Company { Id = 7, BusinessName = "Empresa 7", Ruc = "20111111111" });
+        db.Users.AddRange(
+            new User
+            {
+                Id = 10, CompanyId = 7, RoleId = 3, Username = "inactive",
+                Email = "inactive@example.test", IsActive = false, StatusId = 1
+            },
+            new User
+            {
+                Id = 11, CompanyId = 7, RoleId = 3, Username = "without-email",
+                Email = null, IsActive = true, StatusId = 1
+            },
+            new User
+            {
+                Id = 12, CompanyId = 7, RoleId = 3, Username = "pending",
+                Email = "pending@example.test", IsActive = true, StatusId = 1
+            });
+        db.PasswordRecoveryRequests.Add(new PasswordRecoveryRequest
+        {
+            CompanyId = 7, UserId = 12
+        });
+        await db.SaveChangesAsync();
+
+        var service = CreateService(db, new FakeEmailSender());
+        var responses = new[]
+        {
+            await service.RequestResetAsync(new PasswordRecoveryRequestDto(7, "unknown")),
+            await service.RequestResetAsync(new PasswordRecoveryRequestDto(7, "inactive")),
+            await service.RequestResetAsync(new PasswordRecoveryRequestDto(7, "without-email")),
+            await service.RequestResetAsync(new PasswordRecoveryRequestDto(7, "pending"))
+        };
+
+        Assert.All(responses, response => Assert.Equal(ServiceStatus.Ok, response.Status));
+        var messages = responses
+            .Select(response => response.Payload!.GetType().GetProperty("message")!.GetValue(response.Payload))
+            .Distinct()
+            .ToArray();
+        Assert.Single(messages);
+        Assert.Equal(
+            "Si los datos corresponden a una cuenta activa con correo registrado, recibirás una notificación cuando tu solicitud pueda continuar.",
+            messages[0]);
+        Assert.Single(await db.PasswordRecoveryRequests.ToListAsync());
+    }
+
+    [Fact]
+    public async Task RequestReset_AllowsANewRequestAfterAnApprovedLinkExpires()
+    {
+        await using var db = CreateContext();
+        db.Companies.Add(new Company { Id = 7, BusinessName = "Empresa 7", Ruc = "20111111111" });
+        db.Users.Add(new User
+        {
+            Id = 10, CompanyId = 7, RoleId = 3, Username = "employee",
+            Email = "employee@example.test", IsActive = true, StatusId = 1
+        });
+        db.PasswordRecoveryRequests.Add(new PasswordRecoveryRequest
+        {
+            CompanyId = 7, UserId = 10, ApprovedAt = DateTime.UtcNow.AddHours(-1),
+            ExpiresAt = DateTime.UtcNow.AddMinutes(-1), TokenHash = "expired-hash"
+        });
+        await db.SaveChangesAsync();
+
+        var service = CreateService(db, new FakeEmailSender());
+        var result = await service.RequestResetAsync(new PasswordRecoveryRequestDto(7, "employee"));
+
+        Assert.Equal(ServiceStatus.Ok, result.Status);
+        var requests = await db.PasswordRecoveryRequests.OrderBy(item => item.Id).ToListAsync();
+        Assert.Equal(2, requests.Count);
+        Assert.True(requests[0].Rejected);
+        Assert.Null(requests[0].TokenHash);
+        Assert.False(requests[1].Rejected);
+        Assert.Null(requests[1].ApprovedAt);
+    }
+
     [Fact]
     public async Task Approve_UsesGlobalSenderForBrandedSingleUseRecoveryEmail()
     {
