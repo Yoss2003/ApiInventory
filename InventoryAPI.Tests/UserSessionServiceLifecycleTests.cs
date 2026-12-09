@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using InventoryAPI.Data;
 using InventoryAPI.Models;
+using InventoryAPI.Repositories;
 using InventoryAPI.Services;
 using InventoryAPI.Services.IServices;
 using Microsoft.EntityFrameworkCore;
@@ -70,7 +71,7 @@ public sealed class UserSessionServiceLifecycleTests
         });
 
         await db.SaveChangesAsync();
-        var service = new UserSessionService(db, userService: null!, CreateConfiguration());
+        var service = new UserSessionService(db, userService: null!, CreateConfiguration(), new PessimisticLockRepository(db));
         return (db, service, refreshToken, sessionId);
     }
 
