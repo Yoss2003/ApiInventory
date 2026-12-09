@@ -37,6 +37,8 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<ImportBatchCleanupService>();
         services.AddHostedService<PaymentOrderExpirationService>();
         services.AddHttpClient();
+        services.AddHttpClient("BrevoTransactionalEmail", client =>
+            client.Timeout = TimeSpan.FromSeconds(20));
         services.AddSingleton<ExcelWorkbookBuilder>();
 
         services.AddScoped<IDecolectaTokenProvider, DecolectaTokenProvider>();
@@ -95,7 +97,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IPaymentOrderSettlementService, PaymentOrderSettlementService>();
         services.AddScoped<IPaymentProviderAdapterRegistry, PaymentProviderAdapterRegistry>();
         services.AddScoped<ISmtpTransport, SystemNetSmtpTransport>();
-        services.AddScoped<IEmailSender, SmtpEmailSender>();
+        services.AddScoped<IEmailSender, BrevoEmailSender>();
         services.AddScoped<IManagedUserRegistration, ManagedUserRegistration>();
         services.AddScoped<IUserCredentialMailer, UserCredentialMailer>();
         services.AddScoped<ILegacyMediaMigrator, LegacyMediaMigrator>();
