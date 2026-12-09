@@ -50,6 +50,11 @@ public sealed class UserManagementEmailTests
     {
         await using var db = CreateContext();
         db.Users.Add(NewUser());
+        db.RefreshSessions.Add(new RefreshSession
+        {
+            Id = Guid.NewGuid(), UserId = 10, CompanyId = 7, TokenHash = new string('A', 64),
+            CreatedAt = DateTime.UtcNow, ExpiresAt = DateTime.UtcNow.AddHours(8)
+        });
         await db.SaveChangesAsync();
         var mailer = new FakeCredentialMailer(configured: true, sent: false);
         var service = new UserManagementService(db, mailer);
@@ -66,6 +71,7 @@ public sealed class UserManagementEmailTests
         Assert.Equal("old@example.test", persisted.Email);
         Assert.Equal("previous-hash", persisted.Password);
         Assert.False(persisted.MustChangePassword);
+        Assert.Null(await db.RefreshSessions.Select(session => session.RevokedAt).SingleAsync());
         Assert.NotNull(mailer.SentPassword);
     }
 
@@ -74,6 +80,11 @@ public sealed class UserManagementEmailTests
     {
         await using var db = CreateContext();
         db.Users.Add(NewUser());
+        db.RefreshSessions.Add(new RefreshSession
+        {
+            Id = Guid.NewGuid(), UserId = 10, CompanyId = 7, TokenHash = new string('B', 64),
+            CreatedAt = DateTime.UtcNow, ExpiresAt = DateTime.UtcNow.AddHours(8)
+        });
         await db.SaveChangesAsync();
         var mailer = new FakeCredentialMailer(configured: true, sent: true);
         var service = new UserManagementService(db, mailer);
@@ -90,6 +101,7 @@ public sealed class UserManagementEmailTests
         Assert.Equal("old@example.test", persisted.Email);
         Assert.NotEqual("previous-hash", persisted.Password);
         Assert.True(persisted.MustChangePassword);
+        Assert.NotNull(await db.RefreshSessions.Select(session => session.RevokedAt).SingleAsync());
         Assert.NotNull(mailer.SentPassword);
     }
 
