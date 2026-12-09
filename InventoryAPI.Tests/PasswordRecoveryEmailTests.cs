@@ -69,9 +69,13 @@ public sealed class PasswordRecoveryEmailTests
         var service = CreateService(db, sender,
             Configuration(("PasswordRecovery:DeveloperEmail", "dev@omnistock.test")));
 
-        await service.RequestResetAsync(new PasswordRecoveryRequestDto(7, "employee"));
+        var result = await service.RequestResetAsync(new PasswordRecoveryRequestDto(7, "employee"));
 
-        Assert.Single(await db.PasswordRecoveryRequests.ToListAsync());
+        Assert.Equal(ServiceStatus.Ok, result.Status);
+        Assert.Equal(
+            "Si los datos corresponden a una cuenta activa con correo registrado, recibirás una notificación cuando tu solicitud pueda continuar.",
+            result.Payload!.GetType().GetProperty("message")!.GetValue(result.Payload));
+        Assert.Equal(2, await db.PasswordRecoveryRequests.CountAsync());
         Assert.Single(sender.Messages);
         Assert.Equal("dev@omnistock.test", sender.Messages[0].Recipient);
         Assert.False(sender.Messages[0].IsHtml);
@@ -99,11 +103,24 @@ public sealed class PasswordRecoveryEmailTests
             {
                 Id = 12, CompanyId = 7, RoleId = 3, Username = "pending",
                 Email = "pending@example.test", IsActive = true, StatusId = 1
+            },
+            new User
+            {
+                Id = 13, CompanyId = 7, RoleId = 3, Username = "approved",
+                Email = "approved@example.test", IsActive = true, StatusId = 1
             });
-        db.PasswordRecoveryRequests.Add(new PasswordRecoveryRequest
-        {
-            CompanyId = 7, UserId = 12
-        });
+        db.PasswordRecoveryRequests.AddRange(
+            new PasswordRecoveryRequest
+            {
+                CompanyId = 7, UserId = 12
+            },
+            new PasswordRecoveryRequest
+            {
+                CompanyId = 7, UserId = 13,
+                ApprovedAt = DateTime.UtcNow.AddMinutes(-2),
+                ExpiresAt = DateTime.UtcNow.AddMinutes(20),
+                TokenHash = "active-approved-token-hash"
+            });
         await db.SaveChangesAsync();
 
         var service = CreateService(db, new FakeEmailSender());
@@ -112,7 +129,8 @@ public sealed class PasswordRecoveryEmailTests
             await service.RequestResetAsync(new PasswordRecoveryRequestDto(7, "unknown")),
             await service.RequestResetAsync(new PasswordRecoveryRequestDto(7, "inactive")),
             await service.RequestResetAsync(new PasswordRecoveryRequestDto(7, "without-email")),
-            await service.RequestResetAsync(new PasswordRecoveryRequestDto(7, "pending"))
+            await service.RequestResetAsync(new PasswordRecoveryRequestDto(7, "pending")),
+            await service.RequestResetAsync(new PasswordRecoveryRequestDto(7, "approved"))
         };
 
         Assert.All(responses, response => Assert.Equal(ServiceStatus.Ok, response.Status));
