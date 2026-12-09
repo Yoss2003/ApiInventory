@@ -54,6 +54,11 @@ public sealed class PessimisticLockRepository(AppDbContext db) : IPessimisticLoc
             $"SELECT * FROM \"PasswordRecoveryRequests\" WHERE \"TokenHash\" = {tokenHash} FOR UPDATE")
             .SingleOrDefaultAsync();
 
+    public Task<RefreshSession?> LockRefreshSessionByHashAsync(string tokenHash) =>
+        db.RefreshSessions.FromSqlInterpolated(
+            $"SELECT * FROM \"RefreshSessions\" WHERE \"TokenHash\" = {tokenHash} FOR UPDATE")
+            .SingleOrDefaultAsync();
+
     public Task<User?> LockUserAsync(int userId) =>
         db.Users.FromSqlInterpolated(
             $"SELECT * FROM \"Users\" WHERE \"Id\" = {userId} FOR UPDATE")
