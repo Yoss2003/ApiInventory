@@ -285,7 +285,9 @@ public sealed class PasswordRecoveryService(
                           <p style="margin:0 0 8px;color:#778594;font-size:12px;line-height:1.6;">
                             Si el botón no funciona, copia este enlace y pégalo en tu navegador:
                           </p>
-                          <p style="margin:0 0 20px;overflow-wrap:anywhere;color:#47718d;font-size:11px;line-height:1.6;">{{safeLink}}</p>
+                          <p style="margin:0 0 20px;font-size:12px;line-height:1.6;">
+                            <a href="{{safeLink}}" target="_blank" style="color:#2474a6;text-decoration:underline;font-weight:600;">Abrir enlace de recuperación</a>
+                          </p>
                           <p style="margin:0 0 24px;color:#647384;font-size:12px;line-height:1.7;">
                             Si no solicitaste este cambio, ignora este mensaje. Tu contraseña actual no cambiará mientras no completes el proceso.
                           </p>
