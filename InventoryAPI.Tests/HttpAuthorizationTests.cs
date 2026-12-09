@@ -195,8 +195,16 @@ public sealed class HttpAuthorizationTests : IClassFixture<HttpAuthorizationTest
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         var response = await client.GetAsync("/api/Customers");
-
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+
+        var historyResponse = await client.GetAsync("/api/HistoryLogs");
+        Assert.Equal(HttpStatusCode.Forbidden, historyResponse.StatusCode);
+
+        var cancellationsResponse = await client.GetAsync("/api/Sales/cancellations");
+        Assert.Equal(HttpStatusCode.Forbidden, cancellationsResponse.StatusCode);
+
+        var dniLookupResponse = await client.GetAsync("/api/Customers/dni/12345678");
+        Assert.Equal(HttpStatusCode.Forbidden, dniLookupResponse.StatusCode);
     }
 
     [Fact]
