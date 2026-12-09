@@ -170,6 +170,19 @@ public sealed class UserManagementService(
             return ServiceResult.ServiceUnavailable(delivered.Message);
         }
 
+        // Las credenciales temporales sustituyen a las anteriores: revoca todas las
+        // sesiones activas para impedir que un dispositivo ya autenticado siga operando.
+        var now = DateTime.UtcNow;
+        var activeSessions = await db.RefreshSessions
+            .Where(session => session.UserId == id &&
+                session.CompanyId == companyId &&
+                session.RevokedAt == null)
+            .ToListAsync();
+        foreach (var session in activeSessions)
+            session.RevokedAt = now;
+        if (activeSessions.Count > 0)
+            await db.SaveChangesAsync();
+
         return ServiceResult.Ok(new
         {
             emailSent = true,
