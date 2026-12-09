@@ -73,7 +73,10 @@ public sealed class PostgreSqlPasswordRecoveryLockTests
         try
         {
             await using (var createSchema = new NpgsqlCommand($"CREATE SCHEMA \"{schema}\"", admin))
-                await createSchema.ExecuteNonQueryAsync();
+                await createSchema.ExecuteNonQuery();
+
+            await using (var setSearchPath = new NpgsqlCommand($"SET search_path TO \"{schema}\"", admin))
+                await setSearchPath.ExecuteNonQueryAsync();
 
             await using (var createTable = new NpgsqlCommand("""
                 CREATE TABLE "RefreshSessions" (
