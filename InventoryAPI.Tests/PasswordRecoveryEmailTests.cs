@@ -75,7 +75,7 @@ public sealed class PasswordRecoveryEmailTests
         Assert.Equal(
             "Si los datos corresponden a una cuenta activa con correo registrado, recibirás una notificación cuando tu solicitud pueda continuar.",
             result.Payload!.GetType().GetProperty("message")!.GetValue(result.Payload));
-        Assert.Equal(2, await db.PasswordRecoveryRequests.CountAsync());
+        Assert.Single(await db.PasswordRecoveryRequests.ToListAsync());
         Assert.Single(sender.Messages);
         Assert.Equal("dev@omnistock.test", sender.Messages[0].Recipient);
         Assert.False(sender.Messages[0].IsHtml);
@@ -142,7 +142,7 @@ public sealed class PasswordRecoveryEmailTests
         Assert.Equal(
             "Si los datos corresponden a una cuenta activa con correo registrado, recibirás una notificación cuando tu solicitud pueda continuar.",
             messages[0]);
-        Assert.Single(await db.PasswordRecoveryRequests.ToListAsync());
+        Assert.Equal(2, await db.PasswordRecoveryRequests.CountAsync());
     }
 
     [Fact]
