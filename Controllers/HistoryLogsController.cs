@@ -1,14 +1,16 @@
 using InventoryAPI.Models;
 using InventoryAPI.Services.IServices;
+using InventoryAPI.Security;
 using Microsoft.AspNetCore.Mvc;
 
 namespace InventoryAPI.Controllers;
 
-public sealed class HistoryLogsController(IHistoryLogService historyLogService) : BaseApiController
+public sealed class HistoryLogsController(IHistoryLogService historyLogService, InventoryAccessPolicy access) : BaseApiController
 {
     [HttpGet]
     public async Task<IActionResult> GetHistoryLogs()
     {
+        if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMaster)) return Forbid();
         var companyId = ObtenerEmpresaSegura();
         if (companyId <= 0) return Unauthorized();
         return Ok(await historyLogService.GetAllByCompanyIdAsync(companyId));
@@ -17,6 +19,7 @@ public sealed class HistoryLogsController(IHistoryLogService historyLogService) 
     [HttpGet("{id:int}")]
     public async Task<IActionResult> GetHistoryLog(int id)
     {
+        if (!await access.HasAsync(User, InventoryPermissionCodes.ViewMaster)) return Forbid();
         var companyId = ObtenerEmpresaSegura();
         if (companyId <= 0) return Unauthorized();
 
