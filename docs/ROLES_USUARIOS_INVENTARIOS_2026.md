@@ -9,7 +9,7 @@
 - **Empresa**: en toda operación normal se toma del JWT; nunca se confía en `CompanyId` recibido del navegador.
 - **Desarrollador** (rol 1): consulta global de maestros; las operaciones de stock requieren contexto de empresa explícito. Alta del primer administrador por ruta exclusiva.
 - **Administrador** (rol 2): maestro de su empresa, inventarios personales y gestión de usuarios e inventarios de su empresa.
-- **Otros roles**: permisos existentes `RolePermissions` (códigos `Permission.SystemCode`). El usuario solo trabaja sobre lo propio/compartido, según permisos.
+- **Roles de personal**: el bootstrap crea `Trabajador` (rol 3) e `Invitado` (rol 4), con permisos configurables desde Gestión de usuarios. Por defecto no reciben permisos específicos; el desarrollador configura `RolePermissions` (códigos `Permission.SystemCode`). El usuario solo trabaja sobre lo propio/compartido, según permisos.
 
 ## Códigos añadidos
 

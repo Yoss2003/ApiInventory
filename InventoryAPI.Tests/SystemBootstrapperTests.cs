@@ -11,7 +11,7 @@ namespace InventoryAPI.Tests;
 public sealed class SystemBootstrapperTests
 {
     [Fact]
-    public async Task EnsureAsync_CreatesFixedRolesAndDeveloperOnlyWhenExplicitlyEnabled()
+    public async Task EnsureAsync_CreatesSystemAndPersonnelRolesAndDeveloperOnlyWhenExplicitlyEnabled()
     {
         await using var db = CreateDb();
         db.Companies.Add(new Company
@@ -46,6 +46,16 @@ public sealed class SystemBootstrapperTests
             {
                 Assert.Equal(2, role.Id);
                 Assert.Equal("Administrador", role.Name);
+            },
+            role =>
+            {
+                Assert.Equal(3, role.Id);
+                Assert.Equal("Trabajador", role.Name);
+            },
+            role =>
+            {
+                Assert.Equal(4, role.Id);
+                Assert.Equal("Invitado", role.Name);
             });
 
         var developer = await db.Users.SingleAsync();
@@ -98,7 +108,7 @@ public sealed class SystemBootstrapperTests
 
         Assert.Equal(1, await db.Users.CountAsync());
         Assert.Equal(storedHash, (await db.Users.SingleAsync()).Password);
-        Assert.Equal(2, await db.Roles.CountAsync());
+        Assert.Equal(4, await db.Roles.CountAsync());
     }
 
     [Fact]

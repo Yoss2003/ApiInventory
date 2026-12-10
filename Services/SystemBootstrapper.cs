@@ -8,13 +8,15 @@ using Microsoft.EntityFrameworkCore;
 namespace InventoryAPI.Services;
 
 /// <summary>
-/// Seeds the fixed system roles and, only when explicitly enabled, the first developer account.
+/// Seeds the fixed system roles, default personnel roles and, only when explicitly enabled, the first developer account.
 /// Credentials are supplied through deployment secrets and are never logged or returned.
 /// </summary>
 public static class SystemBootstrapper
 {
     private const int DeveloperRoleId = 1;
     private const int AdministratorRoleId = 2;
+    private const int WorkerRoleId = 3;
+    private const int GuestRoleId = 4;
     private const string CentralCompanyRuc = "00000000000";
 
     public static async Task EnsureAsync(
@@ -40,7 +42,7 @@ public static class SystemBootstrapper
                 cancellationToken);
         }
 
-        await EnsureSystemRolesAsync(db, cancellationToken);
+        await EnsureRolesAsync(db, cancellationToken);
         await SynchronizeRoleSequenceAsync(db, cancellationToken);
 
         if (await db.Users.AnyAsync(user => user.RoleId == DeveloperRoleId, cancellationToken))
@@ -133,7 +135,7 @@ public static class SystemBootstrapper
             developer.Id);
     }
 
-    private static async Task EnsureSystemRolesAsync(
+    private static async Task EnsureRolesAsync(
         AppDbContext db,
         CancellationToken cancellationToken)
     {
@@ -150,6 +152,18 @@ public static class SystemBootstrapper
                 Id = AdministratorRoleId,
                 Name = "Administrador",
                 Description = "Administración de usuarios, inventarios y configuración de su empresa."
+            },
+            new Role
+            {
+                Id = WorkerRoleId,
+                Name = "Trabajador",
+                Description = "Acceso operativo configurable para el personal de la empresa."
+            },
+            new Role
+            {
+                Id = GuestRoleId,
+                Name = "Invitado",
+                Description = "Acceso de consulta configurable para usuarios invitados."
             }
         };
 
