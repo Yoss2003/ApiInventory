@@ -11,7 +11,7 @@ public sealed class UserManagementController(
     IManagedUserRegistration registration) : BaseApiController
 {
     private bool IsManager => InventoryAccessPolicy.IsManager(User);
-    private async Task<bool> CanViewAsync() => IsManager && await permissions.HasAsync(User, InventoryPermissionCodes.ViewUsers);
+    private async Task<bool> CanViewAsync() => await permissions.CanViewUserManagementAsync(User);
     private async Task<bool> CanEditAsync() => IsManager && await permissions.HasAsync(User, InventoryPermissionCodes.ManageUsers);
 
     [HttpGet("users")]

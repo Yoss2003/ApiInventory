@@ -24,6 +24,18 @@ public sealed class InventoryAccessPolicy(AppDbContext db)
     public static bool IsAdmin(ClaimsPrincipal principal) => RoleId(principal) == 2;
     public static bool IsManager(ClaimsPrincipal principal) => RoleId(principal) is 1 or 2;
 
+    /// <summary>
+    /// La gestión de usuarios requiere leer usuarios y roles para poder administrarlos.
+    /// VIEW_USERS permite solo lectura; MANAGE_USERS incluye esa lectura necesaria,
+    /// sin conceder por sí mismo ninguna operación de escritura.
+    /// </summary>
+    public async Task<bool> CanViewUserManagementAsync(ClaimsPrincipal principal)
+    {
+        if (!IsManager(principal)) return false;
+        return await HasAsync(principal, InventoryPermissionCodes.ViewUsers) ||
+            await HasAsync(principal, InventoryPermissionCodes.ManageUsers);
+    }
+
     public async Task<bool> HasAsync(ClaimsPrincipal principal, string code)
     {
         var role = RoleId(principal);
