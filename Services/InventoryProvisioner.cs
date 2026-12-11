@@ -37,7 +37,7 @@ public static class InventoryProvisioner
             CompanyId = user.CompanyId.Value,
             UserId = user.Id,
             Username = user.Username ?? string.Empty,
-            InventoryName = $"Inventario - {user.Username}",
+            InventoryName = $"inventario - {user.Username}",
             Alias = "Inventario principal",
             IsMaster = false,
             IsActive = true,
