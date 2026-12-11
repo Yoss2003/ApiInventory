@@ -184,7 +184,7 @@ if (!app.Environment.IsEnvironment("Testing"))
                 {
                     BusinessName = "Administración Central",
                     Ruc = "00000000000",
-                    LogoUrl = "dotnet_bot.png",
+                    LogoUrl = null,
                     PrimaryColorHex = "#8A2BE2",
                     IsActive = true,
                     RegistrationDate = DateTime.UtcNow
