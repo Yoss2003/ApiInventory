@@ -191,4 +191,23 @@ public sealed class SunatBillingController(
             .ToListAsync();
         return Ok(documents);
     }
+    [HttpGet("documents/{id:int}/cdr")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> DownloadCdr(int id)
+    {
+        if (!await access.HasAsync(User, InventoryPermissionCodes.ManageMaster)) return Forbid();
+        var companyId = ObtenerEmpresaSegura();
+        if (companyId <= 0) return Unauthorized();
+
+        var document = await db.SunatElectronicDocuments.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId);
+        if (document is null) return NotFound();
+        if (string.IsNullOrWhiteSpace(document.CdrZipBase64))
+            return Conflict(new { error = "SUNAT aún no ha devuelto una constancia para este comprobante." });
+
+        var content = Convert.FromBase64String(document.CdrZipBase64);
+        var fileName = $"{document.DocumentType}-{document.Series}-{document.Number}.zip";
+        return File(content, "application/zip", fileName);
+    }
+
 }
