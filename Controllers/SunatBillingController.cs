@@ -31,9 +31,10 @@ public sealed class SunatBillingController(
         var settings = await db.CompanySunatSettings.AsNoTracking()
             .FirstOrDefaultAsync(x => x.CompanyId == companyId);
         return Ok(settings is null
-            ? new SunatConfigurationResponse("Beta", "F001", "B001", "", "", "", "", "", 18m, false, false)
+            ? new SunatConfigurationResponse("Beta", "F001", "B001", 1, 1, "", "", "", "", 18m, false, false)
             : new SunatConfigurationResponse(
                 settings.Environment, settings.InvoiceSeries, settings.ReceiptSeries,
+                settings.NextInvoiceNumber, settings.NextReceiptNumber,
                 settings.FiscalAddress, settings.Ubigeo, settings.Department, settings.Province,
                 settings.District, settings.IgvRate,
                 protector.IsProtected(settings.ProtectedCredentials), settings.IsEnabled));
@@ -124,6 +125,8 @@ public sealed class SunatBillingController(
         settings.Environment = request.Environment;
         settings.InvoiceSeries = request.InvoiceSeries.Trim().ToUpperInvariant();
         settings.ReceiptSeries = request.ReceiptSeries.Trim().ToUpperInvariant();
+        settings.NextInvoiceNumber = request.NextInvoiceNumber;
+        settings.NextReceiptNumber = request.NextReceiptNumber;
         settings.FiscalAddress = request.FiscalAddress.Trim();
         settings.Ubigeo = request.Ubigeo.Trim();
         settings.Department = request.Department.Trim();
@@ -137,6 +140,7 @@ public sealed class SunatBillingController(
         await db.SaveChangesAsync();
         return Ok(new SunatConfigurationResponse(
             settings.Environment, settings.InvoiceSeries, settings.ReceiptSeries,
+            settings.NextInvoiceNumber, settings.NextReceiptNumber,
             settings.FiscalAddress, settings.Ubigeo, settings.Department, settings.Province,
             settings.District, settings.IgvRate, true, settings.IsEnabled));
     }
