@@ -927,7 +927,8 @@ public class SaleService(
                     IgvAmount = igvAmount,
                     TotalWithTax = total,
                     ArticleNameSnapshot = article.Name,
-                    ArticleCodeSnapshot = article.Code
+                    ArticleCodeSnapshot = article.Code,
+                    MeasurementUnitSnapshot = article.MeasurementUnit
                 }
             ]
         };
@@ -1247,6 +1248,18 @@ public class SaleService(
         var company = await db.Companies.AsNoTracking().FirstAsync(x => x.Id == sale.CompanyId);
         var settings = await db.CompanySunatSettings.AsNoTracking()
             .FirstOrDefaultAsync(x => x.CompanyId == sale.CompanyId);
+        var articleIds = sale.SaleDetails.Select(d => d.ArticleId).Distinct().ToArray();
+        var articleSnapshots = await db.Articles.AsNoTracking()
+            .Where(a => articleIds.Contains(a.Id))
+            .Select(a => new { a.Id, a.Name, a.Code, a.MeasurementUnit })
+            .ToDictionaryAsync(a => a.Id);
+        foreach (var detail in sale.SaleDetails)
+        {
+            if (!articleSnapshots.TryGetValue(detail.ArticleId, out var articleSnapshot)) continue;
+            detail.ArticleNameSnapshot ??= articleSnapshot.Name;
+            detail.ArticleCodeSnapshot ??= articleSnapshot.Code;
+            detail.MeasurementUnitSnapshot ??= articleSnapshot.MeasurementUnit;
+        }
         var issueLocal = DateTime.UtcNow.AddHours(-5);
         var snapshot = JsonSerializer.Serialize(new
         {
