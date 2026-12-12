@@ -936,58 +936,7 @@ public class SaleService(
         article.ModificationDate = DateTime.UtcNow;
         await db.SaveChangesAsync();
 
-        var issuer = await db.Companies.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == companyId);
-        var sunatSettings = await db.CompanySunatSettings.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.CompanyId == companyId);
-        var issueLocal = DateTime.UtcNow.AddHours(-5);
-        var cpeSnapshot = JsonSerializer.Serialize(new
-        {
-            schema = "omnistock-sunat-sale-v1",
-            issueDate = issueLocal.ToString("yyyy-MM-dd"),
-            issueTime = issueLocal.ToString("HH:mm:ss"),
-            documentType = cpeType,
-            currency = "PEN",
-            issuer = new { ruc = issuer?.Ruc, businessName = issuer?.BusinessName },
-            buyer = new
-            {
-                documentType = buyerDocumentType,
-                documentNumber = buyerDocumentNumber,
-                name = pricing.CustomerName,
-                address = buyerAddress
-            },
-            taxableBase = taxableBaseAmount,
-            igvRate,
-            igvAmount,
-            total,
-            items = sale.SaleDetails.Select(d => new
-            {
-                articleId = d.ArticleId,
-                description = d.ArticleNameSnapshot,
-                code = d.ArticleCodeSnapshot,
-                quantity = d.Quantity,
-                unitPriceBeforeTax = d.UnitPrice,
-                taxableBase = d.SubTotal,
-                igvRate = d.IgvRate,
-                igvAmount = d.IgvAmount,
-                total = d.TotalWithTax
-            }).ToArray()
-        });
-        db.SunatElectronicDocuments.Add(new SunatElectronicDocument
-        {
-            CompanyId = companyId,
-            SaleId = sale.Id,
-            DocumentType = cpeType,
-            Series = cpeType == SunatCpeTypes.Invoice
-                ? sunatSettings?.InvoiceSeries ?? "F001"
-                : sunatSettings?.ReceiptSeries ?? "B001",
-            Number = 0,
-            Status = sunatSettings?.IsEnabled == true
-                ? SunatCpeStatuses.Queued
-                : SunatCpeStatuses.WaitingConfiguration,
-            SnapshotJson = cpeSnapshot,
-            CreatedAtUtc = DateTime.UtcNow
-        });
+        await QueueSunatDocumentAsync(sale);
 
         if (pricing.Customer is not null &&
             (pricing.Benefit is not null || pricing.TypeDiscount is not null))
@@ -1255,6 +1204,7 @@ public class SaleService(
                 locked[item.ArticleId].ModificationDate = DateTime.UtcNow;
             }
             await db.SaveChangesAsync();
+            await QueueSunatDocumentAsync(sale);
 
             foreach (var item in schedule)
             {
@@ -1288,4 +1238,64 @@ public class SaleService(
             return (false, "La venta no pudo registrarse; se revirtió la operación.");
         }
     }
+    private async Task QueueSunatDocumentAsync(Sale sale)
+    {
+        if (sale.CpeType is not (SunatCpeTypes.Invoice or SunatCpeTypes.Receipt))
+            throw new InvalidOperationException("La venta no tiene un tipo de comprobante SUNAT.");
+
+        var company = await db.Companies.AsNoTracking().FirstAsync(x => x.Id == sale.CompanyId);
+        var settings = await db.CompanySunatSettings.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.CompanyId == sale.CompanyId);
+        var issueLocal = DateTime.UtcNow.AddHours(-5);
+        var snapshot = JsonSerializer.Serialize(new
+        {
+            schema = "omnistock-sunat-sale-v1",
+            issueDate = issueLocal.ToString("yyyy-MM-dd"),
+            issueTime = issueLocal.ToString("HH:mm:ss"),
+            documentType = sale.CpeType,
+            currency = "PEN",
+            issuer = new { ruc = company.Ruc, businessName = company.BusinessName },
+            buyer = new
+            {
+                documentType = sale.BuyerDocumentType,
+                documentNumber = sale.BuyerDocumentNumber,
+                name = sale.CustomerName ?? "Público general",
+                address = sale.BuyerAddress
+            },
+            taxableBase = sale.SaleDetails.Sum(d => d.SubTotal),
+            igvRate = sale.SaleDetails.FirstOrDefault()?.IgvRate ?? 18m,
+            igvAmount = sale.SaleDetails.Sum(d => d.IgvAmount),
+            total = sale.TotalAmount,
+            items = sale.SaleDetails.Select(d => new
+            {
+                articleId = d.ArticleId,
+                description = d.ArticleNameSnapshot ?? $"Artículo {d.ArticleId}",
+                code = d.ArticleCodeSnapshot ?? d.ArticleId.ToString(CultureInfo.InvariantCulture),
+                unit = d.MeasurementUnitSnapshot ?? "Unidad",
+                quantity = d.Quantity,
+                unitPriceBeforeTax = d.UnitPrice,
+                taxableBase = d.SubTotal,
+                igvRate = d.IgvRate,
+                igvAmount = d.IgvAmount,
+                total = d.TotalWithTax
+            }).ToArray()
+        });
+
+        db.SunatElectronicDocuments.Add(new SunatElectronicDocument
+        {
+            CompanyId = sale.CompanyId,
+            SaleId = sale.Id,
+            DocumentType = sale.CpeType,
+            Series = sale.CpeType == SunatCpeTypes.Invoice
+                ? settings?.InvoiceSeries ?? "F001"
+                : settings?.ReceiptSeries ?? "B001",
+            Number = 0,
+            Status = settings?.IsEnabled == true
+                ? SunatCpeStatuses.Queued
+                : SunatCpeStatuses.WaitingConfiguration,
+            SnapshotJson = snapshot,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+    }
+
 }
