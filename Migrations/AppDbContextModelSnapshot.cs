@@ -2014,8 +2014,29 @@ namespace InventoryAPI.Migrations
                     b.Property<int>("ArticleId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("ArticleCodeSnapshot")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int>("ArticleId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ArticleNameSnapshot")
+                        .HasMaxLength(250)
+                        .HasColumnType("character varying(250)");
+
                     b.Property<int>("CompanyId")
                         .HasColumnType("integer");
+
+                    b.Property<decimal>("IgvAmount")
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("IgvRate")
+                        .HasColumnType("numeric(5,2)");
+
+                    b.Property<string>("MeasurementUnitSnapshot")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
 
                     b.Property<decimal>("Quantity")
                         .HasColumnType("numeric");
@@ -2025,6 +2046,9 @@ namespace InventoryAPI.Migrations
 
                     b.Property<decimal>("SubTotal")
                         .HasColumnType("numeric");
+
+                    b.Property<decimal>("TotalWithTax")
+                        .HasColumnType("numeric(18,2)");
 
                     b.Property<decimal>("UnitPrice")
                         .HasColumnType("numeric");
