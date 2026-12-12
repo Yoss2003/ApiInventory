@@ -55,6 +55,29 @@ public class SaleService(
             sale.CustomerName = customer.Name;
         }
 
+        if (sale.CpeType is not (SunatCpeTypes.Invoice or SunatCpeTypes.Receipt))
+            return ServiceResult.BadRequest("Selecciona boleta o factura para registrar la venta.");
+
+        if (sale.CustomerId.HasValue && string.IsNullOrWhiteSpace(sale.BuyerDocumentNumber))
+        {
+            var buyer = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c =>
+                c.Id == sale.CustomerId.Value && c.CompanyId == companyId);
+            if (buyer is not null)
+            {
+                sale.BuyerDocumentNumber = buyer.DocumentNumber?.Trim();
+                sale.BuyerDocumentType = sale.BuyerDocumentNumber?.Length == 11 ? "6" :
+                    sale.BuyerDocumentNumber?.Length == 8 ? "1" : null;
+                sale.BuyerAddress ??= buyer.Address;
+            }
+        }
+
+        if (sale.CpeType == SunatCpeTypes.Invoice &&
+            (sale.BuyerDocumentType != "6" || sale.BuyerDocumentNumber?.Length != 11 ||
+             sale.BuyerDocumentNumber.Any(ch => !char.IsDigit(ch)) ||
+             string.IsNullOrWhiteSpace(sale.CustomerName) ||
+             sale.CustomerName.Equals("Público general", StringComparison.OrdinalIgnoreCase)))
+            return ServiceResult.BadRequest("Para emitir factura se requiere RUC de 11 dígitos y razón social.");
+
         if (sale.SaleDetails == null || sale.SaleDetails.Count == 0)
             return ServiceResult.BadRequest("La venta no tiene artículos.");
 
@@ -1110,7 +1133,6 @@ public class SaleService(
             d.IgvAmount = decimal.Round(d.SubTotal * d.IgvRate / 100m, 2, MidpointRounding.AwayFromZero);
             d.TotalWithTax = d.SubTotal + d.IgvAmount;
         }
-        var taxableBase = sale.SaleDetails.Sum(d => d.SubTotal);
         var total = sale.SaleDetails.Sum(d => d.TotalWithTax);
         if (total <= 0)
             return (false, "La venta debe tener un importe mayor a cero.");
