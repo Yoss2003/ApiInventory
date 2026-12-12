@@ -174,11 +174,11 @@ public sealed class SunatCpeProcessor(
 
         try
         {
-            var zip = MakeZip(FileStem(claim.Document) + ".xml", Encoding.UTF8.GetBytes(xml));
+            var zip = MakeZip(FileStem(claim) + ".xml", Encoding.UTF8.GetBytes(xml));
             var response = await CallSunatAsync(claim.Settings, claim.Company.Ruc, claim.Credentials,
                 "sendBill", new Dictionary<string, string>
                 {
-                    ["fileName"] = FileStem(claim.Document) + ".zip",
+                    ["fileName"] = FileStem(claim) + ".zip",
                     ["contentFile"] = Convert.ToBase64String(zip)
                 }, ct);
             var cdrBase64 = Value(response, "document");
@@ -186,7 +186,7 @@ public sealed class SunatCpeProcessor(
                 throw new InvalidOperationException(Value(response, "faultstring") ?? "SUNAT no devolvió la CDR de la factura.");
             await ApplyCdrAsync(claim.Document.Id, cdrBase64, ct);
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or SunatSoapException)
         {
             var recovered = await TryGetInvoiceCdrAsync(claim, ct);
             if (recovered is not null)
@@ -425,53 +425,6 @@ public sealed class SunatCpeProcessor(
         return SignXml(new XDocument(new XDeclaration("1.0", "UTF-8", null), xml), claim.Credentials);
     }
 
-    private IEnumerable<XElement> BuildInvoiceLines(JsonElement items)
-    {
-        var lineNumber = 0;
-        foreach (var item in items.EnumerateArray())
-        {
-            lineNumber++;
-            var quantity = item.GetProperty("quantity").GetDecimal();
-            var unitPrice = item.GetProperty("unitPriceBeforeTax").GetDecimal();
-            var taxableBase = item.GetProperty("taxableBase").GetDecimal();
-            var igv = item.GetProperty("igvAmount").GetDecimal();
-            var lineTotal = item.GetProperty("total").GetDecimal();
-            var discount = decimal.Round(Math.Max(0m, quantity * unitPrice - taxableBase), 2, MidpointRounding.AwayFromZero);
-            var description = item.GetProperty("description").GetString() ?? "Artículo";
-            var code = item.GetProperty("code").GetString() ?? item.GetProperty("articleId").ToString();
-
-            var line = new XElement(Cac + "InvoiceLine",
-                C("ID", lineNumber.ToString(CultureInfo.InvariantCulture)),
-                new XElement(Cbc + "InvoicedQuantity",
-                    new XAttribute("unitCode", "NIU"),
-                    quantity.ToString("0.####", CultureInfo.InvariantCulture)),
-                AmountElement("LineExtensionAmount", taxableBase),
-                discount > 0 ? new XElement(Cac + "AllowanceCharge",
-                    C("ChargeIndicator", "false"),
-                    C("AllowanceChargeReasonCode", "00"),
-                    C("AllowanceChargeReason", "Descuento comercial"),
-                    AmountElement("MultiplierFactorNumeric", taxableBase == 0 ? 0 : discount / (quantity * unitPrice)),
-                    AmountElement("Amount", discount),
-                    AmountElement("BaseAmount", quantity * unitPrice)) : null,
-                new XElement(Cac + "PricingReference",
-                    new XElement(Cac + "AlternativeConditionPrice",
-                        AmountElement("PriceAmount", unitPrice * 1.18m),
-                        C("PriceTypeCode", "01"))),
-                new XElement(Cac + "TaxTotal",
-                    AmountElement("TaxAmount", igv),
-                    new XElement(Cac + "TaxSubtotal",
-                        AmountElement("TaxableAmount", taxableBase),
-                        AmountElement("TaxAmount", igv),
-                        TaxCategory())),
-                new XElement(Cac + "Item",
-                    C("Description", description),
-                    new XElement(Cac + "SellersItemIdentification", C("ID", code))),
-                new XElement(Cac + "Price",
-                    AmountElement("PriceAmount", unitPrice)));
-            yield return line;
-        }
-    }
-
     private string SignXml(XDocument document, Credentials credentials)
     {
         var bytes = Convert.FromBase64String(credentials.CertificatePfxBase64);
@@ -492,6 +445,7 @@ public sealed class SunatCpeProcessor(
         signed.KeyInfo = keyInfo;
         signed.ComputeSignature();
         var signature = signed.GetXml();
+        signature.SetAttribute("Id", "signatureOmniStock");
         var namespaceManager = new XmlNamespaceManager(xml.NameTable);
         namespaceManager.AddNamespace("ext", Ext.NamespaceName);
         var extensionContent = xml.SelectSingleNode("//ext:ExtensionContent", namespaceManager)
@@ -711,7 +665,7 @@ public sealed class SunatCpeProcessor(
                     C("ChargeIndicator", "false"),
                     C("AllowanceChargeReasonCode", "00"),
                     C("AllowanceChargeReason", "Descuento comercial"),
-                    AmountElement("MultiplierFactorNumeric", quantity * unitPrice == 0 ? 0 : discount / (quantity * unitPrice)),
+                    NumericElement("MultiplierFactorNumeric", quantity * unitPrice == 0 ? 0 : discount / (quantity * unitPrice)),
                     AmountElement("Amount", discount),
                     AmountElement("BaseAmount", quantity * unitPrice)) : null,
                 new XElement(Cac + "PricingReference",
@@ -736,6 +690,8 @@ public sealed class SunatCpeProcessor(
     private static XElement C(string name, string value) => new(Cbc + name, value);
     private static XElement AmountElement(string name, decimal value) =>
         new(Cbc + name, new XAttribute("currencyID", "PEN"), F(value));
+    private static XElement NumericElement(string name, decimal value) =>
+        new(Cbc + name, value.ToString("0.000000", CultureInfo.InvariantCulture));
     private static XElement AmountElement(XName name, decimal value) =>
         new(name, new XAttribute("currencyID", "PEN"), F(value));
     private static string F(decimal value) => decimal.Round(value, 2, MidpointRounding.AwayFromZero).ToString("0.00", CultureInfo.InvariantCulture);
@@ -753,8 +709,8 @@ public sealed class SunatCpeProcessor(
         _ => "NIU"
     };
 
-    private static string FileStem(SunatElectronicDocument doc) =>
-        $"{doc.CompanyId}-{doc.DocumentType}-{doc.Series}-{doc.Number}";
+    private static string FileStem(Claim claim) =>
+        $"{claim.Company.Ruc}-{claim.Document.DocumentType}-{claim.Document.Series}-{claim.Document.Number}";
     private static string SummaryStem(Claim claim, SunatDailySummary summary) =>
         $"{claim.Company.Ruc}-RC-{summary.ReferenceDate:yyyyMMdd}-{summary.SequenceNumber}";
 
