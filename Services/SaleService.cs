@@ -783,7 +783,9 @@ public class SaleService(
                 Frequency = request.InstallmentFrequency ?? string.Empty,
                 FirstDueDate = request.FirstDueDate
             };
-            if (!SaleInstallmentCalculator.TryBuild(pricing.Total, creditRequest,
+            var taxableBase = decimal.Round(pricing.Total, 2, MidpointRounding.AwayFromZero);
+            var igv = decimal.Round(taxableBase * 0.18m, 2, MidpointRounding.AwayFromZero);
+            if (!SaleInstallmentCalculator.TryBuild(taxableBase + igv, creditRequest,
                 SaleInstallmentCalculator.BusinessToday(), out schedule, out var creditError))
                 return ServiceResult.BadRequest(creditError);
         }
@@ -848,7 +850,29 @@ public class SaleService(
             modeId = mode.Id;
         }
 
-        var total = pricing.Total;
+        var taxableBaseAmount = decimal.Round(pricing.Total, 2, MidpointRounding.AwayFromZero);
+        var igvRate = 18m;
+        var igvAmount = decimal.Round(taxableBaseAmount * igvRate / 100m, 2, MidpointRounding.AwayFromZero);
+        var total = taxableBaseAmount + igvAmount;
+        var cpeType = request.CpeType?.Trim();
+        if (cpeType is not (SunatCpeTypes.Invoice or SunatCpeTypes.Receipt))
+            return ServiceResult.BadRequest("Selecciona boleta o factura para registrar la venta.");
+
+        var buyerDocumentType = request.BuyerDocumentType?.Trim();
+        var buyerDocumentNumber = request.BuyerDocumentNumber?.Trim();
+        var buyerAddress = request.BuyerAddress?.Trim();
+        if (pricing.Customer is not null && string.IsNullOrWhiteSpace(buyerDocumentNumber))
+        {
+            buyerDocumentNumber = pricing.Customer.DocumentNumber?.Trim();
+            buyerDocumentType = buyerDocumentNumber?.Length == 11 ? "6" : buyerDocumentNumber?.Length == 8 ? "1" : buyerDocumentType;
+        }
+        if (cpeType == SunatCpeTypes.Invoice &&
+            (buyerDocumentType != "6" || buyerDocumentNumber?.Length != 11 ||
+             buyerDocumentNumber.Any(ch => !char.IsDigit(ch)) ||
+             string.IsNullOrWhiteSpace(pricing.CustomerName) ||
+             pricing.CustomerName.Equals("Público general", StringComparison.OrdinalIgnoreCase)))
+            return ServiceResult.BadRequest("Para emitir factura se requiere RUC de 11 dígitos y razón social.");
+
         var sale = new Sale
         {
             UserId = userId,
@@ -857,6 +881,10 @@ public class SaleService(
             SaleDate = DateTime.UtcNow,
             CustomerName = pricing.CustomerName,
             CustomerId = pricing.Customer?.Id,
+            CpeType = cpeType,
+            BuyerDocumentType = buyerDocumentType,
+            BuyerDocumentNumber = buyerDocumentNumber,
+            BuyerAddress = buyerAddress,
             PaymentType = payment,
             TotalAmount = total,
             Notes = request.Notes,
@@ -870,7 +898,12 @@ public class SaleService(
                     CompanyId = companyId,
                     Quantity = request.Quantity,
                     UnitPrice = pricing.UnitPrice,
-                    SubTotal = total
+                    SubTotal = taxableBaseAmount,
+                    IgvRate = igvRate,
+                    IgvAmount = igvAmount,
+                    TotalWithTax = total,
+                    ArticleNameSnapshot = article.Name,
+                    ArticleCodeSnapshot = article.Code
                 }
             ]
         };
@@ -963,6 +996,10 @@ public class SaleService(
         {
             saleId = sale.Id,
             total,
+            taxableBase = taxableBaseAmount,
+            igvRate,
+            igvAmount,
+            cpeType,
             amountReceived = sale.AmountReceived,
             financedAmount = credit ? total - downPayment : 0m,
             installmentCount = schedule.Count
