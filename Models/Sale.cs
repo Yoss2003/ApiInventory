@@ -1,4 +1,5 @@
-﻿using InventoryAPI.Models.Interfaces;
+﻿using System.ComponentModel.DataAnnotations;
+using InventoryAPI.Models.Interfaces;
 using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json.Serialization;
 
