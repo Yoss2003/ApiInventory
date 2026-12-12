@@ -93,7 +93,7 @@ public sealed class SunatCpeProcessor(
         var document = await db.SunatElectronicDocuments
             .FromSqlInterpolated($"""
                 SELECT * FROM "SunatElectronicDocuments"
-                WHERE "Status" IN ('Queued','WaitingConfiguration','Retry','Processing')
+                WHERE "Status" IN ('Queued','Retry','Processing')
                   AND ("NextAttemptAtUtc" IS NULL OR "NextAttemptAtUtc" <= {now})
                 ORDER BY "CreatedAtUtc"
                 LIMIT 1 FOR UPDATE SKIP LOCKED
