@@ -186,7 +186,8 @@ public sealed class SunatBillingController(
             {
                 x.Id, x.SaleId, x.DocumentType, x.Series, x.Number, x.Status,
                 x.ResponseCode, x.ResponseMessage, x.LastError,
-                x.AttemptCount, x.CreatedAtUtc, x.SubmittedAtUtc, x.AcceptedAtUtc
+                x.AttemptCount, x.CreatedAtUtc, x.SubmittedAtUtc, x.AcceptedAtUtc,
+                HasCdr = !string.IsNullOrEmpty(x.CdrZipBase64)
             })
             .ToListAsync();
         return Ok(documents);
