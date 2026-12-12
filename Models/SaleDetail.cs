@@ -20,6 +20,19 @@ namespace InventoryAPI.Models
         public decimal UnitPrice { get; set; }
 
         public decimal SubTotal { get; set; }
+
+        [Column(TypeName = "numeric(5,2)")]
+        public decimal IgvRate { get; set; }
+
+        [Column(TypeName = "numeric(18,2)")]
+        public decimal IgvAmount { get; set; }
+
+        [Column(TypeName = "numeric(18,2)")]
+        public decimal TotalWithTax { get; set; }
+
+        [StringLength(250)] public string? ArticleNameSnapshot { get; set; }
+        [StringLength(100)] public string? ArticleCodeSnapshot { get; set; }
+        [StringLength(50)] public string? MeasurementUnitSnapshot { get; set; }
         public int CompanyId { get; set; }
     }
 }
