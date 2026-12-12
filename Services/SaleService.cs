@@ -936,6 +936,59 @@ public class SaleService(
         article.ModificationDate = DateTime.UtcNow;
         await db.SaveChangesAsync();
 
+        var issuer = await db.Companies.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == companyId);
+        var sunatSettings = await db.CompanySunatSettings.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.CompanyId == companyId);
+        var issueLocal = DateTime.UtcNow.AddHours(-5);
+        var cpeSnapshot = JsonSerializer.Serialize(new
+        {
+            schema = "omnistock-sunat-sale-v1",
+            issueDate = issueLocal.ToString("yyyy-MM-dd"),
+            issueTime = issueLocal.ToString("HH:mm:ss"),
+            documentType = cpeType,
+            currency = "PEN",
+            issuer = new { ruc = issuer?.Ruc, businessName = issuer?.BusinessName },
+            buyer = new
+            {
+                documentType = buyerDocumentType,
+                documentNumber = buyerDocumentNumber,
+                name = pricing.CustomerName,
+                address = buyerAddress
+            },
+            taxableBase = taxableBaseAmount,
+            igvRate,
+            igvAmount,
+            total,
+            items = sale.SaleDetails.Select(d => new
+            {
+                articleId = d.ArticleId,
+                description = d.ArticleNameSnapshot,
+                code = d.ArticleCodeSnapshot,
+                quantity = d.Quantity,
+                unitPriceBeforeTax = d.UnitPrice,
+                taxableBase = d.SubTotal,
+                igvRate = d.IgvRate,
+                igvAmount = d.IgvAmount,
+                total = d.TotalWithTax
+            }).ToArray()
+        });
+        db.SunatElectronicDocuments.Add(new SunatElectronicDocument
+        {
+            CompanyId = companyId,
+            SaleId = sale.Id,
+            DocumentType = cpeType,
+            Series = cpeType == SunatCpeTypes.Invoice
+                ? sunatSettings?.InvoiceSeries ?? "F001"
+                : sunatSettings?.ReceiptSeries ?? "B001",
+            Number = 0,
+            Status = sunatSettings?.IsEnabled == true
+                ? SunatCpeStatuses.Queued
+                : SunatCpeStatuses.WaitingConfiguration,
+            SnapshotJson = cpeSnapshot,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+
         if (pricing.Customer is not null &&
             (pricing.Benefit is not null || pricing.TypeDiscount is not null))
         {
