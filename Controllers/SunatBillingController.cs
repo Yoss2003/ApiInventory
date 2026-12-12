@@ -31,7 +31,7 @@ public sealed class SunatBillingController(
         var settings = await db.CompanySunatSettings.AsNoTracking()
             .FirstOrDefaultAsync(x => x.CompanyId == companyId);
         return Ok(settings is null
-            ? new SunatConfigurationResponse("Beta", "F001", "B001", 1, 1, "", "", "", "", 18m, false, false)
+            ? new SunatConfigurationResponse("Beta", "F001", "B001", 1, 1, "", "", "", "", "", 18m, false, false)
             : new SunatConfigurationResponse(
                 settings.Environment, settings.InvoiceSeries, settings.ReceiptSeries,
                 settings.NextInvoiceNumber, settings.NextReceiptNumber,
