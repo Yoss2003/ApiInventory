@@ -13,6 +13,12 @@ public sealed class SaveSunatConfigurationRequest
     [Required, RegularExpression("^(F|B)[0-9]{3}$")]
     public string ReceiptSeries { get; set; } = "B001";
 
+    [Range(1, 99999999)]
+    public int NextInvoiceNumber { get; set; } = 1;
+
+    [Range(1, 99999999)]
+    public int NextReceiptNumber { get; set; } = 1;
+
     [Required, StringLength(100, MinimumLength = 5)]
     public string FiscalAddress { get; set; } = string.Empty;
 
@@ -47,6 +53,8 @@ public sealed record SunatConfigurationResponse(
     string Environment,
     string InvoiceSeries,
     string ReceiptSeries,
+    int NextInvoiceNumber,
+    int NextReceiptNumber,
     string FiscalAddress,
     string Ubigeo,
     string Department,
