@@ -19,6 +19,8 @@ public partial class SunatElectronicBilling : Migration
                 "Environment" character varying(16) NOT NULL,
                 "InvoiceSeries" character varying(4) NOT NULL,
                 "ReceiptSeries" character varying(4) NOT NULL,
+                "NextInvoiceNumber" integer NOT NULL DEFAULT 1,
+                "NextReceiptNumber" integer NOT NULL DEFAULT 1,
                 "FiscalAddress" character varying(100) NOT NULL,
                 "Ubigeo" character varying(6) NOT NULL,
                 "Department" character varying(30) NOT NULL,
