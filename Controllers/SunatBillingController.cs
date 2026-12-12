@@ -55,6 +55,13 @@ public sealed class SunatBillingController(
             return BadRequest(new { error = "La empresa debe tener un RUC válido de 11 dígitos." });
 
         var settings = await db.CompanySunatSettings.FirstOrDefaultAsync(x => x.CompanyId == companyId);
+        if (settings is not null &&
+            !settings.Environment.Equals(request.Environment, StringComparison.Ordinal) &&
+            await db.SunatElectronicDocuments.AnyAsync(x => x.CompanyId == companyId &&
+                x.Status != SunatCpeStatuses.Accepted &&
+                x.Status != SunatCpeStatuses.Rejected &&
+                x.Status != SunatCpeStatuses.ReviewRequired))
+            return Conflict(new { error = "Resuelve los comprobantes pendientes antes de cambiar el ambiente SUNAT." });
         var hasExistingCredentials = settings is not null && protector.IsProtected(settings.ProtectedCredentials);
         var hasAnyNewCredential = !string.IsNullOrWhiteSpace(request.SolUser) ||
             !string.IsNullOrWhiteSpace(request.SolPassword) ||
@@ -138,6 +145,24 @@ public sealed class SunatBillingController(
         settings.UpdatedAtUtc = DateTime.UtcNow;
 
         await db.SaveChangesAsync();
+        if (settings.IsEnabled)
+        {
+            await db.SunatElectronicDocuments
+                .Where(x => x.CompanyId == companyId && x.Status == SunatCpeStatuses.WaitingConfiguration)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(x => x.Status, SunatCpeStatuses.Queued)
+                    .SetProperty(x => x.LastError, (string?)null)
+                    .SetProperty(x => x.NextAttemptAtUtc, (DateTime?)null));
+        }
+        else
+        {
+            await db.SunatElectronicDocuments
+                .Where(x => x.CompanyId == companyId && x.Status == SunatCpeStatuses.Queued)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(x => x.Status, SunatCpeStatuses.WaitingConfiguration)
+                    .SetProperty(x => x.LastError, "La emisión SUNAT está deshabilitada.")
+                    .SetProperty(x => x.NextAttemptAtUtc, (DateTime?)null));
+        }
         return Ok(new SunatConfigurationResponse(
             settings.Environment, settings.InvoiceSeries, settings.ReceiptSeries,
             settings.NextInvoiceNumber, settings.NextReceiptNumber,
