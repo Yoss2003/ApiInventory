@@ -2018,9 +2018,6 @@ namespace InventoryAPI.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
-                    b.Property<int>("ArticleId")
-                        .HasColumnType("integer");
-
                     b.Property<string>("ArticleNameSnapshot")
                         .HasMaxLength(250)
                         .HasColumnType("character varying(250)");
