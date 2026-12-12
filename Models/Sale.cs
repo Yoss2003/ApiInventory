@@ -27,6 +27,10 @@ namespace InventoryAPI.Models
         public int SalesModeId { get; set; }
         public SalesMode? SalesMode { get; set; }
         public string? CustomerName { get; set; }
+        [StringLength(2)] public string? CpeType { get; set; }
+        [StringLength(2)] public string? BuyerDocumentType { get; set; }
+        [StringLength(20)] public string? BuyerDocumentNumber { get; set; }
+        [StringLength(500)] public string? BuyerAddress { get; set; }
         public int? CustomerId { get; set; }
         [JsonIgnore] public Customer? Customer { get; set; }
         [JsonIgnore] public List<SaleCustomerBenefitUsage> BenefitUsages { get; set; } = [];
