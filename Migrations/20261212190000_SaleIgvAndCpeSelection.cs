@@ -33,6 +33,16 @@ namespace InventoryAPI.Migrations
                 name: "ArticleCodeSnapshot", table: "SaleDetails", type: "character varying(100)", maxLength: 100, nullable: true);
             migrationBuilder.AddColumn<string>(
                 name: "MeasurementUnitSnapshot", table: "SaleDetails", type: "character varying(50)", maxLength: 50, nullable: true);
+
+            migrationBuilder.AlterColumn<decimal>(
+                name: "IgvRate", table: "SaleDetails", type: "numeric(5,2)", nullable: false,
+                oldClrType: typeof(decimal), oldType: "numeric(5,2)", oldDefaultValue: 0m);
+            migrationBuilder.AlterColumn<decimal>(
+                name: "IgvAmount", table: "SaleDetails", type: "numeric(18,2)", nullable: false,
+                oldClrType: typeof(decimal), oldType: "numeric(18,2)", oldDefaultValue: 0m);
+            migrationBuilder.AlterColumn<decimal>(
+                name: "TotalWithTax", table: "SaleDetails", type: "numeric(18,2)", nullable: false,
+                oldClrType: typeof(decimal), oldType: "numeric(18,2)", oldDefaultValue: 0m);
         }
 
         protected override void Down(MigrationBuilder migrationBuilder)
