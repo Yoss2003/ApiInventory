@@ -13,6 +13,18 @@ public sealed class SaleCreateDto
 
     public int? CustomerId { get; set; }
 
+    [RegularExpression("^(01|03)?$")]
+    public string? CpeType { get; set; }
+
+    [StringLength(2)]
+    public string? BuyerDocumentType { get; set; }
+
+    [StringLength(20)]
+    public string? BuyerDocumentNumber { get; set; }
+
+    [StringLength(500)]
+    public string? BuyerAddress { get; set; }
+
     [Range(0, double.MaxValue)]
     public decimal TotalAmount { get; set; }
 
