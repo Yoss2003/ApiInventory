@@ -19,7 +19,11 @@ public sealed record QuickSaleRequest(
     decimal? DownPayment = null,
     DateOnly? FirstDueDate = null,
     int? CustomerId = null,
-    int? CustomerBenefitId = null);
+    int? CustomerBenefitId = null,
+    string? CpeType = null,
+    string? BuyerDocumentType = null,
+    string? BuyerDocumentNumber = null,
+    string? BuyerAddress = null);
 
 public sealed record CancelSaleRequest(string Reason);
 
