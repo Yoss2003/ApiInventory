@@ -263,9 +263,9 @@ public sealed class SunatCpeProcessor(
     {
         var document = claim.Document;
         var existing = await (from link in db.SunatDailySummaryDocuments
-                              join summary in db.SunatDailySummaries on link.SummaryId equals summary.Id
+                              join existingSummary in db.SunatDailySummaries on link.SummaryId equals existingSummary.Id
                               where link.ElectronicDocumentId == document.Id
-                              select summary).FirstOrDefaultAsync(ct);
+                              select existingSummary).FirstOrDefaultAsync(ct);
         if (existing is not null) return existing;
 
         var snapshot = JsonDocument.Parse(document.SnapshotJson).RootElement;
