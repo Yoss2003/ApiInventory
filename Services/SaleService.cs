@@ -1104,10 +1104,17 @@ public class SaleService(
             return (false, "Usuario vendedor no autorizado.");
 
         foreach (var d in sale.SaleDetails)
+        {
             d.SubTotal = decimal.Round(d.Quantity * d.UnitPrice, 2, MidpointRounding.AwayFromZero);
-        var total = sale.SaleDetails.Sum(d => d.SubTotal);
+            d.IgvRate = 18m;
+            d.IgvAmount = decimal.Round(d.SubTotal * d.IgvRate / 100m, 2, MidpointRounding.AwayFromZero);
+            d.TotalWithTax = d.SubTotal + d.IgvAmount;
+        }
+        var taxableBase = sale.SaleDetails.Sum(d => d.SubTotal);
+        var total = sale.SaleDetails.Sum(d => d.TotalWithTax);
         if (total <= 0)
             return (false, "La venta debe tener un importe mayor a cero.");
+        sale.TotalAmount = total;
 
         List<SaleInstallment> schedule = [];
         if (sale.PaymentType == PaymentType.Cuotas)
