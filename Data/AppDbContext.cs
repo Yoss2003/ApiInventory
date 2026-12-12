@@ -401,7 +401,8 @@ namespace InventoryAPI.Data
             modelBuilder.Entity<SunatElectronicDocument>(e =>
             {
                 e.HasIndex(x => x.SaleId).IsUnique();
-                e.HasIndex(x => new { x.CompanyId, x.DocumentType, x.Series, x.Number }).IsUnique();
+                e.HasIndex(x => new { x.CompanyId, x.DocumentType, x.Series, x.Number }).IsUnique()
+                    .HasFilter("\"Number\" > 0");
                 e.HasIndex(x => new { x.Status, x.NextAttemptAtUtc });
                 e.HasOne<Sale>().WithMany().HasForeignKey(x => x.SaleId).OnDelete(DeleteBehavior.Restrict);
                 e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
