@@ -36,6 +36,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<ApprovalCleanupService>();
         services.AddHostedService<ImportBatchCleanupService>();
         services.AddHostedService<PaymentOrderExpirationService>();
+        services.AddHostedService<SunatSubmissionWorker>();
         services.AddHttpClient();
         services.AddHttpClient("BrevoTransactionalEmail", client =>
             client.Timeout = TimeSpan.FromSeconds(20));
@@ -90,6 +91,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IInventoryScopeService, InventoryScopeService>();
         services.AddScoped<IInventoryReservationService, InventoryReservationService>();
         services.AddScoped<PaymentOrderExpirationProcessor>();
+        services.AddScoped<SunatCpeProcessor>();
         services.AddSingleton<IPaymentCredentialProtector, PaymentCredentialProtector>();
         services.AddScoped<ICompanyPaymentAccountService, CompanyPaymentAccountService>();
         services.AddScoped<IPaymentAttemptService, PaymentAttemptService>();
