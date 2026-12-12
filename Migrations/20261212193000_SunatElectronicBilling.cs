@@ -54,7 +54,7 @@ public partial class SunatElectronicBilling : Migration
             );
             CREATE UNIQUE INDEX "IX_SunatElectronicDocuments_SaleId" ON "SunatElectronicDocuments" ("SaleId");
             CREATE UNIQUE INDEX "IX_SunatElectronicDocuments_CompanyId_DocumentType_Series_Number"
-                ON "SunatElectronicDocuments" ("CompanyId", "DocumentType", "Series", "Number");
+                ON "SunatElectronicDocuments" ("CompanyId", "DocumentType", "Series", "Number") WHERE "Number" > 0;
             CREATE INDEX "IX_SunatElectronicDocuments_Status_NextAttemptAtUtc"
                 ON "SunatElectronicDocuments" ("Status", "NextAttemptAtUtc");
 
