@@ -64,6 +64,10 @@ namespace InventoryAPI.Data
         public DbSet<PaymentOrderItem> PaymentOrderItems { get; set; }
         public DbSet<PaymentAttempt> PaymentAttempts { get; set; }
         public DbSet<InventoryReservation> InventoryReservations { get; set; }
+        public DbSet<CompanySunatSettings> CompanySunatSettings { get; set; }
+        public DbSet<SunatElectronicDocument> SunatElectronicDocuments { get; set; }
+        public DbSet<SunatDailySummary> SunatDailySummaries { get; set; }
+        public DbSet<SunatDailySummaryDocument> SunatDailySummaryDocuments { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -387,6 +391,33 @@ namespace InventoryAPI.Data
                     t.HasCheckConstraint("CK_InventoryReservations_Quantity_Positive", "\"Quantity\" > 0");
                     t.HasCheckConstraint("CK_InventoryReservations_Status_Valid", "\"Status\" IN ('Active', 'Consumed', 'Released')");
                 });
+            });
+
+            modelBuilder.Entity<CompanySunatSettings>(e =>
+            {
+                e.HasIndex(x => x.CompanyId).IsUnique();
+                e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            });
+            modelBuilder.Entity<SunatElectronicDocument>(e =>
+            {
+                e.HasIndex(x => x.SaleId).IsUnique();
+                e.HasIndex(x => new { x.CompanyId, x.DocumentType, x.Series, x.Number }).IsUnique();
+                e.HasIndex(x => new { x.Status, x.NextAttemptAtUtc });
+                e.HasOne<Sale>().WithMany().HasForeignKey(x => x.SaleId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            });
+            modelBuilder.Entity<SunatDailySummary>(e =>
+            {
+                e.HasIndex(x => new { x.CompanyId, x.ReferenceDate, x.SequenceNumber }).IsUnique();
+                e.HasIndex(x => new { x.Status, x.NextAttemptAtUtc });
+                e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            });
+            modelBuilder.Entity<SunatDailySummaryDocument>(e =>
+            {
+                e.HasIndex(x => new { x.SummaryId, x.ElectronicDocumentId }).IsUnique();
+                e.HasOne<SunatDailySummary>().WithMany().HasForeignKey(x => x.SummaryId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<SunatElectronicDocument>().WithMany().HasForeignKey(x => x.ElectronicDocumentId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
             });
 
         }
