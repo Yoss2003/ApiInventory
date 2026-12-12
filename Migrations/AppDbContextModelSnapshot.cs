@@ -2379,6 +2379,120 @@ namespace InventoryAPI.Migrations
                 });
 
 
+            modelBuilder.Entity("InventoryAPI.Models.CompanySunatSettings", b =>
+                {
+                    b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer");
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    b.Property<int>("CompanyId").HasColumnType("integer");
+                    b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<string>("Department").IsRequired().HasMaxLength(30).HasColumnType("character varying(30)");
+                    b.Property<string>("District").IsRequired().HasMaxLength(30).HasColumnType("character varying(30)");
+                    b.Property<string>("Environment").IsRequired().HasMaxLength(16).HasColumnType("character varying(16)");
+                    b.Property<string>("FiscalAddress").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
+                    b.Property<string>("InvoiceSeries").IsRequired().HasMaxLength(4).HasColumnType("character varying(4)");
+                    b.Property<decimal>("IgvRate").HasColumnType("numeric(5,2)");
+                    b.Property<bool>("IsEnabled").HasColumnType("boolean");
+                    b.Property<int>("NextInvoiceNumber").HasColumnType("integer");
+                    b.Property<int>("NextReceiptNumber").HasColumnType("integer");
+                    b.Property<string>("ProtectedCredentials").IsRequired().HasColumnType("text");
+                    b.Property<string>("Province").IsRequired().HasMaxLength(30).HasColumnType("character varying(30)");
+                    b.Property<string>("ReceiptSeries").IsRequired().HasMaxLength(4).HasColumnType("character varying(4)");
+                    b.Property<DateTime?>("UpdatedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<string>("Ubigeo").IsRequired().HasMaxLength(6).HasColumnType("character varying(6)");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId").IsUnique();
+                    b.ToTable("CompanySunatSettings");
+                });
+
+            modelBuilder.Entity("InventoryAPI.Models.SunatDailySummary", b =>
+                {
+                    b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer");
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    b.Property<DateTime?>("AcceptedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<int>("AttemptCount").HasColumnType("integer");
+                    b.Property<string>("CdrZipBase64").HasColumnType("text");
+                    b.Property<int>("CompanyId").HasColumnType("integer");
+                    b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<string>("LastError").HasMaxLength(2000).HasColumnType("character varying(2000)");
+                    b.Property<DateTime?>("NextAttemptAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<DateOnly>("ReferenceDate").HasColumnType("date");
+                    b.Property<int>("SequenceNumber").HasColumnType("integer");
+                    b.Property<string>("SignedXmlBase64").HasColumnType("text");
+                    b.Property<string>("SnapshotJson").IsRequired().HasColumnType("jsonb");
+                    b.Property<string>("Status").IsRequired().HasMaxLength(32).HasColumnType("character varying(32)");
+                    b.Property<DateTime?>("SubmittedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<string>("Ticket").HasMaxLength(120).HasColumnType("character varying(120)");
+                    b.Property<string>("ResponseMessage").HasMaxLength(1000).HasColumnType("character varying(1000)");
+                    b.HasKey("Id");
+                    b.HasIndex("Status", "NextAttemptAtUtc");
+                    b.HasIndex("CompanyId", "ReferenceDate", "SequenceNumber").IsUnique();
+                    b.ToTable("SunatDailySummaries");
+                });
+
+            modelBuilder.Entity("InventoryAPI.Models.SunatDailySummaryDocument", b =>
+                {
+                    b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer");
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    b.Property<int>("CompanyId").HasColumnType("integer");
+                    b.Property<int>("ElectronicDocumentId").HasColumnType("integer");
+                    b.Property<int>("SummaryId").HasColumnType("integer");
+                    b.HasKey("Id");
+                    b.HasIndex("SummaryId", "ElectronicDocumentId").IsUnique();
+                    b.ToTable("SunatDailySummaryDocuments");
+                });
+
+            modelBuilder.Entity("InventoryAPI.Models.SunatElectronicDocument", b =>
+                {
+                    b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer");
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    b.Property<DateTime?>("AcceptedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<int>("AttemptCount").HasColumnType("integer");
+                    b.Property<string>("CdrZipBase64").HasColumnType("text");
+                    b.Property<int>("CompanyId").HasColumnType("integer");
+                    b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<string>("DocumentType").IsRequired().HasMaxLength(2).HasColumnType("character varying(2)");
+                    b.Property<string>("LastError").HasMaxLength(2000).HasColumnType("character varying(2000)");
+                    b.Property<DateTime?>("NextAttemptAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<int>("Number").HasColumnType("integer");
+                    b.Property<string>("ResponseCode").HasMaxLength(32).HasColumnType("character varying(32)");
+                    b.Property<string>("ResponseMessage").HasMaxLength(1000).HasColumnType("character varying(1000)");
+                    b.Property<int>("SaleId").HasColumnType("integer");
+                    b.Property<string>("Series").IsRequired().HasMaxLength(4).HasColumnType("character varying(4)");
+                    b.Property<string>("SignedXmlBase64").HasColumnType("text");
+                    b.Property<string>("SnapshotJson").IsRequired().HasColumnType("jsonb");
+                    b.Property<string>("Status").IsRequired().HasMaxLength(32).HasColumnType("character varying(32)");
+                    b.Property<DateTime?>("SubmittedAtUtc").HasColumnType("timestamp with time zone");
+                    b.HasKey("Id");
+                    b.HasIndex("SaleId").IsUnique();
+                    b.HasIndex("Status", "NextAttemptAtUtc");
+                    b.HasIndex("CompanyId", "DocumentType", "Series", "Number").IsUnique()
+                        .HasFilter("\"Number\" > 0");
+                    b.ToTable("SunatElectronicDocuments");
+                });
+
+            modelBuilder.Entity("InventoryAPI.Models.CompanySunatSettings", b =>
+                {
+                    b.HasOne("InventoryAPI.Models.Company", null).WithMany().HasForeignKey("CompanyId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+
+            modelBuilder.Entity("InventoryAPI.Models.SunatDailySummary", b =>
+                {
+                    b.HasOne("InventoryAPI.Models.Company", null).WithMany().HasForeignKey("CompanyId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+
+            modelBuilder.Entity("InventoryAPI.Models.SunatDailySummaryDocument", b =>
+                {
+                    b.HasOne("InventoryAPI.Models.Company", null).WithMany().HasForeignKey("CompanyId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("InventoryAPI.Models.SunatDailySummary", null).WithMany().HasForeignKey("SummaryId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("InventoryAPI.Models.SunatElectronicDocument", null).WithMany().HasForeignKey("ElectronicDocumentId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+
+            modelBuilder.Entity("InventoryAPI.Models.SunatElectronicDocument", b =>
+                {
+                    b.HasOne("InventoryAPI.Models.Company", null).WithMany().HasForeignKey("CompanyId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("InventoryAPI.Models.Sale", null).WithMany().HasForeignKey("SaleId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+
             modelBuilder.Entity("InventoryAPI.Models.Payments.CompanyPaymentAccount", b =>
                 {
                     b.Property<int>("Id")
