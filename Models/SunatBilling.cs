@@ -41,6 +41,13 @@ public sealed class CompanySunatSettings
     [Required, MaxLength(4)]
     public string ReceiptSeries { get; set; } = "B001";
 
+    /// <summary>Siguiente correlativo reservado para cada serie tributaria.</summary>
+    [Range(1, 99999999)]
+    public int NextInvoiceNumber { get; set; } = 1;
+
+    [Range(1, 99999999)]
+    public int NextReceiptNumber { get; set; } = 1;
+
     [Required, MaxLength(100)]
     public string FiscalAddress { get; set; } = string.Empty;
 
