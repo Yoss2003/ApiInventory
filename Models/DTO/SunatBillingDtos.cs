@@ -28,11 +28,11 @@ public sealed class SaveSunatConfigurationRequest
     [Required, StringLength(30)]
     public string District { get; set; } = string.Empty;
 
-    [Required, StringLength(32)]
-    public string SolUser { get; set; } = string.Empty;
+    [StringLength(32)]
+    public string? SolUser { get; set; }
 
-    [Required, StringLength(128)]
-    public string SolPassword { get; set; } = string.Empty;
+    [StringLength(128)]
+    public string? SolPassword { get; set; }
 
     [StringLength(1500000)]
     public string? CertificatePfxBase64 { get; set; }
