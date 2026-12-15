@@ -50,6 +50,7 @@ public sealed class SaveSunatConfigurationRequest
 }
 
 public sealed record SunatConfigurationResponse(
+    string IssuerRuc,
     string Environment,
     string InvoiceSeries,
     string ReceiptSeries,
