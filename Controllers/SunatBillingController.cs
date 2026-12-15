@@ -30,10 +30,14 @@ public sealed class SunatBillingController(
 
         var settings = await db.CompanySunatSettings.AsNoTracking()
             .FirstOrDefaultAsync(x => x.CompanyId == companyId);
+        var issuerRuc = await db.Companies.AsNoTracking()
+            .Where(x => x.Id == companyId)
+            .Select(x => x.Ruc)
+            .FirstOrDefaultAsync() ?? string.Empty;
         return Ok(settings is null
-            ? new SunatConfigurationResponse("Beta", "F001", "B001", 1, 1, "", "", "", "", "", 18m, false, false)
+            ? new SunatConfigurationResponse(issuerRuc, "Beta", "F001", "B001", 1, 1, "", "", "", "", "", 18m, false, false)
             : new SunatConfigurationResponse(
-                settings.Environment, settings.InvoiceSeries, settings.ReceiptSeries,
+                issuerRuc, settings.Environment, settings.InvoiceSeries, settings.ReceiptSeries,
                 settings.NextInvoiceNumber, settings.NextReceiptNumber,
                 settings.FiscalAddress, settings.Ubigeo, settings.Department, settings.Province,
                 settings.District, settings.IgvRate,
@@ -164,7 +168,7 @@ public sealed class SunatBillingController(
                     .SetProperty(x => x.NextAttemptAtUtc, (DateTime?)null));
         }
         return Ok(new SunatConfigurationResponse(
-            settings.Environment, settings.InvoiceSeries, settings.ReceiptSeries,
+            company.Ruc, settings.Environment, settings.InvoiceSeries, settings.ReceiptSeries,
             settings.NextInvoiceNumber, settings.NextReceiptNumber,
             settings.FiscalAddress, settings.Ubigeo, settings.Department, settings.Province,
             settings.District, settings.IgvRate, true, settings.IsEnabled));
