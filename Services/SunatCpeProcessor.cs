@@ -56,7 +56,6 @@ public sealed class SunatCpeProcessor(
     private static readonly XNamespace Ext = "urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2";
     private static readonly XNamespace Ds = "http://www.w3.org/2000/09/xmldsig#";
     private static readonly XNamespace Soap = "http://schemas.xmlsoap.org/soap/envelope/";
-    private static readonly XNamespace Service = "http://service.sunat.gob.pe";
     private static readonly XNamespace Wsse = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd";
 
     private sealed record Credentials(string SolUser, string SolPassword, string CertificatePfxBase64, string CertificatePassword);
@@ -509,17 +508,7 @@ public sealed class SunatCpeProcessor(
             : ruc + credentials.SolUser;
         var password = settings.Environment == SunatEnvironments.Beta ? "MODDATOS" : credentials.SolPassword;
 
-        var envelope = new XElement(Soap + "Envelope",
-            new XAttribute(XNamespace.Xmlns + "ser", Service),
-            new XAttribute(XNamespace.Xmlns + "wsse", Wsse),
-            new XElement(Soap + "Header",
-                new XElement(Wsse + "Security",
-                    new XElement(Wsse + "UsernameToken",
-                        new XElement(Wsse + "Username", user),
-                        new XElement(Wsse + "Password", password)))),
-            new XElement(Soap + "Body",
-                new XElement(Service + method,
-                    parameters.Select(parameter => new XElement(Service + parameter.Key, parameter.Value)))));
+        var envelope = SunatSoapEnvelopeBuilder.Build(method, user, password, parameters);
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
