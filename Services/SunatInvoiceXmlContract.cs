@@ -86,8 +86,11 @@ public static class SunatInvoiceXmlContract
         if (lineSum != lineTotal || lineTotal != exclusiveTotal || inclusiveTotal != payableTotal)
             throw new InvalidOperationException("Los importes de las líneas y los totales monetarios de la factura no coinciden.");
 
-        ValidatePaymentTerms(root, inclusiveTotal,
-            DateOnly.ParseExact(RequireElement(root, Cbc + "IssueDate").Value, "yyyy-MM-dd", CultureInfo.InvariantCulture));
+        var issueDateText = RequireElement(root, Cbc + "IssueDate").Value;
+        if (!DateOnly.TryParseExact(issueDateText, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var issueDate))
+            throw new InvalidOperationException("IssueDate debe tener el formato SUNAT yyyy-MM-dd.");
+        ValidatePaymentTerms(root, inclusiveTotal, issueDate);
 
         var taxTotal = RequireElement(root, Cac + "TaxTotal");
         var taxAmount = ReadAmount(taxTotal, "TaxAmount");
