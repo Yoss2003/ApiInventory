@@ -65,6 +65,7 @@ public static class SunatInvoiceXmlContract
 
         RequireValue(root, Cbc + "DocumentCurrencyCode", "PEN");
         ValidatePartyTaxScheme(root, Cac + "AccountingSupplierParty", true);
+        ValidateIssuerPartyLegalEntity(root);
         ValidateIssuerPartyIdentification(root);
         ValidatePartyTaxScheme(root, Cac + "AccountingCustomerParty", false);
 
