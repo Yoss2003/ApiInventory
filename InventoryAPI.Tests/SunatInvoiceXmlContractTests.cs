@@ -105,6 +105,28 @@ public sealed class SunatInvoiceXmlContractTests
     }
 
     [Fact]
+    public void Validate_RejectsInvoiceWithUnsupportedIgvRate()
+    {
+        var document = CreateValidInvoice();
+        document.Descendants(Cac + "TaxCategory").First()
+            .Element(Cbc + "Percent")!.Value = "17.00";
+
+        var exception = Assert.Throws<InvalidOperationException>(() => SunatInvoiceXmlContract.Validate(document));
+        Assert.Contains("18 %", exception.Message);
+    }
+
+    [Fact]
+    public void Validate_RejectsInvoiceWhenGlobalTaxableBaseDoesNotMatchInvoiceTotal()
+    {
+        var document = CreateValidInvoice();
+        document.Root!.Element(Cac + "TaxTotal")!
+            .Element(Cac + "TaxSubtotal")!.Element(Cbc + "TaxableAmount")!.Value = "99.00";
+
+        var exception = Assert.Throws<InvalidOperationException>(() => SunatInvoiceXmlContract.Validate(document));
+        Assert.Contains("IGV desglosado", exception.Message);
+    }
+
+    [Fact]
     public void Validate_RejectsInvoiceWithoutOperationProfile()
     {
         var document = CreateValidInvoice();
