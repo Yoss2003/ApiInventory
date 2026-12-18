@@ -896,7 +896,7 @@ public sealed class SunatCpeProcessor(
                         new XElement(Cac + "AddressLine", C("Line", settings.FiscalAddress)),
                         new XElement(Cac + "Country", C("IdentificationCode", "PE"))),
                     new XElement(Cac + "TaxScheme", C("ID", "-"))),
-                new XElement(Cac + "PartyLegalEntity", C("RegistrationName", name)));
+                new XElement(Cac + "PartyLegalEntity", C("RegistrationName", name))));
 
     private static XElement CustomerParty(string type, string number, string name, string? address, CompanySunatSettings settings) =>
         new(Cac + "AccountingCustomerParty",
