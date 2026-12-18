@@ -1,5 +1,8 @@
 using System.Xml.Linq;
 namespace InventoryAPI.Services;
+
+public sealed record SunatSoapFault(string Code, string Message);
+
 /// <summary>Reads values only from the SOAP Body operation response.</summary>
 public static class SunatSoapResponseReader
 {
@@ -20,6 +23,16 @@ public static class SunatSoapResponseReader
         ArgumentNullException.ThrowIfNull(envelope);
         var body = envelope.Root?.Elements().FirstOrDefault(e => e.Name.LocalName == "Body");
         return body?.Elements().FirstOrDefault(e => e.Name.LocalName == "Fault");
+    }
+
+    public static SunatSoapFault? ReadFault(XDocument envelope)
+    {
+        var fault = FindFault(envelope);
+        if (fault is null) return null;
+
+        var code = fault.Descendants().FirstOrDefault(e => e.Name.LocalName is "faultcode" or "Value")?.Value.Trim();
+        var message = fault.Descendants().FirstOrDefault(e => e.Name.LocalName is "faultstring" or "Text")?.Value.Trim();
+        return new SunatSoapFault(code ?? "SOAP_FAULT", message ?? "SUNAT devolvió un rechazo SOAP sin descripción.");
     }
     public static IReadOnlyList<string> GetBodyElementNames(XDocument envelope)
     {

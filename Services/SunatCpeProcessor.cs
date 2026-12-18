@@ -729,7 +729,29 @@ public sealed class SunatCpeProcessor(
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
+        {
+            try
+            {
+                var errorDocument = XDocument.Parse(body);
+                var httpSoapFault = SunatSoapResponseReader.ReadFault(errorDocument);
+                if (httpSoapFault is not null)
+                {
+                    logger.LogWarning(
+                        "SUNAT SOAP {Method} devolvió SOAP Fault con HTTP no exitoso. HTTP {StatusCode}; endpoint {EndpointHost}; duración {ElapsedMs} ms; código {FaultCode}; detalle {FaultMessage}.",
+                        method, (int)response.StatusCode, new Uri(endpoint).Host, stopwatch.ElapsedMilliseconds,
+                        SanitizeDiagnostic(httpSoapFault.Code, 120), SanitizeDiagnostic(httpSoapFault.Message, 1200));
+                    throw new SunatSoapFaultException(
+                        SanitizeDiagnostic(httpSoapFault.Code, 120) ?? "SOAP_FAULT",
+                        SanitizeDiagnostic(httpSoapFault.Message, 1200) ?? "SUNAT devolvió un rechazo SOAP sin descripción.");
+                }
+            }
+            catch (XmlException)
+            {
+                // Preserve the HTTP failure when SUNAT did not return parseable XML.
+            }
+
             throw CreateHttpFailure(response.StatusCode, body);
+        }
 
         XDocument result;
         try
@@ -741,18 +763,16 @@ public sealed class SunatCpeProcessor(
             throw new SunatSoapException($"SUNAT respondió HTTP {(int)response.StatusCode} con un cuerpo SOAP/XML inválido.", ex);
         }
 
-        var fault = SunatSoapResponseReader.FindFault(result);
+        var fault = SunatSoapResponseReader.ReadFault(result);
         if (fault is not null)
         {
-            var code = fault.Descendants().FirstOrDefault(element => element.Name.LocalName is "faultcode" or "Value")?.Value;
-            var message = fault.Descendants().FirstOrDefault(element => element.Name.LocalName is "faultstring" or "Text")?.Value;
             logger.LogWarning(
                 "SUNAT SOAP {Method} devolvió SOAP Fault. HTTP {StatusCode}; endpoint {EndpointHost}; duración {ElapsedMs} ms; código {FaultCode}; detalle {FaultMessage}.",
                 method, (int)response.StatusCode, new Uri(endpoint).Host, stopwatch.ElapsedMilliseconds,
-                SanitizeDiagnostic(code, 120), SanitizeDiagnostic(message, 1200));
+                SanitizeDiagnostic(fault.Code, 120), SanitizeDiagnostic(fault.Message, 1200));
             throw new SunatSoapFaultException(
-                SanitizeDiagnostic(code, 120) ?? "SOAP_FAULT",
-                SanitizeDiagnostic(message, 1200) ?? "SUNAT devolvió un rechazo SOAP sin descripción.");
+                SanitizeDiagnostic(fault.Code, 120) ?? "SOAP_FAULT",
+                SanitizeDiagnostic(fault.Message, 1200) ?? "SUNAT devolvió un rechazo SOAP sin descripción.");
         }
         logger.LogInformation(
             "SUNAT SOAP {Method} respondió. HTTP {StatusCode}; endpoint {EndpointHost}; Content-Type {ContentType}; duración {ElapsedMs} ms; elementos SOAP Body {BodyElements}.",
