@@ -314,8 +314,10 @@ public sealed class SunatCpeProcessor(
         var baseAmount = root.GetProperty("taxableBase").GetDecimal();
         var igv = root.GetProperty("igvAmount").GetDecimal();
         var total = root.GetProperty("total").GetDecimal();
-        var ruc = issuer.GetProperty("ruc").GetString()!;
-        var businessName = issuer.GetProperty("businessName").GetString() ?? string.Empty;
+        var ruc = SunatIssuerValidator.ValidateAndNormalize(claim.Company.Ruc);
+        var businessName = issuer.GetProperty("businessName").GetString() ?? claim.Company.BusinessName;
+        if (string.IsNullOrWhiteSpace(businessName))
+            throw new InvalidOperationException("La razón social del emisor no está configurada.");
         var identityNumber = buyer.GetProperty("documentNumber").GetString() ?? string.Empty;
         var identityType = buyer.GetProperty("documentType").GetString() ?? "6";
         var buyerName = buyer.GetProperty("name").GetString() ?? string.Empty;
@@ -370,6 +372,7 @@ public sealed class SunatCpeProcessor(
         using var snapshot = JsonDocument.Parse(claim.Document.SnapshotJson);
         var root = snapshot.RootElement;
         var buyer = root.GetProperty("buyer");
+        var issuerRuc = SunatIssuerValidator.ValidateAndNormalize(claim.Company.Ruc);
         var issueDate = DateOnly.Parse(root.GetProperty("issueDate").GetString()!, CultureInfo.InvariantCulture);
         var baseAmount = root.GetProperty("taxableBase").GetDecimal();
         var igv = root.GetProperty("igvAmount").GetDecimal();
@@ -396,12 +399,12 @@ public sealed class SunatCpeProcessor(
             new XElement(Cac + "Signature",
                 C("ID", "signatureOmniStock"),
                 new XElement(Cac + "SignatoryParty",
-                    new XElement(Cac + "PartyIdentification", C("ID", claim.Company.Ruc)),
+                    new XElement(Cac + "PartyIdentification", C("ID", issuerRuc)),
                     new XElement(Cac + "PartyName", C("Name", claim.Company.BusinessName))),
                 new XElement(Cac + "DigitalSignatureAttachment",
                     new XElement(Cac + "ExternalReference", C("URI", "#signatureOmniStock")))),
             new XElement(Cac + "AccountingSupplierParty",
-                C("CustomerAssignedAccountID", claim.Company.Ruc),
+                C("CustomerAssignedAccountID", issuerRuc),
                 C("AdditionalAccountID", "6"),
                 new XElement(Cac + "Party",
                     new XElement(Cac + "PartyLegalEntity", C("RegistrationName", claim.Company.BusinessName)))),
@@ -490,11 +493,25 @@ public sealed class SunatCpeProcessor(
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"SUNAT respondió HTTP {(int)response.StatusCode}.");
-        var result = XDocument.Parse(body);
-        if (result.Descendants().Any(element => element.Name.LocalName == "Fault"))
-            throw new SunatSoapException(result.Descendants().FirstOrDefault(element =>
-                element.Name.LocalName is "faultstring" or "Text")?.Value ?? "SUNAT rechazó la solicitud SOAP.");
+            throw CreateHttpFailure(response.StatusCode, body);
+
+        XDocument result;
+        try
+        {
+            result = XDocument.Parse(body);
+        }
+        catch (XmlException ex)
+        {
+            throw new SunatSoapException($"SUNAT respondió HTTP {(int)response.StatusCode} con un cuerpo SOAP/XML inválido.", ex);
+        }
+
+        var fault = result.Descendants().FirstOrDefault(element => element.Name.LocalName == "Fault");
+        if (fault is not null)
+        {
+            var code = fault.Descendants().FirstOrDefault(element => element.Name.LocalName is "faultcode" or "Value")?.Value;
+            var message = fault.Descendants().FirstOrDefault(element => element.Name.LocalName is "faultstring" or "Text")?.Value;
+            throw new SunatSoapException(FormatSoapFailure((int)response.StatusCode, code, message));
+        }
         return result;
     }
 
@@ -514,6 +531,9 @@ public sealed class SunatCpeProcessor(
         }
         catch (Exception ex) when (ex is HttpRequestException or SunatSoapException or InvalidOperationException)
         {
+            logger.LogWarning(ex,
+                "No se pudo consultar el estado/CDR en SUNAT para {Series}-{Number}, empresa {CompanyId}. No se asumirá que el comprobante fue rechazado ni se reenviará automáticamente.",
+                claim.Document.Series, claim.Document.Number, claim.Document.CompanyId);
             return null;
         }
     }
@@ -732,5 +752,52 @@ public sealed class SunatCpeProcessor(
     private static string Limit(string value, int length) =>
         value.Length <= length ? value : value[..length];
 
-    private sealed class SunatSoapException(string message) : Exception(message);
+    private static HttpRequestException CreateHttpFailure(System.Net.HttpStatusCode statusCode, string body)
+    {
+        string? faultCode = null;
+        string? faultMessage = null;
+        try
+        {
+            var document = XDocument.Parse(body);
+            var fault = document.Descendants().FirstOrDefault(element => element.Name.LocalName == "Fault");
+            if (fault is not null)
+            {
+                faultCode = fault.Descendants().FirstOrDefault(element => element.Name.LocalName is "faultcode" or "Value")?.Value;
+                faultMessage = fault.Descendants().FirstOrDefault(element => element.Name.LocalName is "faultstring" or "Text")?.Value;
+            }
+        }
+        catch (XmlException)
+        {
+            // The HTTP status remains useful even when SUNAT returns a non-XML body.
+        }
+
+        var message = FormatSoapFailure((int)statusCode, faultCode, faultMessage);
+        return new HttpRequestException(message, null, statusCode);
+    }
+
+    private static string FormatSoapFailure(int statusCode, string? faultCode, string? faultMessage)
+    {
+        var safeCode = SanitizeDiagnostic(faultCode, 120);
+        var safeMessage = SanitizeDiagnostic(faultMessage, 1200);
+        var details = string.Join(" | ", new[]
+        {
+            string.IsNullOrWhiteSpace(safeCode) ? null : $"SOAP fault: {safeCode}",
+            string.IsNullOrWhiteSpace(safeMessage) ? null : safeMessage
+        }.Where(value => value is not null));
+        return string.IsNullOrWhiteSpace(details)
+            ? $"SUNAT respondió HTTP {statusCode} sin un detalle SOAP legible."
+            : $"SUNAT respondió HTTP {statusCode}. {details}";
+    }
+
+    private static string? SanitizeDiagnostic(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var sanitized = System.Text.RegularExpressions.Regex.Replace(value, @"[\\r\\n\\t]+", " ").Trim();
+        sanitized = System.Text.RegularExpressions.Regex.Replace(sanitized,
+            @"(?i)(password|passwd|token|authorization)\\s*[:=]\\s*[^\\s,;]+", "$1=[redacted]");
+        return Limit(sanitized, maxLength);
+    }
+
+    private sealed class SunatSoapException(string message, Exception? innerException = null)
+        : Exception(message, innerException);
 }
