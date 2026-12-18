@@ -24,13 +24,15 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
         if (!Validate(request.TemplateJson, out var error)) return ServiceResult.BadRequest(error);
         var entity = await db.DocumentPrintTemplates.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.DocumentType == documentType);
         var version = entity?.Version ?? 0;
-        if (request.ExpectedVersion.HasValue && request.ExpectedVersion.Value != version)
+        if (request.ExpectedVersion != version)
             return ServiceResult.Conflict("La plantilla cambió en otra sesión. Recarga antes de guardar.");
         if (entity is null) { entity = new DocumentPrintTemplate { CompanyId = companyId, DocumentType = documentType }; db.DocumentPrintTemplates.Add(entity); }
         entity.TemplateJson = request.TemplateJson;
         entity.Version = version + 1;
         entity.UpdatedAtUtc = DateTime.UtcNow;
-        await db.SaveChangesAsync();
+        try { await db.SaveChangesAsync(); }
+        catch (DbUpdateConcurrencyException) { return ServiceResult.Conflict("La plantilla fue modificada en otra sesión. Recarga antes de guardar."); }
+        catch (DbUpdateException) { return ServiceResult.Conflict("La plantilla fue creada o modificada simultáneamente. Recarga antes de guardar."); }
         return ServiceResult.Ok(new DocumentPrintTemplateResponse(entity.DocumentType, entity.TemplateJson, entity.Version, entity.UpdatedAtUtc));
     }
 
