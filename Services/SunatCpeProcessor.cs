@@ -126,6 +126,26 @@ public sealed class SunatCpeProcessor(
               AND summary."Ticket" IS NOT NULL
             """, ct);
 
+        // Also reconcile orphaned summaries left in Processing when local XML
+        // validation failed before a ticket was obtained.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "SunatDailySummaries" AS summary
+            SET "Status" = 'ReviewRequired',
+                "LastError" = 'El comprobante asociado requiere revisión y el resumen no tiene ticket ni constancia de envío.',
+                "NextAttemptAtUtc" = NULL
+            WHERE summary."Status" = 'Processing'
+              AND summary."Ticket" IS NULL
+              AND summary."SubmittedAtUtc" IS NULL
+              AND EXISTS (
+                  SELECT 1
+                  FROM "SunatDailySummaryDocuments" AS link
+                  INNER JOIN "SunatElectronicDocuments" AS document
+                    ON document."Id" = link."ElectronicDocumentId"
+                  WHERE link."SummaryId" = summary."Id"
+                    AND document."Status" = 'ReviewRequired'
+              )
+            """, ct);
+
         var document = await db.SunatElectronicDocuments
             .FromSqlInterpolated($"""
                 SELECT * FROM "SunatElectronicDocuments"
