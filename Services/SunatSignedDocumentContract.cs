@@ -11,7 +11,7 @@ namespace InventoryAPI.Services;
 public static class SunatSignedDocumentContract
 {
     private static readonly XNamespace Invoice = "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2";
-    private static readonly XNamespace Summary = "urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-2";
+    private static readonly XNamespace Summary = "urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-1";
     private static readonly XNamespace Cbc = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2";
     private static readonly XNamespace Cac = "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2";
     private static readonly XNamespace Sac = "urn:sunat:names:specification:ubl:peru:schema:xsd:SunatAggregateComponents-1";
