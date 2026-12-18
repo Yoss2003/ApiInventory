@@ -70,7 +70,11 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
                 $"{document.Series}-{document.Number:D8}", ReadString(root,"issueDate"), ReadString(root,"currency"),
                 ReadString(issuer,"businessName"), ruc, address, ReadString(buyer,"name"), buyerDoc,
                 ReadDecimal(root,"taxableBase"), ReadDecimal(root,"igvAmount"), ReadDecimal(root,"total"),
-                AmountInWords(ReadDecimal(root,"total"), ReadString(root,"currency")), items, templateJson, templateVersion);
+                AmountInWords(ReadDecimal(root,"total"), ReadString(root,"currency")), items, templateJson, templateVersion,
+                string.Join("|", new[] { ruc, document.DocumentType, document.Series, document.Number.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ReadDecimal(root,"igvAmount").ToString("0.00", System.Globalization.CultureInfo.InvariantCulture),
+                    ReadDecimal(root,"total").ToString("0.00", System.Globalization.CultureInfo.InvariantCulture),
+                    ReadString(root,"issueDate"), ReadString(buyer,"documentType"), buyerDoc }));
             return ServiceResult.Ok(data);
         }
         catch (JsonException) { return ServiceResult.Conflict("La instantánea del comprobante no se puede interpretar; requiere revisión técnica."); }
