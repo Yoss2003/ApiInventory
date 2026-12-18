@@ -1,5 +1,6 @@
 using InventoryAPI.Models.DTO;
 using InventoryAPI.Security;
+using InventoryAPI.Services;
 using InventoryAPI.Services.IServices;
 using Microsoft.AspNetCore.Mvc;
 
@@ -44,7 +45,7 @@ public sealed class SunatBillingController(ISunatBillingService sunatBillingServ
         var companyId = ObtenerEmpresaSegura();
         if (companyId <= 0) return Unauthorized();
         var result = await sunatBillingService.DownloadCdrAsync(companyId, id);
-        if (result.Status == InventoryAPI.Services.ServiceStatus.Ok && result.Payload is SunatCdrDownload download)
+        if (result.Status == ServiceStatus.Ok && result.Payload is SunatCdrDownload download)
             return File(download.Content, "application/zip", download.FileName);
         return FromServiceResult(result);
     }
