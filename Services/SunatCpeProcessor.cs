@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -165,7 +166,13 @@ public sealed class SunatCpeProcessor(
         {
             logger.LogWarning(ex, "No se pudo transmitir el comprobante {Series}-{Number} de la empresa {CompanyId}.",
                 claim.Document.Series, claim.Document.Number, claim.Document.CompanyId);
-            await MarkRetryAsync(claim.Document.Id, ex.Message, ct);
+            var hasSummaryTicket = claim.Document.DocumentType == SunatCpeTypes.Receipt &&
+                await HasSummaryTicketAsync(claim.Document.Id, ct);
+            if (claim.Document.SubmittedAtUtc is not null && !hasSummaryTicket)
+                await MarkReviewRequiredAsync(claim.Document.Id,
+                    "La comunicación con SUNAT comenzó, pero no existe una respuesta verificable. Se bloqueó el reenvío automático para evitar duplicados. " + ex.Message, ct);
+            else
+                await MarkRetryAsync(claim.Document.Id, ex.Message, ct);
         }
 
         return true;
@@ -311,13 +318,15 @@ public sealed class SunatCpeProcessor(
         try
         {
             var zip = MakeZip(FileStem(claim) + ".xml", Encoding.UTF8.GetBytes(xml));
+            claim.Document.SubmittedAtUtc ??= DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
             var response = await CallSunatAsync(claim.Settings, claim.Company.Ruc, claim.Credentials,
                 "sendBill", new Dictionary<string, string>
                 {
                     ["fileName"] = FileStem(claim) + ".ZIP",
                     ["contentFile"] = Convert.ToBase64String(zip)
                 }, ct);
-            var cdrBase64 = Value(response, "document");
+            var cdrBase64 = SoapValue(response, "applicationResponse", "document");
             if (string.IsNullOrWhiteSpace(cdrBase64))
                 throw new SunatSoapException(Value(response, "faultstring") ?? "SUNAT respondió al envío sin adjuntar la CDR; el resultado debe verificarse antes de reenviar.");
             await ApplyCdrAsync(claim.Document.Id, cdrBase64, ct);
@@ -359,10 +368,10 @@ public sealed class SunatCpeProcessor(
         {
             var status = await CallSunatAsync(claim.Settings, claim.Company.Ruc, credentials, "getStatus",
                 new Dictionary<string, string> { ["ticket"] = summary.Ticket }, ct);
-            statusCode = Value(status, "statusCode") ?? "98";
-            message = Value(status, "statusMessage") ?? "SUNAT continúa procesando el resumen diario.";
+            statusCode = SoapValue(status, "statusCode") ?? "98";
+            message = SoapValue(status, "statusMessage") ?? "SUNAT continúa procesando el resumen diario.";
             if (statusCode is "0" or "99")
-                cdrZip = Value(status, "content");
+                cdrZip = SoapValue(status, "content");
             else
             {
                 await MarkSummaryRetryAsync(summary.Id, claim.Document.Id, message, ct);
@@ -383,6 +392,9 @@ public sealed class SunatCpeProcessor(
             XDocument response;
             try
             {
+                summary.SubmittedAtUtc ??= DateTime.UtcNow;
+                claim.Document.SubmittedAtUtc ??= DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
                 response = await CallSunatAsync(claim.Settings, claim.Company.Ruc, credentials, "sendSummary",
                     new Dictionary<string, string>
                     {
@@ -414,7 +426,7 @@ public sealed class SunatCpeProcessor(
                 await ApplyReceiptSoapFaultAsync(summary.Id, claim.Document.Id, ex.Code, ex.Message, ct);
                 return;
             }
-            summary.Ticket = Value(response, "ticket");
+            summary.Ticket = SoapValue(response, "ticket");
             if (string.IsNullOrWhiteSpace(summary.Ticket))
                 throw new InvalidOperationException(Value(response, "faultstring") ?? "SUNAT no devolvió el ticket del resumen diario.");
             summary.SubmittedAtUtc = DateTime.UtcNow;
@@ -422,10 +434,10 @@ public sealed class SunatCpeProcessor(
 
             var status = await CallSunatAsync(claim.Settings, claim.Company.Ruc, credentials, "getStatus",
                 new Dictionary<string, string> { ["ticket"] = summary.Ticket }, ct);
-            statusCode = Value(status, "statusCode") ?? "98";
-            message = Value(status, "statusMessage") ?? "SUNAT continúa procesando el resumen diario.";
+            statusCode = SoapValue(status, "statusCode") ?? "98";
+            message = SoapValue(status, "statusMessage") ?? "SUNAT continúa procesando el resumen diario.";
             if (statusCode is "0" or "99")
-                cdrZip = Value(status, "content");
+                cdrZip = SoapValue(status, "content");
             else
             {
                 await MarkSummaryRetryAsync(summary.Id, claim.Document.Id, message, ct);
@@ -696,6 +708,7 @@ public sealed class SunatCpeProcessor(
         IReadOnlyDictionary<string, string> parameters,
         CancellationToken ct)
     {
+        var stopwatch = Stopwatch.StartNew();
         var endpoint = method == "getStatusCdr"
             ? "https://e-factura.sunat.gob.pe/ol-it-wsconscpegem/billConsultService"
             : settings.Environment == SunatEnvironments.Beta
@@ -728,15 +741,24 @@ public sealed class SunatCpeProcessor(
             throw new SunatSoapException($"SUNAT respondió HTTP {(int)response.StatusCode} con un cuerpo SOAP/XML inválido.", ex);
         }
 
-        var fault = result.Descendants().FirstOrDefault(element => element.Name.LocalName == "Fault");
+        var fault = SunatSoapResponseReader.FindFault(result);
         if (fault is not null)
         {
             var code = fault.Descendants().FirstOrDefault(element => element.Name.LocalName is "faultcode" or "Value")?.Value;
             var message = fault.Descendants().FirstOrDefault(element => element.Name.LocalName is "faultstring" or "Text")?.Value;
+            logger.LogWarning(
+                "SUNAT SOAP {Method} devolvió SOAP Fault. HTTP {StatusCode}; endpoint {EndpointHost}; duración {ElapsedMs} ms; código {FaultCode}; detalle {FaultMessage}.",
+                method, (int)response.StatusCode, new Uri(endpoint).Host, stopwatch.ElapsedMilliseconds,
+                SanitizeDiagnostic(code, 120), SanitizeDiagnostic(message, 1200));
             throw new SunatSoapFaultException(
                 SanitizeDiagnostic(code, 120) ?? "SOAP_FAULT",
                 SanitizeDiagnostic(message, 1200) ?? "SUNAT devolvió un rechazo SOAP sin descripción.");
         }
+        logger.LogInformation(
+            "SUNAT SOAP {Method} respondió. HTTP {StatusCode}; endpoint {EndpointHost}; Content-Type {ContentType}; duración {ElapsedMs} ms; elementos SOAP Body {BodyElements}.",
+            method, (int)response.StatusCode, new Uri(endpoint).Host,
+            response.Content.Headers.ContentType?.MediaType ?? "desconocido", stopwatch.ElapsedMilliseconds,
+            string.Join(",", SunatSoapResponseReader.GetBodyElementNames(result)));
         return result;
     }
 
@@ -760,7 +782,7 @@ public sealed class SunatCpeProcessor(
                     ["serieComprobante"] = claim.Document.Series,
                     ["numeroComprobante"] = claim.Document.Number.ToString(CultureInfo.InvariantCulture)
                 }, ct);
-            return Value(result, "content");
+            return SoapValue(result, "content");
         }
         catch (Exception ex) when (ex is HttpRequestException or SunatSoapException or InvalidOperationException ||
             ex is TaskCanceledException && !ct.IsCancellationRequested)
@@ -806,6 +828,7 @@ public sealed class SunatCpeProcessor(
         var cdr = ReadCdr(Convert.FromBase64String(cdrBase64));
         var document = await db.SunatElectronicDocuments.FirstAsync(x => x.Id == documentId, ct);
         document.CdrZipBase64 = cdrBase64;
+        document.SubmittedAtUtc ??= DateTime.UtcNow;
         document.ResponseCode = cdr.Code;
         document.ResponseMessage = cdr.Message;
         document.AcceptedAtUtc = cdr.Code == "0" ? DateTime.UtcNow : null;
@@ -850,6 +873,15 @@ public sealed class SunatCpeProcessor(
         await db.SaveChangesAsync(ct);
     }
 
+    private async Task<bool> HasSummaryTicketAsync(int documentId, CancellationToken ct)
+    {
+        var summary = await (from link in db.SunatDailySummaryDocuments
+                             join item in db.SunatDailySummaries on link.SummaryId equals item.Id
+                             where link.ElectronicDocumentId == documentId
+                             select item).FirstOrDefaultAsync(ct);
+        return !string.IsNullOrWhiteSpace(summary?.Ticket);
+    }
+
     private async Task MarkReviewRequiredAsync(int documentId, string message, CancellationToken ct)
     {
         var document = await db.SunatElectronicDocuments.FirstOrDefaultAsync(x => x.Id == documentId, ct);
@@ -872,7 +904,7 @@ public sealed class SunatCpeProcessor(
             {
                 // A locally invalid receipt summary was never submitted. Keep its state
                 // aligned with the receipt and require an explicit recovery decision.
-                if (string.IsNullOrWhiteSpace(summary.Ticket) && summary.SubmittedAtUtc is null)
+                if (string.IsNullOrWhiteSpace(summary.Ticket))
                 {
                     summary.Status = SunatCpeStatuses.ReviewRequired;
                     summary.NextAttemptAtUtc = null;
@@ -1200,6 +1232,9 @@ public sealed class SunatCpeProcessor(
         manager.AddNamespace("ds", Ds.NamespaceName);
         return manager;
     }
+
+    private static string? SoapValue(XDocument xml, params string[] localNames) =>
+        SunatSoapResponseReader.ReadValue(xml, localNames);
 
     private static string? Value(XDocument xml, string localName) =>
         xml.Descendants().FirstOrDefault(x => x.Name.LocalName == localName)?.Value;
