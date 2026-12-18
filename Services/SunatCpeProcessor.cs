@@ -62,6 +62,62 @@ public sealed class SunatCpeProcessor(
     private sealed record Claim(SunatElectronicDocument Document, CompanySunatSettings Settings, Company Company, Credentials Credentials);
     private sealed record CdrResult(string Code, string Message, string? ZipBase64);
 
+    public async Task<(bool Success, string Message)> RecoverReceiptForResubmissionAsync(
+        int companyId, int documentId, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var document = await db.SunatElectronicDocuments
+            .FromSqlInterpolated($"""
+                SELECT * FROM "SunatElectronicDocuments"
+                WHERE "Id" = {documentId} AND "CompanyId" = {companyId}
+                FOR UPDATE
+                """)
+            .FirstOrDefaultAsync(ct);
+
+        if (document is null)
+            return (false, "No se encontró el comprobante en la empresa actual.");
+        if (document.DocumentType != SunatCpeTypes.Receipt)
+            return (false, "La recuperación controlada disponible actualmente solo admite boletas.");
+        if (document.Status != SunatCpeStatuses.ReviewRequired)
+            return (false, "El comprobante no está en estado ReviewRequired.");
+        if (document.CdrZipBase64 is not null || document.ResponseCode is not null ||
+            document.ResponseMessage is not null || document.SubmittedAtUtc is not null)
+            return (false, "El comprobante tiene evidencia de respuesta o envío; requiere conciliación, no reenvío.");
+
+        var summaryIds = await db.SunatDailySummaryDocuments
+            .Where(link => link.CompanyId == companyId && link.ElectronicDocumentId == documentId)
+            .Select(link => link.SummaryId)
+            .Distinct()
+            .ToArrayAsync(ct);
+        if (summaryIds.Length != 1)
+            return (false, "No existe un único resumen diario asociado; no se modificó el comprobante.");
+
+        var summary = await db.SunatDailySummaries
+            .FromSqlInterpolated($"""
+                SELECT * FROM "SunatDailySummaries"
+                WHERE "Id" = {summaryIds[0]} AND "CompanyId" = {companyId}
+                FOR UPDATE
+                """)
+            .FirstOrDefaultAsync(ct);
+        if (summary is null || summary.Ticket is not null || summary.SubmittedAtUtc is not null ||
+            summary.SignedXmlBase64 is not null || summary.CdrZipBase64 is not null)
+            return (false, "El resumen tiene un ticket, XML firmado o evidencia de envío; no es seguro reenviarlo.");
+
+        // Both records are requeued together. The worker will rebuild and sign the
+        // SummaryDocuments XML using the corrected contract, preserving the same
+        // receipt ID, series, number, sale, snapshot, and summary sequence.
+        document.Status = SunatCpeStatuses.Queued;
+        document.LastError = null;
+        document.NextAttemptAtUtc = null;
+        summary.Status = SunatCpeStatuses.Queued;
+        summary.LastError = null;
+        summary.NextAttemptAtUtc = null;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        return (true, $"La boleta {document.Series}-{document.Number} quedó en cola para regenerar el XML del mismo comprobante.");
+    }
+
     public async Task<bool> ProcessNextAsync(CancellationToken ct)
     {
         var claim = await ClaimNextAsync(ct);
