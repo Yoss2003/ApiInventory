@@ -70,10 +70,49 @@ public sealed class SunatInvoiceXmlContractTests
         Assert.Throws<InvalidOperationException>(() => SunatInvoiceXmlContract.Validate(document));
     }
 
+    [Fact]
+    public void SignedDocumentContract_AcceptsSunatSummaryDocuments()
+    {
+        SunatSignedDocumentContract.Validate(CreateValidSummary());
+    }
+
+    [Fact]
+    public void SignedDocumentContract_RejectsUnknownUblRoot()
+    {
+        var document = new XDocument(new XElement("CreditNote"));
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => SunatSignedDocumentContract.Validate(document));
+
+        Assert.Contains("raíz UBL", exception.Message);
+    }
+
+    private static readonly XNamespace Summary = "urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-2";
+    private static XDocument CreateValidSummary() =>
+        new(new XElement(Summary + "SummaryDocuments",
+            new XElement(Cbc + "UBLVersionID", "2.0"),
+            new XElement(Cbc + "CustomizationID", "1.1"),
+            new XElement(Cbc + "ID", "RC-20261217-1"),
+            new XElement(Cbc + "ReferenceDate", "2026-12-17"),
+            new XElement(Cbc + "IssueDate", "2026-12-17"),
+            new XElement(Cac + "AccountingSupplierParty"),
+            new XElement(Sac + "SummaryDocumentsLine",
+                new XElement(Cbc + "LineID", "1"),
+                new XElement(Cbc + "DocumentTypeCode", "03"),
+                new XElement(Cbc + "ID", "B001-1"),
+                new XElement(Cac + "Status", new XElement(Cbc + "ConditionCode", "1")),
+                new XElement(Sac + "TotalAmount", new XAttribute("currencyID", "PEN"), "118.00"),
+                new XElement(Sac + "BillingPayment",
+                    new XElement(Sac + "PaidAmount", new XAttribute("currencyID", "PEN"), "100.00"),
+                    new XElement(Sac + "InstructionID", "01")),
+                new XElement(Cac + "TaxTotal",
+                    new XElement(Cbc + "TaxAmount", new XAttribute("currencyID", "PEN"), "18.00"))))));
+
     private static readonly XNamespace Inv = "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2";
     private static readonly XNamespace Cbc = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2";
     private static readonly XNamespace Cac = "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2";
     private static readonly XNamespace Ext = "urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2";
+    private static readonly XNamespace Sac = "urn:sunat:names:specification:ubl:peru:schema:xsd:SunatAggregateComponents-1";
 
     private static XElement Amount(string name, decimal value) =>
         new(Cbc + name, new XAttribute("currencyID", "PEN"), value.ToString("0.00", CultureInfo.InvariantCulture));
