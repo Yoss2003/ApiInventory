@@ -1246,6 +1246,10 @@ public class SaleService(
             throw new InvalidOperationException("La venta no tiene un tipo de comprobante SUNAT.");
 
         var company = await db.Companies.AsNoTracking().FirstAsync(x => x.Id == sale.CompanyId);
+        var issuerRuc = SunatIssuerValidator.ValidateAndNormalize(company.Ruc);
+        if (string.IsNullOrWhiteSpace(company.BusinessName))
+            throw new InvalidOperationException("La razón social del emisor no está configurada. Completa los datos de la empresa antes de emitir comprobantes SUNAT.");
+
         var settings = await db.CompanySunatSettings.AsNoTracking()
             .FirstOrDefaultAsync(x => x.CompanyId == sale.CompanyId);
         var articleIds = sale.SaleDetails.Select(d => d.ArticleId).Distinct().ToArray();
@@ -1268,7 +1272,7 @@ public class SaleService(
             issueTime = issueLocal.ToString("HH:mm:ss"),
             documentType = sale.CpeType,
             currency = "PEN",
-            issuer = new { ruc = company.Ruc, businessName = company.BusinessName },
+            issuer = new { ruc = issuerRuc, businessName = company.BusinessName.Trim() },
             buyer = new
             {
                 documentType = sale.BuyerDocumentType,

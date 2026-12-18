@@ -91,6 +91,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IInventoryScopeService, InventoryScopeService>();
         services.AddScoped<IInventoryReservationService, InventoryReservationService>();
         services.AddScoped<PaymentOrderExpirationProcessor>();
+        services.AddScoped<ISunatBillingService, SunatBillingService>();
         services.AddScoped<SunatCpeProcessor>();
         services.AddSingleton<IPaymentCredentialProtector, PaymentCredentialProtector>();
         services.AddScoped<ICompanyPaymentAccountService, CompanyPaymentAccountService>();
