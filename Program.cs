@@ -180,7 +180,7 @@ if (swaggerEnabled && !app.Environment.IsDevelopment())
             return;
         }
 
-        var authorization = context.Request.Headers.Authorization.ToString();
+        var authorization = context.Request.Headers["Authorization"].ToString();
         var isValid = false;
 
         if (System.Net.Http.Headers.AuthenticationHeaderValue.TryParse(
@@ -216,7 +216,7 @@ if (swaggerEnabled && !app.Environment.IsDevelopment())
 
         if (!isValid)
         {
-            context.Response.Headers.WWWAuthenticate = "Basic realm=\\"OmniStock API Swagger\\", charset=\\"UTF-8\\"";
+            context.Response.Headers["WWW-Authenticate"] = "Basic realm=\\"OmniStock API Swagger\\", charset=\\"UTF-8\\"";
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
         }
