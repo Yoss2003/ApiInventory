@@ -12,6 +12,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace InventoryAPI.Migrations
 {
     [DbContext(typeof(AppDbContext))]
+    [Migration("20261218190000_AddDocumentPrintTemplates")]
     partial class AddDocumentPrintTemplates
     {
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
