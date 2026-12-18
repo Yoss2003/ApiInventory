@@ -486,7 +486,7 @@ public sealed class SunatCpeProcessor(
             throw new CryptographicException("La firma digital XMLDSig no superó la verificación criptográfica posterior a su generación.");
 
         var signedDocument = XDocument.Parse(xml.OuterXml, LoadOptions.PreserveWhitespace);
-        SunatInvoiceXmlContract.Validate(signedDocument);
+        SunatSignedDocumentContract.Validate(signedDocument);
         return xml.OuterXml;
     }
 
