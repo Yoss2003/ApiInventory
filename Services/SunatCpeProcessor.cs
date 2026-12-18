@@ -792,9 +792,9 @@ public sealed class SunatCpeProcessor(
     private static string? SanitizeDiagnostic(string? value, int maxLength)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
-        var sanitized = System.Text.RegularExpressions.Regex.Replace(value, @"[\\r\\n\\t]+", " ").Trim();
+        var sanitized = System.Text.RegularExpressions.Regex.Replace(value, @"[\r\n\t]+", " ").Trim();
         sanitized = System.Text.RegularExpressions.Regex.Replace(sanitized,
-            @"(?i)(password|passwd|token|authorization)\\s*[:=]\\s*[^\\s,;]+", "$1=[redacted]");
+            @"(?i)(password|passwd|token|authorization)\s*[:=]\s*[^\s,;]+", "$1=[redacted]");
         return Limit(sanitized, maxLength);
     }
 
