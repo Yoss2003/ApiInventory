@@ -509,17 +509,7 @@ public sealed class SunatCpeProcessor(
             : ruc + credentials.SolUser;
         var password = settings.Environment == SunatEnvironments.Beta ? "MODDATOS" : credentials.SolPassword;
 
-        var envelope = new XElement(Soap + "Envelope",
-            new XAttribute(XNamespace.Xmlns + "ser", Service),
-            new XAttribute(XNamespace.Xmlns + "wsse", Wsse),
-            new XElement(Soap + "Header",
-                new XElement(Wsse + "Security",
-                    new XElement(Wsse + "UsernameToken",
-                        new XElement(Wsse + "Username", user),
-                        new XElement(Wsse + "Password", password)))),
-            new XElement(Soap + "Body",
-                new XElement(Service + method,
-                    parameters.Select(parameter => new XElement(Service + parameter.Key, parameter.Value)))));
+        var envelope = SunatSoapEnvelopeBuilder.Build(method, user, password, parameters);
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
