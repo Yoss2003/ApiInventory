@@ -214,7 +214,12 @@ public static class SunatInvoiceXmlContract
             throw new InvalidOperationException("Falta cac:PaymentTerms/cbc:ID=FormaPago requerido por SUNAT (3244).");
 
         foreach (var term in terms)
+        {
+            if (term.Elements(Cbc + "ID").Count() != 1 ||
+                term.Elements(Cbc + "PaymentMeansID").Count() != 1)
+                throw new InvalidOperationException("Cada cac:PaymentTerms debe contener un único ID y un único PaymentMeansID (regla SUNAT 3461).");
             RequireValue(term, Cbc + "ID", "FormaPago");
+        }
 
         var paymentMeans = terms.Select(term => RequireElement(term, Cbc + "PaymentMeansID").Value).ToArray();
         var cashCount = paymentMeans.Count(value => value == "Contado");
