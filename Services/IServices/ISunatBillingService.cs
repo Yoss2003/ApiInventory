@@ -6,6 +6,6 @@ public interface ISunatBillingService
 {
     Task<ServiceResult> GetConfigurationAsync(int companyId);
     Task<ServiceResult> SaveConfigurationAsync(int companyId, SaveSunatConfigurationRequest request);
-    Task<ServiceResult> GetDocumentsAsync(int companyId);
+    Task<ServiceResult> GetDocumentsAsync(int companyId, string? documentType, string? status, DateTime? createdFromUtc, DateTime? createdToUtc, DateTime? submittedFromUtc, DateTime? submittedToUtc);
     Task<ServiceResult> DownloadCdrAsync(int companyId, int documentId);
 }
