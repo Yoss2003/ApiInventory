@@ -904,6 +904,13 @@ public sealed class SunatCpeProcessor(
     private static XElement CustomerParty(string type, string number, string name, string? address, CompanySunatSettings settings) =>
         new(Cac + "AccountingCustomerParty",
             new XElement(Cac + "Party",
+                new XElement(Cac + "PartyIdentification",
+                    new XElement(Cbc + "ID",
+                        new XAttribute("schemeID", type),
+                        new XAttribute("schemeName", "SUNAT:Identificador de Documento de Identidad"),
+                        new XAttribute("schemeAgencyName", "PE:SUNAT"),
+                        new XAttribute("schemeURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo06"),
+                        number)),
                 new XElement(Cac + "PartyTaxScheme",
                     C("RegistrationName", name),
                     SunatCompanyId(number, type),
