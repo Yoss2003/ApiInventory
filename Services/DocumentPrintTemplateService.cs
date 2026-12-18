@@ -39,7 +39,6 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
         var document = await db.SunatElectronicDocuments.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == documentId && x.CompanyId == companyId && x.Status == SunatCpeStatuses.Accepted);
         if (document is null) return ServiceResult.NotFound("No se encontró un comprobante aceptado para imprimir.");
-        var settings = await db.CompanySunatSettings.AsNoTracking().FirstOrDefaultAsync(x => x.CompanyId == companyId);
         try
         {
             using var snapshot = JsonDocument.Parse(document.SnapshotJson);
@@ -80,7 +79,7 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
         try {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("page", out var page) ||
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("page", out var page) || page.ValueKind != JsonValueKind.Object ||
                 !root.TryGetProperty("elements", out var elements) || elements.ValueKind != JsonValueKind.Array) return false;
             double Number(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.TryGetDouble(out var n) && double.IsFinite(n) ? n : double.NaN;
             var pw=Number(page,"width"); var ph=Number(page,"height");
@@ -95,7 +94,7 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
                 if (el.TryGetProperty("text",out var text) && text.ValueKind==JsonValueKind.String && text.GetString()!.Length>500) return false;
             }
             error=string.Empty; return true;
-        } catch (JsonException) { return false; }
+        } catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return false; }
     }
     private static string DefaultTemplate(string type)
     {
