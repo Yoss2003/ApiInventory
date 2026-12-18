@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace InventoryAPI.Services;
 
 public sealed record SunatCdrDownload(byte[] Content, string FileName);
+public sealed record SunatXmlDownload(byte[] Content, string FileName);
 
 public sealed class SunatBillingService(AppDbContext db, IPaymentCredentialProtector protector) : ISunatBillingService
 {
@@ -176,9 +177,44 @@ public sealed class SunatBillingService(AppDbContext db, IPaymentCredentialProte
         {
             x.Id, x.SaleId, x.DocumentType, x.Series, x.Number, x.Status, x.ResponseCode, x.ResponseMessage,
             x.LastError, x.AttemptCount, x.CreatedAtUtc, x.SubmittedAtUtc, x.AcceptedAtUtc,
-            HasCdr = !string.IsNullOrEmpty(x.CdrZipBase64)
+            HasCdr = !string.IsNullOrEmpty(x.CdrZipBase64),
+            HasSignedXml = x.DocumentType == SunatCpeTypes.Invoice
+                ? !string.IsNullOrEmpty(x.SignedXmlBase64)
+                : db.SunatDailySummaryDocuments.Any(link => link.ElectronicDocumentId == x.Id && link.CompanyId == companyId &&
+                    db.SunatDailySummaries.Any(summary => summary.Id == link.SummaryId && summary.CompanyId == companyId &&
+                        !string.IsNullOrEmpty(summary.SignedXmlBase64)))
         }).ToListAsync();
         return ServiceResult.Ok(documents);
+    }
+
+    public async Task<ServiceResult> DownloadXmlAsync(int companyId, int documentId)
+    {
+        var document = await db.SunatElectronicDocuments.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == documentId && x.CompanyId == companyId);
+        if (document is null) return ServiceResult.NotFound();
+
+        string? xmlBase64 = document.DocumentType == SunatCpeTypes.Invoice
+            ? document.SignedXmlBase64
+            : await (from link in db.SunatDailySummaryDocuments.AsNoTracking()
+                     join summary in db.SunatDailySummaries.AsNoTracking() on link.SummaryId equals summary.Id
+                     where link.ElectronicDocumentId == documentId && link.CompanyId == companyId &&
+                           summary.CompanyId == companyId && summary.SignedXmlBase64 != null
+                     orderby summary.CreatedAtUtc descending
+                     select summary.SignedXmlBase64).FirstOrDefaultAsync();
+
+        if (string.IsNullOrWhiteSpace(xmlBase64))
+            return ServiceResult.Conflict("OmniStock todavía no tiene un XML firmado disponible para este comprobante.");
+
+        try
+        {
+            var bytes = Convert.FromBase64String(xmlBase64);
+            return ServiceResult.Ok(new SunatXmlDownload(bytes,
+                $"{document.DocumentType}-{document.Series}-{document.Number:D8}.xml"));
+        }
+        catch (FormatException)
+        {
+            return ServiceResult.Conflict("El XML firmado almacenado no tiene un formato válido. Se requiere revisión técnica.");
+        }
     }
 
     public async Task<ServiceResult> DownloadCdrAsync(int companyId, int documentId)
