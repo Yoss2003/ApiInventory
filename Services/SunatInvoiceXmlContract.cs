@@ -69,6 +69,7 @@ public static class SunatInvoiceXmlContract
         ValidateIssuerPartyLegalEntity(root);
         ValidatePartyTaxScheme(root, Cac + "AccountingSupplierParty", true);
         ValidateIssuerPartyIdentification(root);
+        ValidateCustomerPartyIdentification(root);
         ValidatePartyTaxScheme(root, Cac + "AccountingCustomerParty", false);
 
         var lineCount = int.Parse(RequireElement(root, Cbc + "LineCountNumeric").Value, CultureInfo.InvariantCulture);
@@ -154,6 +155,20 @@ public static class SunatInvoiceXmlContract
             .Element(Cbc + "RegistrationName");
         if (string.IsNullOrWhiteSpace(registrationName?.Value))
             throw new InvalidOperationException("Falta PartyLegalEntity/RegistrationName del emisor requerido por SUNAT.");
+    }
+
+    private static void ValidateCustomerPartyIdentification(XElement root)
+    {
+        var identification = root.Element(Cac + "AccountingCustomerParty")?
+            .Element(Cac + "Party")?.Element(Cac + "PartyIdentification")?
+            .Element(Cbc + "ID")
+            ?? throw new InvalidOperationException("Falta PartyIdentification/ID del receptor requerido por SUNAT.");
+        RequireAttribute(identification, "schemeID", "6");
+        RequireAttribute(identification, "schemeName", "SUNAT:Identificador de Documento de Identidad");
+        RequireAttribute(identification, "schemeAgencyName", "PE:SUNAT");
+        RequireAttribute(identification, "schemeURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo06");
+        if (identification.Value.Length != 11 || identification.Value.Any(character => character is < '0' or > '9'))
+            throw new InvalidOperationException("El RUC en PartyIdentification del receptor debe contener once dígitos.");
     }
 
     private static void ValidateIssuerPartyIdentification(XElement root)
