@@ -56,7 +56,6 @@ public sealed class SunatCpeProcessor(
     private static readonly XNamespace Ext = "urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2";
     private static readonly XNamespace Ds = "http://www.w3.org/2000/09/xmldsig#";
     private static readonly XNamespace Soap = "http://schemas.xmlsoap.org/soap/envelope/";
-    private static readonly XNamespace Service = "http://service.sunat.gob.pe";
     private static readonly XNamespace Wsse = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd";
 
     private sealed record Credentials(string SolUser, string SolPassword, string CertificatePfxBase64, string CertificatePassword);
