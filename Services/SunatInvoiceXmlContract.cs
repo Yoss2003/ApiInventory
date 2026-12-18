@@ -158,6 +158,8 @@ public static class SunatInvoiceXmlContract
             if (lineTaxSubtotals.Length != 1)
                 throw new InvalidOperationException("Cada línea gravada debe contener un único TaxSubtotal IGV.");
             var lineBase = ReadAmount(line, "LineExtensionAmount");
+            if (lineBase <= 0m)
+                throw new InvalidOperationException("Las operaciones gratuitas o líneas con base cero no están habilitadas para la factura estándar OmniStock.");
             var lineTaxAmount = ReadAmount(lineTaxTotal, "TaxAmount");
             lineTaxSum += lineTaxAmount;
             if (ReadAmount(lineTaxSubtotals[0], "TaxableAmount") != lineBase ||
@@ -178,8 +180,8 @@ public static class SunatInvoiceXmlContract
                 throw new InvalidOperationException("Cada línea de factura requiere una descripción de artículo no vacía.");
 
             var price = ReadAmount(RequireElement(line, Cac + "Price"), "PriceAmount");
-            if (price < 0m)
-                throw new InvalidOperationException("El precio unitario de la línea no puede ser negativo.");
+            if (price <= 0m)
+                throw new InvalidOperationException("Las líneas gratuitas o con precio unitario cero requieren una modalidad tributaria aún no habilitada.");
             var alternativePrice = line.Element(Cac + "PricingReference")?
                 .Element(Cac + "AlternativeConditionPrice")
                 ?? throw new InvalidOperationException("Falta AlternativeConditionPrice en la referencia de precio.");
