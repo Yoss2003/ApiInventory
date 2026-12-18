@@ -489,7 +489,7 @@ public sealed class SunatCpeProcessor(
         {
             Content = new StringContent(new XDocument(envelope).ToString(SaveOptions.DisableFormatting), Encoding.UTF8, "text/xml")
         };
-        request.Headers.TryAddWithoutValidation("SOAPAction", "\"\"");
+        request.Headers.TryAddWithoutValidation("SOAPAction", $"\"urn:{method}\"");
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
