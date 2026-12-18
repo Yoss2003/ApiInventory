@@ -81,6 +81,12 @@ public sealed class SunatCpeProcessor(
                 claim.Document.Series, claim.Document.Number, claim.Document.CompanyId);
             await MarkReviewRequiredAsync(claim.Document.Id, ex.Message, ct);
         }
+        catch (SunatDocumentValidationException ex)
+        {
+            logger.LogError(ex, "El XML de {Series}-{Number} no cumple el contrato UBL local. No se reintentará automáticamente.",
+                claim.Document.Series, claim.Document.Number);
+            await MarkReviewRequiredAsync(claim.Document.Id, ex.Message, ct);
+        }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "No se pudo transmitir el comprobante {Series}-{Number} de la empresa {CompanyId}.",
@@ -486,7 +492,14 @@ public sealed class SunatCpeProcessor(
             throw new CryptographicException("La firma digital XMLDSig no superó la verificación criptográfica posterior a su generación.");
 
         var signedDocument = XDocument.Parse(xml.OuterXml, LoadOptions.PreserveWhitespace);
-        SunatSignedDocumentContract.Validate(signedDocument);
+        try
+        {
+            SunatSignedDocumentContract.Validate(signedDocument);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new SunatDocumentValidationException(ex.Message, ex);
+        }
         return xml.OuterXml;
     }
 
@@ -922,6 +935,9 @@ public sealed class SunatCpeProcessor(
     }
 
     private sealed class SunatSoapException(string message, Exception? innerException = null)
+        : Exception(message, innerException);
+
+    private sealed class SunatDocumentValidationException(string message, Exception innerException)
         : Exception(message, innerException);
 
     private sealed class SunatSubmissionOutcomeUnknownException(string message, Exception innerException)
