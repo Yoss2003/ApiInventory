@@ -472,9 +472,11 @@ public sealed class SunatCpeProcessor(
         IReadOnlyDictionary<string, string> parameters,
         CancellationToken ct)
     {
-        var endpoint = settings.Environment == SunatEnvironments.Beta
-            ? "https://e-beta.sunat.gob.pe/ol-ti-itcpfegem-beta/billService"
-            : "https://e-factura.sunat.gob.pe/ol-ti-itcpfegem/billService";
+        var endpoint = method == "getStatusCdr"
+            ? "https://e-factura.sunat.gob.pe/ol-it-wsconscpegem/billConsultService"
+            : settings.Environment == SunatEnvironments.Beta
+                ? "https://e-beta.sunat.gob.pe/ol-ti-itcpfegem-beta/billService"
+                : "https://e-factura.sunat.gob.pe/ol-ti-itcpfegem/billService";
         var user = settings.Environment == SunatEnvironments.Beta
             ? ruc + "MODDATOS"
             : ruc + credentials.SolUser;
@@ -524,6 +526,14 @@ public sealed class SunatCpeProcessor(
 
     private async Task<string?> TryGetInvoiceCdrAsync(Claim claim, CancellationToken ct)
     {
+        if (claim.Settings.Environment == SunatEnvironments.Beta)
+        {
+            logger.LogWarning(
+                "SUNAT Beta no publica el servicio de consulta getStatusCdr. No se puede recuperar la CDR de {Series}-{Number} desde este ambiente.",
+                claim.Document.Series, claim.Document.Number);
+            return null;
+        }
+
         try
         {
             var result = await CallSunatAsync(claim.Settings, claim.Company.Ruc, claim.Credentials, "getStatusCdr",
