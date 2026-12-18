@@ -290,6 +290,21 @@ public sealed class SunatCpeProcessor(
         var xml = claim.Document.SignedXmlBase64 is { Length: > 0 } saved
             ? Encoding.UTF8.GetString(Convert.FromBase64String(saved))
             : BuildSignedInvoice(claim);
+
+        // A queued legacy payload may have been signed before the current SUNAT
+        // contract was enforced. Never transmit a saved XML that lacks the new
+        // operation-type or payment-term requirements.
+        try
+        {
+            SunatInvoiceXmlContract.Validate(XDocument.Parse(xml, LoadOptions.PreserveWhitespace));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or XmlException or FormatException)
+        {
+            throw new SunatDocumentValidationException(
+                "El XML guardado no cumple el contrato SUNAT vigente. Se requiere revisión; no se enviará ni reintentará automáticamente. " + ex.Message,
+                ex);
+        }
+
         claim.Document.SignedXmlBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(xml));
         await db.SaveChangesAsync(ct);
 
@@ -478,6 +493,10 @@ public sealed class SunatCpeProcessor(
         var operationType = root.TryGetProperty("operationType", out var operationTypeElement)
             ? operationTypeElement.GetString() ?? "0101"
             : "0101";
+        if (!root.TryGetProperty("paymentTerms", out var paymentTerms))
+            throw new SunatDocumentValidationException(
+                "La instantánea de la factura no contiene información de forma de pago. El comprobante requiere revisión y no será reenviado automáticamente.",
+                new InvalidOperationException("Falta paymentTerms en SnapshotJson."));
         var baseAmount = root.GetProperty("taxableBase").GetDecimal();
         var igv = root.GetProperty("igvAmount").GetDecimal();
         var total = root.GetProperty("total").GetDecimal();
@@ -530,7 +549,7 @@ public sealed class SunatCpeProcessor(
                     new XElement(Cac + "ExternalReference", C("URI", "#signatureOmniStock")))),
             SupplierParty(ruc, businessName, claim.Settings),
             CustomerParty(identityType, identityNumber, buyerName, buyer.GetProperty("address").GetString(), claim.Settings),
-            BuildInvoicePaymentTerms(root.GetProperty("paymentTerms")),
+            BuildInvoicePaymentTerms(paymentTerms),
             BuildInvoiceTaxTotal(root.GetProperty("items"), igv),
             new XElement(Cac + "LegalMonetaryTotal",
                 AmountElement("LineExtensionAmount", baseAmount),
