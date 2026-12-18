@@ -25,6 +25,17 @@ public static class SunatInvoiceXmlContract
         return $"{normalizedSeries}-{number.ToString("D8", CultureInfo.InvariantCulture)}";
     }
 
+    public static string FormatInvoiceFileName(string issuerRuc, string documentType, string? series, int number)
+    {
+        if (string.IsNullOrWhiteSpace(issuerRuc) || issuerRuc.Length != 11 ||
+            issuerRuc.Any(character => character is < '0' or > '9'))
+            throw new InvalidOperationException("El RUC del emisor debe contener once dígitos.");
+        if (documentType is not ("01" or "03"))
+            throw new InvalidOperationException("El tipo de comprobante SUNAT no es válido.");
+
+        return $"{issuerRuc}-{documentType}-{FormatDocumentNumber(series, number)}";
+    }
+
     public static void Validate(XDocument document)
     {
         var root = document.Root;
