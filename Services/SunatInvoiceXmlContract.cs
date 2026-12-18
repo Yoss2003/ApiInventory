@@ -70,6 +70,7 @@ public static class SunatInvoiceXmlContract
         ValidatePartyTaxScheme(root, Cac + "AccountingSupplierParty", true);
         ValidateIssuerPartyIdentification(root);
         ValidateCustomerPartyIdentification(root);
+        ValidateCustomerPartyLegalEntity(root);
         ValidatePartyTaxScheme(root, Cac + "AccountingCustomerParty", false);
 
         var lineCount = int.Parse(RequireElement(root, Cbc + "LineCountNumeric").Value, CultureInfo.InvariantCulture);
@@ -155,6 +156,15 @@ public static class SunatInvoiceXmlContract
             .Element(Cbc + "RegistrationName");
         if (string.IsNullOrWhiteSpace(registrationName?.Value))
             throw new InvalidOperationException("Falta PartyLegalEntity/RegistrationName del emisor requerido por SUNAT.");
+    }
+
+    private static void ValidateCustomerPartyLegalEntity(XElement root)
+    {
+        var registrationName = root.Element(Cac + "AccountingCustomerParty")?
+            .Element(Cac + "Party")?.Element(Cac + "PartyLegalEntity")?
+            .Element(Cbc + "RegistrationName");
+        if (registrationName is null || string.IsNullOrWhiteSpace(registrationName.Value))
+            throw new InvalidOperationException("Falta PartyLegalEntity/RegistrationName del receptor requerido por SUNAT.");
     }
 
     private static void ValidateCustomerPartyIdentification(XElement root)
