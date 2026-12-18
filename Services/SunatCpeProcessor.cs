@@ -101,6 +101,31 @@ public sealed class SunatCpeProcessor(
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var now = DateTime.UtcNow;
+
+        // Processing is a lease, not a retryable queue state. If its lease expires,
+        // the previous worker may have reached SUNAT before crashing. Never resend it
+        // automatically: move it to manual review so the outcome can be reconciled.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "SunatElectronicDocuments"
+            SET "Status" = 'ReviewRequired',
+                "LastError" = 'El proceso SUNAT perdió su lease. El resultado del envío no puede asumirse; requiere conciliación antes de cualquier reenvío.',
+                "NextAttemptAtUtc" = NULL
+            WHERE "Status" = 'Processing'
+              AND "NextAttemptAtUtc" IS NOT NULL
+              AND "NextAttemptAtUtc" <= {now}
+            """, ct);
+
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "SunatDailySummaries" AS summary
+            SET "Status" = 'ReviewRequired',
+                "LastError" = 'El proceso del resumen SUNAT perdió su lease. Verifica el ticket/estado antes de reenviar.',
+                "NextAttemptAtUtc" = NULL
+            WHERE summary."Status" = 'Processing'
+              AND summary."NextAttemptAtUtc" IS NOT NULL
+              AND summary."NextAttemptAtUtc" <= {now}
+              AND summary."Ticket" IS NOT NULL
+            """, ct);
+
         var document = await db.SunatElectronicDocuments
             .FromSqlInterpolated($"""
                 SELECT * FROM "SunatElectronicDocuments"
