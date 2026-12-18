@@ -111,7 +111,7 @@ public sealed class SunatInvoiceXmlContractTests
         Assert.Contains("raíz UBL", exception.Message);
     }
 
-    private static readonly XNamespace Summary = "urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-2";
+    private static readonly XNamespace Summary = "urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-1";
     private static XDocument CreateValidSummary() =>
         new(new XElement(Summary + "SummaryDocuments",
             new XElement(Cbc + "UBLVersionID", "2.0"),
