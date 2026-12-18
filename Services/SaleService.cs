@@ -1292,7 +1292,7 @@ public class SaleService(
                     dueDate = item.DueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                 }).ToArray()
             },
-            issuer = new { ruc = issuerRuc, businessName = company.BusinessName.Trim() },
+            issuer = new { ruc = issuerRuc, businessName = company.BusinessName.Trim(), address = settings?.FiscalAddress ?? string.Empty },
             buyer = new
             {
                 documentType = sale.BuyerDocumentType,
