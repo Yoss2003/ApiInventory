@@ -35,6 +35,27 @@ public sealed class SunatSoapResponseReaderTests
         Assert.NotNull(SunatSoapResponseReader.FindFault(envelope));
     }
     [Fact]
+    public void ReadFault_ExtractsFaultFromSoapBodyAndIgnoresHeader()
+    {
+        XNamespace soap = "http://schemas.xmlsoap.org/soap/envelope/";
+        var envelope = new XDocument(new XElement(soap + "Envelope",
+            new XElement(soap + "Header",
+                new XElement(soap + "Fault",
+                    new XElement("faultcode", "soap:Client.WRONG"),
+                    new XElement("faultstring", "Header decoy"))),
+            new XElement(soap + "Body",
+                new XElement(soap + "Fault",
+                    new XElement("faultcode", "soap:Client.1037"),
+                    new XElement("faultstring", "Invalid issuer data")))));
+
+        var fault = SunatSoapResponseReader.ReadFault(envelope);
+
+        Assert.NotNull(fault);
+        Assert.Equal("soap:Client.1037", fault.Code);
+        Assert.Equal("Invalid issuer data", fault.Message);
+    }
+
+    [Fact]
     public void GetBodyElementNames_ExcludesResponsePayload()
     {
         XNamespace soap="http://schemas.xmlsoap.org/soap/envelope/";
