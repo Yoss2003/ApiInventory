@@ -145,6 +145,15 @@ public static class SunatInvoiceXmlContract
             throw new InvalidOperationException("El XML no cumple el esquema oficial UBL 2.1: " + string.Join(" | ", schemaErrors));
     }
 
+    private static void ValidateIssuerPartyLegalEntity(XElement root)
+    {
+        var registrationName = root.Element(Cac + "AccountingSupplierParty")?
+            .Element(Cac + "Party")?.Element(Cac + "PartyLegalEntity")?
+            .Element(Cbc + "RegistrationName");
+        if (string.IsNullOrWhiteSpace(registrationName?.Value))
+            throw new InvalidOperationException("Falta PartyLegalEntity/RegistrationName del emisor requerido por SUNAT.");
+    }
+
     private static void ValidateIssuerPartyIdentification(XElement root)
     {
         var identification = root.Element(Cac + "AccountingSupplierParty")?
