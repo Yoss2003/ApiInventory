@@ -33,6 +33,44 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
         await db.SaveChangesAsync();
         return ServiceResult.Ok(new DocumentPrintTemplateResponse(entity.DocumentType, entity.TemplateJson, entity.Version, entity.UpdatedAtUtc));
     }
+
+    public async Task<ServiceResult> GetDocumentDataAsync(int companyId, int documentId)
+    {
+        var document = await db.SunatElectronicDocuments.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == documentId && x.CompanyId == companyId && x.Status == SunatCpeStatuses.Accepted);
+        if (document is null) return ServiceResult.NotFound("No se encontró un comprobante aceptado para imprimir.");
+        var settings = await db.CompanySunatSettings.AsNoTracking().FirstOrDefaultAsync(x => x.CompanyId == companyId);
+        try
+        {
+            using var snapshot = JsonDocument.Parse(document.SnapshotJson);
+            var root = snapshot.RootElement;
+            var issuer = root.GetProperty("issuer");
+            var buyer = root.GetProperty("buyer");
+            string ReadString(JsonElement e, string key) => e.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : string.Empty;
+            decimal ReadDecimal(JsonElement e, string key) => e.TryGetProperty(key, out var value) && value.TryGetDecimal(out var number) ? number : 0m;
+            var items = new List<DocumentPrintItem>();
+            if (root.TryGetProperty("items", out var rows) && rows.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var row in rows.EnumerateArray())
+                    items.Add(new DocumentPrintItem(ReadString(row,"description"),ReadString(row,"code"),ReadString(row,"unit"),
+                        ReadDecimal(row,"quantity"),ReadDecimal(row,"unitPriceBeforeTax"),ReadDecimal(row,"taxableBase"),
+                        ReadDecimal(row,"igvAmount"),ReadDecimal(row,"total")));
+            }
+            var ruc = ReadString(issuer,"ruc");
+            var buyerDoc = ReadString(buyer,"documentNumber");
+            var address = ReadString(issuer,"address");
+            if (string.IsNullOrWhiteSpace(address)) address = string.Empty;
+            var data = new DocumentPrintDataResponse(document.DocumentType,
+                $"{document.Series}-{document.Number:D8}", ReadString(root,"issueDate"), ReadString(root,"currency"),
+                ReadString(issuer,"businessName"), ruc, address, ReadString(buyer,"name"), buyerDoc,
+                ReadDecimal(root,"taxableBase"), ReadDecimal(root,"igvAmount"), ReadDecimal(root,"total"),
+                string.Empty, items);
+            return ServiceResult.Ok(data);
+        }
+        catch (JsonException) { return ServiceResult.Conflict("La instantánea del comprobante no se puede interpretar; requiere revisión técnica."); }
+        catch (KeyNotFoundException) { return ServiceResult.Conflict("La instantánea no contiene los datos mínimos para representar el comprobante."); }
+    }
+
     private static bool Supported(string type) => type is "01" or "03";
     private static readonly HashSet<string> Fields = new(StringComparer.Ordinal)
     { "issuerName","issuerRuc","issuerAddress","customerName","customerDocument","documentNumber","issueDate","currency","subtotal","tax","total","amountInWords" };
