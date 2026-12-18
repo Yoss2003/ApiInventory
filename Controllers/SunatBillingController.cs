@@ -7,7 +7,10 @@ using Microsoft.AspNetCore.Mvc;
 namespace InventoryAPI.Controllers;
 
 [Route("api/SunatBilling")]
-public sealed class SunatBillingController(ISunatBillingService sunatBillingService, InventoryAccessPolicy access) : BaseApiController
+public sealed class SunatBillingController(
+    ISunatBillingService sunatBillingService,
+    SunatCpeProcessor sunatCpeProcessor,
+    InventoryAccessPolicy access) : BaseApiController
 {
     [HttpGet("configuration")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
@@ -37,6 +40,22 @@ public sealed class SunatBillingController(ISunatBillingService sunatBillingServ
         return companyId <= 0 ? Unauthorized() : FromServiceResult(await sunatBillingService.GetDocumentsAsync(companyId));
     }
 
+    [HttpPost("documents/{id:int}/recover-receipt")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> RecoverReceipt(int id, [FromBody] RecoverSunatReceiptRequest request, CancellationToken ct)
+    {
+        if (!await access.HasAsync(User, InventoryPermissionCodes.ManageMaster)) return Forbid();
+        if (request is null || !request.ConfirmSameDocument)
+            return BadRequest(new { error = "Debes confirmar expresamente que se recuperará el mismo comprobante, sin crear uno nuevo." });
+
+        var companyId = ObtenerEmpresaSegura();
+        if (companyId <= 0) return Unauthorized();
+
+        var result = await sunatCpeProcessor.RecoverReceiptForResubmissionAsync(companyId, id, ct);
+        if (!result.Success) return Conflict(new { error = result.Message });
+        return Accepted(new { message = result.Message });
+    }
+
     [HttpGet("documents/{id:int}/cdr")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> DownloadCdr(int id)
@@ -50,3 +69,6 @@ public sealed class SunatBillingController(ISunatBillingService sunatBillingServ
         return FromServiceResult(result);
     }
 }
+
+
+public sealed record RecoverSunatReceiptRequest(bool ConfirmSameDocument);
