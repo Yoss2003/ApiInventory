@@ -914,7 +914,9 @@ public sealed class SunatCpeProcessor(
                 new XElement(Cac + "PartyTaxScheme",
                     C("RegistrationName", name),
                     SunatCompanyId(number, type),
-                    new XElement(Cac + "TaxScheme", C("ID", "-")))));
+                    new XElement(Cac + "TaxScheme", C("ID", "-"))),
+                new XElement(Cac + "PartyLegalEntity",
+                    C("RegistrationName", name))));
 
     private static XElement SunatCompanyId(string number, string type) =>
         new(Cbc + "CompanyID",

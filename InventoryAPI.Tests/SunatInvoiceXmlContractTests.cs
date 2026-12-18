@@ -62,6 +62,17 @@ public sealed class SunatInvoiceXmlContractTests
     }
 
     [Fact]
+    public void Validate_RejectsInvoiceWithoutBuyerPartyLegalEntityRegistrationName()
+    {
+        var document = CreateValidInvoice();
+        document.Root!.Element(Cac + "AccountingCustomerParty")!.Element(Cac + "Party")!
+            .Element(Cac + "PartyLegalEntity")!.Element(Cbc + "RegistrationName")!.Remove();
+
+        var exception = Assert.Throws<InvalidOperationException>(() => SunatInvoiceXmlContract.Validate(document));
+        Assert.Contains("PartyLegalEntity/RegistrationName del receptor", exception.Message);
+    }
+
+    [Fact]
     public void Validate_RejectsInvoiceWithoutBuyerPartyIdentification()
     {
         var document = CreateValidInvoice();
@@ -231,10 +242,10 @@ public sealed class SunatInvoiceXmlContractTests
                     new XElement(Cbc + "ID", "150101"),
                     new XElement(Cbc + "AddressTypeCode", "0000")) : null,
                 new XElement(Cac + "TaxScheme", new XElement(Cbc + "ID", "-"))),
-            issuer ? new XElement(Cac + "PartyLegalEntity",
+            new XElement(Cac + "PartyLegalEntity",
                 new XElement(Cbc + "RegistrationName", name),
-                new XElement(Cac + "RegistrationAddress",
-                    new XElement(Cbc + "AddressTypeCode", "0000"))) : null);
+                issuer ? new XElement(Cac + "RegistrationAddress",
+                    new XElement(Cbc + "AddressTypeCode", "0000")) : null));
 
     private static XElement TaxCategory() =>
         new(Cac + "TaxCategory",
