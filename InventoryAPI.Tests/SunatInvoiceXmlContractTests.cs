@@ -77,6 +77,17 @@ public sealed class SunatInvoiceXmlContractTests
     }
 
     [Fact]
+    public void Validate_RejectsInvoiceWithoutIssuerPartyLegalEntityRegistrationName()
+    {
+        var document = CreateValidInvoice();
+        document.Root!.Element(Cac + "AccountingSupplierParty")!.Element(Cac + "Party")!
+            .Element(Cac + "PartyLegalEntity")!.Remove();
+
+        var exception = Assert.Throws<InvalidOperationException>(() => SunatInvoiceXmlContract.Validate(document));
+        Assert.Contains("PartyLegalEntity/RegistrationName", exception.Message);
+    }
+
+    [Fact]
     public void Validate_RejectsInvoiceWithoutIssuerPartyIdentification()
     {
         var document = CreateValidInvoice();
@@ -186,6 +197,8 @@ public sealed class SunatInvoiceXmlContractTests
                     new XAttribute("schemeURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo06"),
                     ruc)) : null,
             new XElement(Cac + "PartyName", new XElement(Cbc + "Name", name)),
+            issuer ? new XElement(Cac + "PartyLegalEntity",
+                new XElement(Cbc + "RegistrationName", name)) : null,
             new XElement(Cac + "PartyTaxScheme",
                 new XElement(Cbc + "RegistrationName", name),
                 new XElement(Cbc + "CompanyID",
