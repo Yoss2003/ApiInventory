@@ -85,7 +85,12 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
         var cents = (int)((Math.Abs(rounded) - whole) * 100m);
         var currencyName = currency switch { "PEN" => "SOLES", "USD" => "DÓLARES", "EUR" => "EUROS", _ => currency };
         var sign = rounded < 0 ? "MENOS " : string.Empty;
-        return $"{sign}{NumberToSpanishWords(whole)} CON {cents:00}/100 {currencyName}";
+        var words = NumberToSpanishWords(whole);
+        if (words == "UNO") words = "UN";
+        else if (words.EndsWith("VEINTIUNO", StringComparison.Ordinal)) words = words[..^9] + "VEINTIÚN";
+        else if (words.EndsWith(" Y UNO", StringComparison.Ordinal)) words = words[..^6] + " Y UN";
+        if (whole == 1) currencyName = currency switch { "PEN" => "SOL", "USD" => "DÓLAR", "EUR" => "EURO", _ => currency };
+        return $"{sign}{words} CON {cents:00}/100 {currencyName}";
     }
 
     private static string NumberToSpanishWords(long number)
@@ -94,10 +99,10 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
         string[] tens = { "", "", "", "TREINTA","CUARENTA","CINCUENTA","SESENTA","SETENTA","OCHENTA","NOVENTA" };
         string[] hundreds = { "", "CIENTO", "DOSCIENTOS", "TRESCIENTOS", "CUATROCIENTOS", "QUINIENTOS", "SEISCIENTOS", "SETECIENTOS", "OCHOCIENTOS", "NOVECIENTOS" };
         if (number < 0) return "MENOS " + NumberToSpanishWords(Math.Abs(number));
-        if (number < 30) return units[number];
-        if (number < 100) return tens[number / 10] + (number % 10 == 0 ? "" : " Y " + units[number % 10]);
+        if (number < 30) return units[(int)number];
+        if (number < 100) return tens[(int)(number / 10)] + (number % 10 == 0 ? "" : " Y " + units[(int)(number % 10)]);
         if (number == 100) return "CIEN";
-        if (number < 1000) return hundreds[number / 100] + (number % 100 == 0 ? "" : " " + NumberToSpanishWords(number % 100));
+        if (number < 1000) return hundreds[(int)(number / 100)] + (number % 100 == 0 ? "" : " " + NumberToSpanishWords(number % 100));
         if (number < 1_000_000)
         {
             var thousands = number / 1000;
