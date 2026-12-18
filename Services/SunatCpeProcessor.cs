@@ -574,7 +574,7 @@ public sealed class SunatCpeProcessor(
         {
             SunatInvoiceXmlContract.Validate(unsignedDocument);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException or XmlException)
         {
             throw new SunatDocumentValidationException(ex.Message, ex);
         }
