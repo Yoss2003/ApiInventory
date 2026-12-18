@@ -88,6 +88,17 @@ public sealed class SunatInvoiceXmlContractTests
     }
 
     [Fact]
+    public void Validate_RejectsInvoiceWithoutIssuerAnnexCode()
+    {
+        var document = CreateValidInvoice();
+        document.Root!.Element(Cac + "AccountingSupplierParty")!.Element(Cac + "Party")!
+            .Element(Cac + "PartyLegalEntity")!.Element(Cac + "RegistrationAddress")!.Remove();
+
+        var exception = Assert.Throws<InvalidOperationException>(() => SunatInvoiceXmlContract.Validate(document));
+        Assert.Contains("código de local anexo", exception.Message);
+    }
+
+    [Fact]
     public void Validate_RejectsInvoiceWithoutIssuerPartyIdentification()
     {
         var document = CreateValidInvoice();
@@ -210,7 +221,9 @@ public sealed class SunatInvoiceXmlContractTests
                     new XElement(Cbc + "AddressTypeCode", "0000")) : null,
                 new XElement(Cac + "TaxScheme", new XElement(Cbc + "ID", "-"))),
             issuer ? new XElement(Cac + "PartyLegalEntity",
-                new XElement(Cbc + "RegistrationName", name)) : null);
+                new XElement(Cbc + "RegistrationName", name),
+                new XElement(Cac + "RegistrationAddress",
+                    new XElement(Cbc + "AddressTypeCode", "0000"))) : null);
 
     private static XElement TaxCategory() =>
         new(Cac + "TaxCategory",
