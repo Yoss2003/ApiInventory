@@ -3545,7 +3545,7 @@ namespace InventoryAPI.Migrations
                     b.Property<string>("DocumentType").IsRequired().HasMaxLength(2).HasColumnType("character varying(2)");
                     b.Property<string>("TemplateJson").IsRequired().HasColumnType("jsonb");
                     b.Property<DateTime>("UpdatedAtUtc").HasColumnType("timestamp with time zone");
-                    b.Property<int>("Version").HasColumnType("integer");
+                    b.Property<int>("Version").IsConcurrencyToken().HasColumnType("integer");
                     b.HasKey("Id");
                     b.HasIndex("CompanyId", "DocumentType").IsUnique();
                     b.ToTable("DocumentPrintTemplates");
