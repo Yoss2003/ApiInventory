@@ -67,7 +67,7 @@ public static class SunatSignedDocumentContract
                 ?? throw new InvalidOperationException("La línea del resumen SUNAT no contiene ConditionCode.");
             Required(line, Sac + "TotalAmount");
             var payment = Required(line, Sac + "BillingPayment");
-            Required(payment, Sac + "PaidAmount");
+            Required(payment, Cbc + "PaidAmount");
             Required(payment, Sac + "InstructionID");
             _ = Required(line, Cac + "TaxTotal").Element(Cbc + "TaxAmount")
                 ?? throw new InvalidOperationException("La línea del resumen SUNAT no contiene TaxAmount.");
