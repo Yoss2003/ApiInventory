@@ -103,7 +103,7 @@ public sealed class SunatInvoiceXmlContractTests
                 new XElement(Cac + "Status", new XElement(Cbc + "ConditionCode", "1")),
                 new XElement(Sac + "TotalAmount", new XAttribute("currencyID", "PEN"), "118.00"),
                 new XElement(Sac + "BillingPayment",
-                    new XElement(Sac + "PaidAmount", new XAttribute("currencyID", "PEN"), "100.00"),
+                    new XElement(Cbc + "PaidAmount", new XAttribute("currencyID", "PEN"), "100.00"),
                     new XElement(Sac + "InstructionID", "01")),
                 new XElement(Cac + "TaxTotal",
                     new XElement(Cbc + "TaxAmount", new XAttribute("currencyID", "PEN"), "18.00")))));
