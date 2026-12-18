@@ -14,7 +14,16 @@ public sealed class DocumentPrintTemplatesController(IDocumentPrintTemplateServi
         var companyId=ObtenerEmpresaSegura();
         return companyId<=0 ? Unauthorized() : FromServiceResult(await templates.GetAsync(companyId,documentType));
     }
+    [HttpGet("documents/{documentId:int}")]
+    [ResponseCache(NoStore=true, Location=ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetDocumentData(int documentId)
+    {
+        if (!await access.HasAsync(User, InventoryPermissionCodes.ManageMaster)) return Forbid();
+        var companyId=ObtenerEmpresaSegura();
+        return companyId<=0 ? Unauthorized() : FromServiceResult(await templates.GetDocumentDataAsync(companyId,documentId));
+    }
     [HttpPut("{documentType}")]
+
     [ResponseCache(NoStore=true, Location=ResponseCacheLocation.None)]
     public async Task<IActionResult> Save(string documentType,[FromBody] SaveDocumentPrintTemplateRequest request)
     {
