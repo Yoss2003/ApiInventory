@@ -191,6 +191,14 @@ public static class SunatInvoiceXmlContract
 
         if (issuer && taxScheme.Element(Cac + "RegistrationAddress")?.Element(Cbc + "AddressTypeCode")?.Value != "0000")
             throw new InvalidOperationException("El emisor debe identificar su domicilio fiscal con AddressTypeCode 0000.");
+
+        if (issuer)
+        {
+            var annexCode = party.Element(Cac + "PartyLegalEntity")?
+                .Element(Cac + "RegistrationAddress")?.Element(Cbc + "AddressTypeCode")?.Value;
+            if (annexCode != "0000")
+                throw new InvalidOperationException("Falta el código de local anexo del emisor en PartyLegalEntity/RegistrationAddress/AddressTypeCode (0000).");
+        }
     }
 
     private static XElement RequireElement(XElement parent, XName name) =>
