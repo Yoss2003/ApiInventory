@@ -68,7 +68,7 @@ public static class SunatSignedDocumentContract
             Required(line, Sac + "TotalAmount");
             var payment = Required(line, Sac + "BillingPayment");
             Required(payment, Cbc + "PaidAmount");
-            Required(payment, Sac + "InstructionID");
+            Required(payment, Cbc + "InstructionID");
             _ = Required(line, Cac + "TaxTotal").Element(Cbc + "TaxAmount")
                 ?? throw new InvalidOperationException("La línea del resumen SUNAT no contiene TaxAmount.");
         }

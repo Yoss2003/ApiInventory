@@ -197,6 +197,10 @@ public sealed class SunatCpeProcessor(
                 throw new SunatSoapException(Value(response, "faultstring") ?? "SUNAT respondió al envío sin adjuntar la CDR; el resultado debe verificarse antes de reenviar.");
             await ApplyCdrAsync(claim.Document.Id, cdrBase64, ct);
         }
+        catch (SunatSoapFaultException ex)
+        {
+            await ApplySoapFaultAsync(claim.Document.Id, ex.Code, ex.Message, ct);
+        }
         catch (Exception ex) when (ex is HttpRequestException or SunatSoapException or FormatException or InvalidDataException or XmlException ||
             ex is TaskCanceledException && !ct.IsCancellationRequested)
         {
@@ -548,7 +552,9 @@ public sealed class SunatCpeProcessor(
         {
             var code = fault.Descendants().FirstOrDefault(element => element.Name.LocalName is "faultcode" or "Value")?.Value;
             var message = fault.Descendants().FirstOrDefault(element => element.Name.LocalName is "faultstring" or "Text")?.Value;
-            throw new SunatSoapException(FormatSoapFailure((int)response.StatusCode, code, message));
+            throw new SunatSoapFaultException(
+                SanitizeDiagnostic(code, 120) ?? "SOAP_FAULT",
+                SanitizeDiagnostic(message, 1200) ?? "SUNAT devolvió un rechazo SOAP sin descripción.");
         }
         return result;
     }
@@ -583,6 +589,18 @@ public sealed class SunatCpeProcessor(
                 claim.Document.Series, claim.Document.Number, claim.Document.CompanyId);
             return null;
         }
+    }
+
+    private async Task ApplySoapFaultAsync(int documentId, string code, string message, CancellationToken ct)
+    {
+        var document = await db.SunatElectronicDocuments.FirstAsync(x => x.Id == documentId, ct);
+        document.Status = SunatCpeStatuses.Rejected;
+        document.ResponseCode = code;
+        document.ResponseMessage = message;
+        document.SubmittedAtUtc ??= DateTime.UtcNow;
+        document.NextAttemptAtUtc = null;
+        document.LastError = null;
+        await db.SaveChangesAsync(ct);
     }
 
     private async Task ApplyCdrAsync(int documentId, string cdrBase64, CancellationToken ct)
@@ -679,6 +697,13 @@ public sealed class SunatCpeProcessor(
     private static XElement SupplierParty(string ruc, string name, CompanySunatSettings settings) =>
         new(Cac + "AccountingSupplierParty",
             new XElement(Cac + "Party",
+                new XElement(Cac + "PartyIdentification",
+                    new XElement(Cbc + "ID",
+                        new XAttribute("schemeID", "6"),
+                        new XAttribute("schemeName", "SUNAT:Identificador de Documento de Identidad"),
+                        new XAttribute("schemeAgencyName", "PE:SUNAT"),
+                        new XAttribute("schemeURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo06"),
+                        ruc)),
                 new XElement(Cac + "PartyName", C("Name", name)),
                 new XElement(Cac + "PartyTaxScheme",
                     C("RegistrationName", name),
@@ -936,6 +961,11 @@ public sealed class SunatCpeProcessor(
 
     private sealed class SunatSoapException(string message, Exception? innerException = null)
         : Exception(message, innerException);
+
+    private sealed class SunatSoapFaultException(string code, string message) : Exception(message)
+    {
+        public string Code { get; } = code;
+    }
 
     private sealed class SunatDocumentValidationException(string message, Exception innerException)
         : Exception(message, innerException);

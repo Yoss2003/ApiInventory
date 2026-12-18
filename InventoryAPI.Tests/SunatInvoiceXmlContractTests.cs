@@ -77,6 +77,30 @@ public sealed class SunatInvoiceXmlContractTests
     }
 
     [Fact]
+    public void Validate_RejectsInvoiceWithoutIssuerPartyIdentification()
+    {
+        var document = CreateValidInvoice();
+        document.Root!.Element(Cac + "AccountingSupplierParty")!.Element(Cac + "Party")!
+            .Element(Cac + "PartyIdentification")!.Remove();
+
+        var exception = Assert.Throws<InvalidOperationException>(() => SunatInvoiceXmlContract.Validate(document));
+        Assert.Contains("PartyIdentification", exception.Message);
+    }
+
+    [Fact]
+    public void SignedDocumentContract_RejectsSummaryWithoutCbcInstructionId()
+    {
+        var document = CreateValidSummary();
+        document.Descendants(Sac + "BillingPayment").Single()
+            .Element(Cbc + "InstructionID")!.Remove();
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => SunatSignedDocumentContract.Validate(document));
+
+        Assert.Contains("InstructionID", exception.Message);
+    }
+
+    [Fact]
     public void SignedDocumentContract_RejectsUnknownUblRoot()
     {
         var document = new XDocument(new XElement("CreditNote"));
@@ -104,7 +128,7 @@ public sealed class SunatInvoiceXmlContractTests
                 new XElement(Sac + "TotalAmount", new XAttribute("currencyID", "PEN"), "118.00"),
                 new XElement(Sac + "BillingPayment",
                     new XElement(Cbc + "PaidAmount", new XAttribute("currencyID", "PEN"), "100.00"),
-                    new XElement(Sac + "InstructionID", "01")),
+                    new XElement(Cbc + "InstructionID", "01")),
                 new XElement(Cac + "TaxTotal",
                     new XElement(Cbc + "TaxAmount", new XAttribute("currencyID", "PEN"), "18.00")))));
 
@@ -119,6 +143,13 @@ public sealed class SunatInvoiceXmlContractTests
 
     private static XElement Party(string ruc, string name, bool issuer) =>
         new(Cac + "Party",
+            issuer ? new XElement(Cac + "PartyIdentification",
+                new XElement(Cbc + "ID",
+                    new XAttribute("schemeID", "6"),
+                    new XAttribute("schemeName", "SUNAT:Identificador de Documento de Identidad"),
+                    new XAttribute("schemeAgencyName", "PE:SUNAT"),
+                    new XAttribute("schemeURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo06"),
+                    ruc)) : null,
             new XElement(Cac + "PartyName", new XElement(Cbc + "Name", name)),
             new XElement(Cac + "PartyTaxScheme",
                 new XElement(Cbc + "RegistrationName", name),
