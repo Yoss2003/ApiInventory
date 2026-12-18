@@ -94,6 +94,7 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
                 if (x<0 || y<0 || w<=0 || h<=0 || x+w>pw+1 || y+h>ph+1) return false;
                 if (el.TryGetProperty("field",out var field) && (field.ValueKind!=JsonValueKind.String || !Fields.Contains(field.GetString()!))) return false;
                 if (el.TryGetProperty("text",out var text) && text.ValueKind==JsonValueKind.String && text.GetString()!.Length>500) return false;
+                if (el.TryGetProperty("label", out var label) && (label.ValueKind != JsonValueKind.String || label.GetString()!.Length > 120)) return false;
                 if (el.TryGetProperty("imageUrl", out var imageUrl))
                 {
                     if (imageUrl.ValueKind != JsonValueKind.String || imageUrl.GetString()!.Length > 2048) return false;
