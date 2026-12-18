@@ -68,6 +68,7 @@ namespace InventoryAPI.Data
         public DbSet<SunatElectronicDocument> SunatElectronicDocuments { get; set; }
         public DbSet<SunatDailySummary> SunatDailySummaries { get; set; }
         public DbSet<SunatDailySummaryDocument> SunatDailySummaryDocuments { get; set; }
+        public DbSet<DocumentPrintTemplate> DocumentPrintTemplates { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -411,6 +412,11 @@ namespace InventoryAPI.Data
             {
                 e.HasIndex(x => new { x.CompanyId, x.ReferenceDate, x.SequenceNumber }).IsUnique();
                 e.HasIndex(x => new { x.Status, x.NextAttemptAtUtc });
+                e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            });
+            modelBuilder.Entity<DocumentPrintTemplate>(e =>
+            {
+                e.HasIndex(x => new { x.CompanyId, x.DocumentType }).IsUnique();
                 e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
             });
             modelBuilder.Entity<SunatDailySummaryDocument>(e =>
