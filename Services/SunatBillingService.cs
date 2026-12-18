@@ -68,6 +68,8 @@ public sealed class SunatBillingService(AppDbContext db, IPaymentCredentialProte
             !string.IsNullOrWhiteSpace(request.CertificatePfxBase64) || !string.IsNullOrWhiteSpace(request.CertificatePassword);
         var hasAllNewCredentials = !string.IsNullOrWhiteSpace(request.SolUser) && !string.IsNullOrWhiteSpace(request.SolPassword) &&
             !string.IsNullOrWhiteSpace(request.CertificatePfxBase64) && !string.IsNullOrWhiteSpace(request.CertificatePassword);
+        if (hasExistingCredentials && hasAnyNewCredential)
+            return ServiceResult.Conflict("Las credenciales SUNAT ya están protegidas y no pueden reemplazarse desde una configuración completada.");
         if (hasAnyNewCredential && !hasAllNewCredentials)
             return ServiceResult.BadRequest("Para cambiar credenciales, completa usuario SOL, clave SOL, certificado PFX y clave del certificado.");
         if (!hasExistingCredentials && !hasAllNewCredentials)
