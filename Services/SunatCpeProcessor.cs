@@ -184,22 +184,32 @@ public sealed class SunatCpeProcessor(
             var response = await CallSunatAsync(claim.Settings, claim.Company.Ruc, claim.Credentials,
                 "sendBill", new Dictionary<string, string>
                 {
-                    ["fileName"] = FileStem(claim) + ".zip",
+                    ["fileName"] = FileStem(claim) + ".ZIP",
                     ["contentFile"] = Convert.ToBase64String(zip)
                 }, ct);
             var cdrBase64 = Value(response, "document");
             if (string.IsNullOrWhiteSpace(cdrBase64))
-                throw new InvalidOperationException(Value(response, "faultstring") ?? "SUNAT no devolvió la CDR de la factura.");
+                throw new SunatSoapException(Value(response, "faultstring") ?? "SUNAT respondió al envío sin adjuntar la CDR; el resultado debe verificarse antes de reenviar.");
             await ApplyCdrAsync(claim.Document.Id, cdrBase64, ct);
         }
-        catch (Exception ex) when (ex is HttpRequestException or SunatSoapException)
+        catch (Exception ex) when (ex is HttpRequestException or SunatSoapException or FormatException or InvalidDataException or XmlException ||
+            ex is TaskCanceledException && !ct.IsCancellationRequested)
         {
             var recovered = await TryGetInvoiceCdrAsync(claim, ct);
-            if (recovered is not null)
-                await ApplyCdrAsync(claim.Document.Id, recovered, ct);
-            else
+            if (recovered is null)
                 throw new SunatSubmissionOutcomeUnknownException(
                     $"SUNAT no confirmó el resultado del envío de {claim.Document.Series}-{claim.Document.Number}. Consulta su estado antes de cualquier reenvío.", ex);
+
+            try
+            {
+                await ApplyCdrAsync(claim.Document.Id, recovered, ct);
+            }
+            catch (Exception recoveryException) when (recoveryException is not OperationCanceledException)
+            {
+                throw new SunatSubmissionOutcomeUnknownException(
+                    $"SUNAT devolvió una CDR para {claim.Document.Series}-{claim.Document.Number}, pero OmniStock no pudo guardarla. No reenvíes el comprobante; requiere revisión.",
+                    new AggregateException(ex, recoveryException));
+            }
         }
     }
 
@@ -239,7 +249,7 @@ public sealed class SunatCpeProcessor(
             var response = await CallSunatAsync(claim.Settings, claim.Company.Ruc, credentials, "sendSummary",
                 new Dictionary<string, string>
                 {
-                    ["fileName"] = fileName + ".zip",
+                    ["fileName"] = fileName + ".ZIP",
                     ["contentFile"] = Convert.ToBase64String(zip)
                 }, ct);
             summary.Ticket = Value(response, "ticket");
@@ -317,7 +327,7 @@ public sealed class SunatCpeProcessor(
         var buyer = root.GetProperty("buyer");
         var issueDate = root.GetProperty("issueDate").GetString()!;
         var issueTime = root.GetProperty("issueTime").GetString()!;
-        var number = $"{claim.Document.Series}-{claim.Document.Number}";
+        var number = SunatInvoiceXmlContract.FormatDocumentNumber(claim.Document.Series, claim.Document.Number);
         var baseAmount = root.GetProperty("taxableBase").GetDecimal();
         var igv = root.GetProperty("igvAmount").GetDecimal();
         var total = root.GetProperty("total").GetDecimal();
@@ -341,15 +351,25 @@ public sealed class SunatCpeProcessor(
                 new XElement(Ext + "UBLExtension", new XElement(Ext + "ExtensionContent"))),
             C("UBLVersionID", "2.1"),
             C("CustomizationID", "2.0"),
+            new XElement(Cbc + "ProfileID",
+                new XAttribute("schemeName", "SUNAT:Identificador de Tipo de Operación"),
+                new XAttribute("schemeAgencyName", "PE:SUNAT"),
+                new XAttribute("schemeURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo17"),
+                "0101"),
             C("ID", number),
             C("IssueDate", issueDate),
             C("IssueTime", issueTime),
             new XElement(Cbc + "InvoiceTypeCode",
                 new XAttribute("listAgencyName", "PE:SUNAT"),
-                new XAttribute("listName", "Tipo de Documento"),
+                new XAttribute("listName", "SUNAT:Identificador de Tipo de Documento"),
                 new XAttribute("listURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo01"),
-                new XAttribute("listID", "0101"), "01"),
-            C("DocumentCurrencyCode", "PEN"),
+                "01"),
+            new XElement(Cbc + "DocumentCurrencyCode",
+                new XAttribute("listID", "ISO 4217 Alpha"),
+                new XAttribute("listName", "Currency"),
+                new XAttribute("listAgencyName", "United Nations Economic Commission for Europe"),
+                "PEN"),
+            C("LineCountNumeric", root.GetProperty("items").GetArrayLength().ToString(CultureInfo.InvariantCulture)),
             new XElement(Cac + "Signature",
                 C("ID", number),
                 new XElement(Cac + "SignatoryParty",
@@ -359,19 +379,16 @@ public sealed class SunatCpeProcessor(
                     new XElement(Cac + "ExternalReference", C("URI", "#signatureOmniStock")))),
             SupplierParty(ruc, businessName, claim.Settings),
             CustomerParty(identityType, identityNumber, buyerName, buyer.GetProperty("address").GetString(), claim.Settings),
-            new XElement(Cac + "TaxTotal",
-                AmountElement("TaxAmount", igv),
-                new XElement(Cac + "TaxSubtotal",
-                    AmountElement("TaxableAmount", baseAmount),
-                    AmountElement("TaxAmount", igv),
-                    TaxCategory())),
+            BuildInvoiceTaxTotal(root.GetProperty("items"), igv),
             new XElement(Cac + "LegalMonetaryTotal",
                 AmountElement("LineExtensionAmount", baseAmount),
                 AmountElement("TaxExclusiveAmount", baseAmount),
                 AmountElement("TaxInclusiveAmount", total),
                 AmountElement("PayableAmount", total)),
             BuildInvoiceLines(root.GetProperty("items")));
-        return SignXml(new XDocument(new XDeclaration("1.0", "UTF-8", null), invoice), claim.Credentials);
+        var unsignedDocument = new XDocument(new XDeclaration("1.0", "UTF-8", null), invoice);
+        SunatInvoiceXmlContract.Validate(unsignedDocument);
+        return SignXml(unsignedDocument, claim.Credentials);
     }
 
     private string BuildSignedSummary(Claim claim, SunatDailySummary summary)
@@ -439,7 +456,7 @@ public sealed class SunatCpeProcessor(
     {
         var bytes = Convert.FromBase64String(credentials.CertificatePfxBase64);
         using var certificate = new X509Certificate2(bytes, credentials.CertificatePassword,
-            X509KeyStorageFlags.EphemeralKeySet | X509KeyStorageFlags.Exportable);
+            X509KeyStorageFlags.EphemeralKeySet);
         using var rsa = certificate.GetRSAPrivateKey()
             ?? throw new InvalidOperationException("El certificado SUNAT no tiene una clave privada RSA.");
         var xml = new XmlDocument { PreserveWhitespace = true };
@@ -461,6 +478,16 @@ public sealed class SunatCpeProcessor(
         var extensionContent = xml.SelectSingleNode("//ext:ExtensionContent", namespaceManager)
             ?? throw new InvalidOperationException("No se encontró el contenedor de firma UBL.");
         extensionContent.AppendChild(xml.ImportNode(signature, true));
+
+        var signatureNode = xml.SelectSingleNode("//ds:Signature", CreateSignatureNamespaceManager(xml))
+            as XmlElement ?? throw new InvalidOperationException("No se encontró la firma digital generada.");
+        var verifier = new SignedXml(xml);
+        verifier.LoadXml(signatureNode);
+        if (!verifier.CheckSignature(certificate, true))
+            throw new CryptographicException("La firma digital XMLDSig no superó la verificación criptográfica posterior a su generación.");
+
+        var signedDocument = XDocument.Parse(xml.OuterXml, LoadOptions.PreserveWhitespace);
+        SunatInvoiceXmlContract.Validate(signedDocument);
         return xml.OuterXml;
     }
 
@@ -546,7 +573,8 @@ public sealed class SunatCpeProcessor(
                 }, ct);
             return Value(result, "content");
         }
-        catch (Exception ex) when (ex is HttpRequestException or SunatSoapException or InvalidOperationException)
+        catch (Exception ex) when (ex is HttpRequestException or SunatSoapException or InvalidOperationException ||
+            ex is TaskCanceledException && !ct.IsCancellationRequested)
         {
             logger.LogWarning(ex,
                 "No se pudo consultar el estado/CDR en SUNAT para {Series}-{Number}, empresa {CompanyId}. No se asumirá que el comprobante fue rechazado ni se reenviará automáticamente.",
@@ -649,41 +677,80 @@ public sealed class SunatCpeProcessor(
     private static XElement SupplierParty(string ruc, string name, CompanySunatSettings settings) =>
         new(Cac + "AccountingSupplierParty",
             new XElement(Cac + "Party",
-                new XElement(Cac + "PartyIdentification",
-                    new XElement(Cbc + "ID", new XAttribute("schemeID", "6"), ruc)),
                 new XElement(Cac + "PartyName", C("Name", name)),
-                new XElement(Cac + "PartyLegalEntity",
+                new XElement(Cac + "PartyTaxScheme",
                     C("RegistrationName", name),
+                    SunatCompanyId(ruc, "6"),
                     new XElement(Cac + "RegistrationAddress",
-                        C("AddressTypeCode", "0000"),
                         C("ID", settings.Ubigeo),
+                        C("AddressTypeCode", "0000"),
                         C("CityName", settings.Province),
                         C("CountrySubentity", settings.Department),
                         C("District", settings.District),
                         new XElement(Cac + "AddressLine", C("Line", settings.FiscalAddress)),
-                        new XElement(Cac + "Country", C("IdentificationCode", "PE"))))));
+                        new XElement(Cac + "Country", C("IdentificationCode", "PE"))),
+                    new XElement(Cac + "TaxScheme", C("ID", "-")))));
 
     private static XElement CustomerParty(string type, string number, string name, string? address, CompanySunatSettings settings) =>
         new(Cac + "AccountingCustomerParty",
             new XElement(Cac + "Party",
-                new XElement(Cac + "PartyIdentification",
-                    new XElement(Cbc + "ID", new XAttribute("schemeID", type), number)),
-                new XElement(Cac + "PartyLegalEntity",
+                new XElement(Cac + "PartyTaxScheme",
                     C("RegistrationName", name),
-                    !string.IsNullOrWhiteSpace(address)
-                        ? new XElement(Cac + "RegistrationAddress",
-                            new XElement(Cac + "AddressLine", C("Line", address)),
-                            new XElement(Cac + "Country", C("IdentificationCode", "PE")))
-                        : null)));
+                    SunatCompanyId(number, type),
+                    new XElement(Cac + "TaxScheme", C("ID", "-")))));
 
-    private static IEnumerable<XElement> TaxCategory() =>
+    private static XElement SunatCompanyId(string number, string type) =>
+        new(Cbc + "CompanyID",
+            new XAttribute("schemeID", type),
+            new XAttribute("schemeName", "SUNAT:Identificador de Documento de Identidad"),
+            new XAttribute("schemeAgencyName", "PE:SUNAT"),
+            new XAttribute("schemeURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo06"),
+            number);
+
+    private static XElement BuildInvoiceTaxTotal(JsonElement items, decimal totalTax)
+    {
+        var subtotals = items.EnumerateArray()
+            .GroupBy(item => item.TryGetProperty("igvRate", out var rate) ? rate.GetDecimal() : 18m)
+            .OrderBy(group => group.Key)
+            .Select(group =>
+            {
+                var taxable = group.Sum(item => item.GetProperty("taxableBase").GetDecimal());
+                var tax = group.Sum(item => item.GetProperty("igvAmount").GetDecimal());
+                return new XElement(Cac + "TaxSubtotal",
+                    AmountElement("TaxableAmount", taxable),
+                    AmountElement("TaxAmount", tax),
+                    TaxCategory(group.Key));
+            }).ToArray();
+
+        var calculatedTax = subtotals.Sum(item =>
+            decimal.Parse(item.Element(Cbc + "TaxAmount")!.Value, CultureInfo.InvariantCulture));
+        if (decimal.Round(calculatedTax, 2, MidpointRounding.AwayFromZero) !=
+            decimal.Round(totalTax, 2, MidpointRounding.AwayFromZero))
+            throw new InvalidOperationException("El IGV total de la factura no coincide con la suma del IGV de sus líneas.");
+
+        return new XElement(Cac + "TaxTotal", AmountElement("TaxAmount", totalTax), subtotals);
+    }
+
+    private static IEnumerable<XElement> TaxCategory(decimal rate = 18m) =>
     [
         new XElement(Cac + "TaxCategory",
-            C("ID", "S"),
-            C("Percent", "18.00"),
-            C("TaxExemptionReasonCode", "10"),
+            new XElement(Cbc + "ID",
+                new XAttribute("schemeID", "UN/ECE 5305"),
+                new XAttribute("schemeName", "Tax Category Identifier"),
+                new XAttribute("schemeAgencyName", "United Nations Economic Commission for Europe"),
+                "S"),
+            C("Percent", rate.ToString("0.00", CultureInfo.InvariantCulture)),
+            new XElement(Cbc + "TaxExemptionReasonCode",
+                new XAttribute("listAgencyName", "PE:SUNAT"),
+                new XAttribute("listName", "SUNAT:Codigo de Tipo de Afectación del IGV"),
+                new XAttribute("listURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo07"),
+                "10"),
             new XElement(Cac + "TaxScheme",
-                C("ID", "1000"),
+                new XElement(Cbc + "ID",
+                    new XAttribute("schemeID", "UN/ECE 5153"),
+                    new XAttribute("schemeName", "Tax Scheme Identifier"),
+                    new XAttribute("schemeAgencyName", "United Nations Economic Commission for Europe"),
+                    "1000"),
                 C("Name", "IGV"),
                 C("TaxTypeCode", "VAT")))
     ];
@@ -699,15 +766,29 @@ public sealed class SunatCpeProcessor(
             var unitPrice = item.GetProperty("unitPriceBeforeTax").GetDecimal();
             var taxableBase = item.GetProperty("taxableBase").GetDecimal();
             var igv = item.GetProperty("igvAmount").GetDecimal();
+            var igvRate = item.TryGetProperty("igvRate", out var rateElement) ? rateElement.GetDecimal() : 18m;
+            if (igvRate < 0m || igvRate > 100m)
+                throw new InvalidOperationException("La tasa de IGV de una línea está fuera del rango permitido.");
             var discount = decimal.Round(Math.Max(0m, quantity * unitPrice - taxableBase), 2, MidpointRounding.AwayFromZero);
             var description = item.GetProperty("description").GetString() ?? "Artículo";
             var code = item.GetProperty("code").GetString() ?? item.GetProperty("articleId").ToString();
             var unitCode = UnitCode(item.TryGetProperty("unit", out var unit) ? unit.GetString() : null);
             var line = new XElement(Cac + "InvoiceLine",
                 C("ID", number.ToString(CultureInfo.InvariantCulture)),
-                new XElement(Cbc + "InvoicedQuantity", new XAttribute("unitCode", unitCode),
+                new XElement(Cbc + "InvoicedQuantity",
+                    new XAttribute("unitCode", unitCode),
+                    new XAttribute("unitCodeListID", "UN/ECE rec 20"),
+                    new XAttribute("unitCodeListAgencyName", "United Nations Economic Commission for Europe"),
                     quantity.ToString("0.####", CultureInfo.InvariantCulture)),
                 AmountElement("LineExtensionAmount", taxableBase),
+                new XElement(Cac + "PricingReference",
+                    new XElement(Cac + "AlternativeConditionPrice",
+                        AmountElement("PriceAmount", unitPrice * (1m + igvRate / 100m)),
+                        new XElement(Cbc + "PriceTypeCode",
+                            new XAttribute("listName", "SUNAT:Indicador de Tipo de Precio"),
+                            new XAttribute("listAgencyName", "PE:SUNAT"),
+                            new XAttribute("listURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo16"),
+                            "01"))),
                 discount > 0 ? new XElement(Cac + "AllowanceCharge",
                     C("ChargeIndicator", "false"),
                     C("AllowanceChargeReasonCode", "00"),
@@ -715,16 +796,12 @@ public sealed class SunatCpeProcessor(
                     NumericElement("MultiplierFactorNumeric", quantity * unitPrice == 0 ? 0 : discount / (quantity * unitPrice)),
                     AmountElement("Amount", discount),
                     AmountElement("BaseAmount", quantity * unitPrice)) : null,
-                new XElement(Cac + "PricingReference",
-                    new XElement(Cac + "AlternativeConditionPrice",
-                        AmountElement("PriceAmount", unitPrice * 1.18m),
-                        C("PriceTypeCode", "01"))),
                 new XElement(Cac + "TaxTotal",
                     AmountElement("TaxAmount", igv),
                     new XElement(Cac + "TaxSubtotal",
                         AmountElement("TaxableAmount", taxableBase),
                         AmountElement("TaxAmount", igv),
-                        TaxCategory())),
+                        TaxCategory(igvRate))),
                 new XElement(Cac + "Item",
                     C("Description", description),
                     new XElement(Cac + "SellersItemIdentification", C("ID", code))),
@@ -757,12 +834,16 @@ public sealed class SunatCpeProcessor(
     };
 
     private static string FileStem(Claim claim) =>
-        $"{claim.Company.Ruc}-{claim.Document.DocumentType}-{claim.Document.Series}-{claim.Document.Number}";
+        $"{claim.Company.Ruc}-{claim.Document.DocumentType}-{claim.Document.Series}-{claim.Document.Number.ToString(CultureInfo.InvariantCulture)}";
     private static string SummaryStem(Claim claim, SunatDailySummary summary) =>
         $"{claim.Company.Ruc}-RC-{summary.ReferenceDate:yyyyMMdd}-{summary.SequenceNumber}";
 
     private static byte[] MakeZip(string xmlName, byte[] xml)
     {
+        if (string.IsNullOrWhiteSpace(xmlName) || Path.GetFileName(xmlName) != xmlName ||
+            !xmlName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) || xml.Length == 0)
+            throw new InvalidOperationException("El nombre o contenido XML del ZIP SUNAT no es válido.");
+
         using var stream = new MemoryStream();
         using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, true))
         {
@@ -770,7 +851,32 @@ public sealed class SunatCpeProcessor(
             using var content = entry.Open();
             content.Write(xml);
         }
-        return stream.ToArray();
+
+        var zip = stream.ToArray();
+        using var verificationStream = new MemoryStream(zip, writable: false);
+        using var verificationArchive = new ZipArchive(verificationStream, ZipArchiveMode.Read);
+        if (verificationArchive.Entries.Count != 1 ||
+            !string.Equals(verificationArchive.Entries[0].FullName, xmlName, StringComparison.Ordinal))
+            throw new InvalidDataException("El ZIP SUNAT debe contener exactamente el XML esperado.");
+
+        using var entryStream = verificationArchive.Entries[0].Open();
+        using var verifiedXml = new MemoryStream();
+        entryStream.CopyTo(verifiedXml);
+        var verifiedBytes = verifiedXml.ToArray();
+        if (!xml.AsSpan().SequenceEqual(verifiedBytes))
+            throw new InvalidDataException("El contenido XML del ZIP SUNAT no coincide con el XML firmado.");
+
+        using var reader = XmlReader.Create(new MemoryStream(verifiedBytes),
+            new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+        while (reader.Read()) { }
+        return zip;
+    }
+
+    private static XmlNamespaceManager CreateSignatureNamespaceManager(XmlDocument xml)
+    {
+        var manager = new XmlNamespaceManager(xml.NameTable);
+        manager.AddNamespace("ds", Ds.NamespaceName);
+        return manager;
     }
 
     private static string? Value(XDocument xml, string localName) =>
