@@ -66,6 +66,20 @@ public sealed class SunatBillingController(
         return Accepted(new { message = result.Message });
     }
 
+
+    [HttpGet("documents/{id:int}/xml")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> DownloadXml(int id)
+    {
+        if (!await access.HasAsync(User, InventoryPermissionCodes.ManageMaster)) return Forbid();
+        var companyId = ObtenerEmpresaSegura();
+        if (companyId <= 0) return Unauthorized();
+        var result = await sunatBillingService.DownloadXmlAsync(companyId, id);
+        if (result.Status == ServiceStatus.Ok && result.Payload is SunatXmlDownload download)
+            return File(download.Content, "application/xml; charset=utf-8", download.FileName);
+        return FromServiceResult(result);
+    }
+
     [HttpGet("documents/{id:int}/cdr")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> DownloadCdr(int id)
