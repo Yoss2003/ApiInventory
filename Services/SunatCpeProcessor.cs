@@ -823,7 +823,8 @@ public sealed class SunatCpeProcessor(
     };
 
     private static string FileStem(Claim claim) =>
-        $"{claim.Company.Ruc}-{claim.Document.DocumentType}-{claim.Document.Series}-{claim.Document.Number.ToString(CultureInfo.InvariantCulture)}";
+        SunatInvoiceXmlContract.FormatInvoiceFileName(
+            claim.Company.Ruc, claim.Document.DocumentType, claim.Document.Series, claim.Document.Number);
     private static string SummaryStem(Claim claim, SunatDailySummary summary) =>
         $"{claim.Company.Ruc}-RC-{summary.ReferenceDate:yyyyMMdd}-{summary.SequenceNumber}";
 

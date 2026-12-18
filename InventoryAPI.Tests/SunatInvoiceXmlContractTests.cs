@@ -16,6 +16,15 @@ public sealed class SunatInvoiceXmlContractTests
     }
 
     [Theory]
+    [InlineData("20123456789", "01", "F001", 4, "20123456789-01-F001-00000004")]
+    [InlineData("20123456789", "03", "B001", 27, "20123456789-03-B001-00000027")]
+    public void FormatInvoiceFileName_UsesTheSamePaddedNumberAsTheXml(
+        string issuerRuc, string documentType, string series, int number, string expected)
+    {
+        Assert.Equal(expected, SunatInvoiceXmlContract.FormatInvoiceFileName(issuerRuc, documentType, series, number));
+    }
+
+    [Theory]
     [InlineData("F01", 1)]
     [InlineData("F001", 0)]
     [InlineData("F001", 100000000)]
