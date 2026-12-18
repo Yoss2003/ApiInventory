@@ -94,6 +94,14 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
                 if (x<0 || y<0 || w<=0 || h<=0 || x+w>pw+1 || y+h>ph+1) return false;
                 if (el.TryGetProperty("field",out var field) && (field.ValueKind!=JsonValueKind.String || !Fields.Contains(field.GetString()!))) return false;
                 if (el.TryGetProperty("text",out var text) && text.ValueKind==JsonValueKind.String && text.GetString()!.Length>500) return false;
+                if (el.TryGetProperty("imageUrl", out var imageUrl))
+                {
+                    if (imageUrl.ValueKind != JsonValueKind.String || imageUrl.GetString()!.Length > 2048) return false;
+                    var value = imageUrl.GetString()!;
+                    var safeRelative = value.StartsWith("/", StringComparison.Ordinal) && !value.StartsWith("//", StringComparison.Ordinal);
+                    var safeHttps = Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps;
+                    if (!safeRelative && !safeHttps) return false;
+                }
             }
             error=string.Empty; return true;
         } catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return false; }
