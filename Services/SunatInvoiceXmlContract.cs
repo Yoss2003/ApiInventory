@@ -95,8 +95,9 @@ public static class SunatInvoiceXmlContract
         var taxTotal = RequireElement(root, Cac + "TaxTotal");
         var taxAmount = ReadAmount(taxTotal, "TaxAmount");
         var taxSubtotals = taxTotal.Elements(Cac + "TaxSubtotal").ToArray();
-        if (taxSubtotals.Length == 0 ||
+        if (taxSubtotals.Length != 1 ||
             taxSubtotals.Sum(subtotal => ReadAmount(subtotal, "TaxAmount")) != taxAmount ||
+            taxSubtotals.Sum(subtotal => ReadAmount(subtotal, "TaxableAmount")) != exclusiveTotal ||
             inclusiveTotal != exclusiveTotal + taxAmount)
             throw new InvalidOperationException("El IGV desglosado no coincide con el total de la factura.");
 
@@ -109,12 +110,25 @@ public static class SunatInvoiceXmlContract
             if (categoryId.Value != "S")
                 throw new InvalidOperationException("El código de categoría tributaria IGV debe ser S.");
 
+            var percent = decimal.Parse(RequireElement(taxCategory, Cbc + "Percent").Value,
+                NumberStyles.Number, CultureInfo.InvariantCulture);
+            if (percent != 18m)
+                throw new InvalidOperationException("La factura estándar OmniStock solo admite IGV gravado a la tasa vigente del 18 %.");
+
             var exemption = RequireElement(taxCategory, Cbc + "TaxExemptionReasonCode");
             RequireAttribute(exemption, "listAgencyName", "PE:SUNAT");
             RequireAttribute(exemption, "listName", "SUNAT:Codigo de Tipo de Afectación del IGV");
             RequireAttribute(exemption, "listURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo07");
+            if (exemption.Value != "10")
+                throw new InvalidOperationException("La factura estándar gravada debe utilizar el código de afectación IGV 10.");
 
-            var taxSchemeId = taxCategory.Element(Cac + "TaxScheme")?.Element(Cbc + "ID")
+            var taxScheme = taxCategory.Element(Cac + "TaxScheme")
+                ?? throw new InvalidOperationException("Falta TaxScheme en la categoría IGV.");
+            if (taxScheme.Element(Cbc + "Name")?.Value != "IGV" ||
+                taxScheme.Element(Cbc + "TaxTypeCode")?.Value != "VAT")
+                throw new InvalidOperationException("La categoría tributaria debe identificar el tributo IGV (VAT).");
+
+            var taxSchemeId = taxScheme.Element(Cbc + "ID")
                 ?? throw new InvalidOperationException("Falta el identificador del esquema IGV.");
             RequireAttribute(taxSchemeId, "schemeID", "UN/ECE 5153");
             RequireAttribute(taxSchemeId, "schemeName", "Tax Scheme Identifier");
@@ -126,14 +140,34 @@ public static class SunatInvoiceXmlContract
         foreach (var line in lines)
         {
             var quantity = RequireElement(line, Cbc + "InvoicedQuantity");
+            if (!decimal.TryParse(quantity.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var quantityValue) ||
+                quantityValue <= 0m)
+                throw new InvalidOperationException("InvoicedQuantity debe ser una cantidad numérica mayor que cero.");
             RequireAttribute(quantity, "unitCodeListID", "UN/ECE rec 20");
             RequireAttribute(quantity, "unitCodeListAgencyName", "United Nations Economic Commission for Europe");
+
+            var lineTaxTotal = RequireElement(line, Cac + "TaxTotal");
+            var lineTaxSubtotals = lineTaxTotal.Elements(Cac + "TaxSubtotal").ToArray();
+            if (lineTaxSubtotals.Length != 1)
+                throw new InvalidOperationException("Cada línea gravada debe contener un único TaxSubtotal IGV.");
+            var lineBase = ReadAmount(line, "LineExtensionAmount");
+            var lineTaxAmount = ReadAmount(lineTaxTotal, "TaxAmount");
+            if (ReadAmount(lineTaxSubtotals[0], "TaxableAmount") != lineBase ||
+                ReadAmount(lineTaxSubtotals[0], "TaxAmount") != lineTaxAmount ||
+                lineTaxAmount != decimal.Round(lineBase * 0.18m, 2, MidpointRounding.AwayFromZero))
+                throw new InvalidOperationException("La base y el IGV de cada línea deben coincidir y calcularse al 18 %.");
             var priceTypeCode = line.Element(Cac + "PricingReference")?
                 .Element(Cac + "AlternativeConditionPrice")?.Element(Cbc + "PriceTypeCode")
                 ?? throw new InvalidOperationException("Falta PriceTypeCode en la referencia de precio.");
             RequireAttribute(priceTypeCode, "listName", "SUNAT:Indicador de Tipo de Precio");
             RequireAttribute(priceTypeCode, "listAgencyName", "PE:SUNAT");
             RequireAttribute(priceTypeCode, "listURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo16");
+            if (priceTypeCode.Value != "01")
+                throw new InvalidOperationException("La factura estándar debe identificar el precio unitario oneroso con código 01.");
+
+            var description = line.Element(Cac + "Item")?.Element(Cbc + "Description")?.Value;
+            if (string.IsNullOrWhiteSpace(description))
+                throw new InvalidOperationException("Cada línea de factura requiere una descripción de artículo no vacía.");
         }
 
         // UBL 2.1 requires at least one foreign-namespace child inside ExtensionContent.
