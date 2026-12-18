@@ -26,8 +26,8 @@ public static class SunatSoapEnvelopeBuilder
 
         if (parameters.Count == 0 || parameters.Any(parameter =>
             string.IsNullOrWhiteSpace(parameter.Key) ||
-            parameter.Key.Contains(':', StringComparison.Ordinal) ||
-            parameter.Key.Contains(' ', StringComparison.Ordinal)))
+            parameter.Key.Contains(':') ||
+            parameter.Key.Contains(' ')))
             throw new ArgumentException("Los parámetros SOAP de SUNAT no son válidos.", nameof(parameters));
 
         return new XDocument(new XElement(Soap + "Envelope",
