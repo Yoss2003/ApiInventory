@@ -100,6 +100,19 @@ public sealed class SunatInvoiceXmlContractTests
         Assert.Contains("InstructionID", exception.Message);
     }
 
+    [Theory]
+    [InlineData("soap-env:Client.0306", "cvc-wildcard 2: unrecognized element {urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-2}SummaryDocuments", true)]
+    [InlineData("soap-env:Client.0306", "unrecognized element SummaryDocuments-2", false)]
+    [InlineData("soap-env:Client.0306", "unrecognized element SummaryDocuments-1", false)]
+    [InlineData("soap-env:Client.1008", "unrecognized element SummaryDocuments-2", false)]
+    public void IsLegacySummaryNamespaceRejection_RequiresExplicitMatchingSunatFault(
+        string code, string message, bool expected)
+    {
+        const string legacyXml = "<SummaryDocuments xmlns=\"urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-2\" />";
+        Assert.Equal(expected,
+            SunatCpeProcessor.IsLegacySummaryNamespaceRejection(legacyXml, code, message));
+    }
+
     [Fact]
     public void SignedDocumentContract_RejectsUnknownUblRoot()
     {

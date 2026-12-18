@@ -62,6 +62,17 @@ public sealed class SunatCpeProcessor(
     private sealed record Claim(SunatElectronicDocument Document, CompanySunatSettings Settings, Company Company, Credentials Credentials);
     private sealed record CdrResult(string Code, string Message, string? ZipBase64);
 
+    private const string LegacySummaryNamespace = "urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-2";
+
+    public static bool IsLegacySummaryNamespaceRejection(string xml, string faultCode, string faultMessage) =>
+        !string.IsNullOrWhiteSpace(xml) &&
+        !string.IsNullOrWhiteSpace(faultCode) &&
+        !string.IsNullOrWhiteSpace(faultMessage) &&
+        faultCode.Contains("Client.0306", StringComparison.OrdinalIgnoreCase) &&
+        faultMessage.Contains("unrecognized element", StringComparison.OrdinalIgnoreCase) &&
+        faultMessage.Contains("{" + LegacySummaryNamespace + "}", StringComparison.OrdinalIgnoreCase) &&
+        xml.Contains(LegacySummaryNamespace, StringComparison.Ordinal);
+
     public async Task<(bool Success, string Message)> RecoverReceiptForResubmissionAsync(
         int companyId, int documentId, CancellationToken ct)
     {
@@ -349,12 +360,40 @@ public sealed class SunatCpeProcessor(
 
             var fileName = SummaryStem(claim, summary);
             var zip = MakeZip(fileName + ".xml", Encoding.UTF8.GetBytes(xml));
-            var response = await CallSunatAsync(claim.Settings, claim.Company.Ruc, credentials, "sendSummary",
-                new Dictionary<string, string>
+            XDocument response;
+            try
+            {
+                response = await CallSunatAsync(claim.Settings, claim.Company.Ruc, credentials, "sendSummary",
+                    new Dictionary<string, string>
+                    {
+                        ["fileName"] = fileName + ".ZIP",
+                        ["contentFile"] = Convert.ToBase64String(zip)
+                    }, ct);
+            }
+            catch (SunatSoapFaultException ex)
+            {
+                if (IsLegacySummaryNamespaceRejection(xml, ex.Code, ex.Message))
                 {
-                    ["fileName"] = fileName + ".ZIP",
-                    ["contentFile"] = Convert.ToBase64String(zip)
-                }, ct);
+                    // SUNAT explicitly rejected this exact legacy root element. No ticket
+                    // was issued, so discard only this known-invalid signed payload and
+                    // retry the same receipt with a newly generated UBL SummaryDocuments-1.
+                    summary.SignedXmlBase64 = null;
+                    var next = DateTime.UtcNow.AddSeconds(
+                        Math.Min(300, Math.Pow(2, Math.Min(claim.Document.AttemptCount, 8)) * 5));
+                    var exhausted = claim.Document.AttemptCount >= 12;
+                    summary.Status = exhausted ? SunatCpeStatuses.ReviewRequired : SunatCpeStatuses.Retry;
+                    summary.LastError = Limit(ex.Message, 2000);
+                    summary.NextAttemptAtUtc = exhausted ? null : next;
+                    claim.Document.Status = exhausted ? SunatCpeStatuses.ReviewRequired : SunatCpeStatuses.Retry;
+                    claim.Document.LastError = Limit(ex.Message, 2000);
+                    claim.Document.NextAttemptAtUtc = exhausted ? null : next;
+                    await db.SaveChangesAsync(ct);
+                    return;
+                }
+
+                await ApplyReceiptSoapFaultAsync(summary.Id, claim.Document.Id, ex.Code, ex.Message, ct);
+                return;
+            }
             summary.Ticket = Value(response, "ticket");
             if (string.IsNullOrWhiteSpace(summary.Ticket))
                 throw new InvalidOperationException(Value(response, "faultstring") ?? "SUNAT no devolvió el ticket del resumen diario.");
@@ -694,6 +733,23 @@ public sealed class SunatCpeProcessor(
         document.SubmittedAtUtc ??= DateTime.UtcNow;
         document.NextAttemptAtUtc = null;
         document.LastError = null;
+        await db.SaveChangesAsync(ct);
+    }
+
+    private async Task ApplyReceiptSoapFaultAsync(
+        int summaryId, int documentId, string code, string message, CancellationToken ct)
+    {
+        var summary = await db.SunatDailySummaries.FirstAsync(x => x.Id == summaryId, ct);
+        var document = await db.SunatElectronicDocuments.FirstAsync(x => x.Id == documentId, ct);
+        summary.Status = SunatCpeStatuses.Rejected;
+        summary.ResponseMessage = message;
+        summary.LastError = null;
+        summary.NextAttemptAtUtc = null;
+        document.Status = SunatCpeStatuses.Rejected;
+        document.ResponseCode = code;
+        document.ResponseMessage = message;
+        document.LastError = null;
+        document.NextAttemptAtUtc = null;
         await db.SaveChangesAsync(ct);
     }
 
