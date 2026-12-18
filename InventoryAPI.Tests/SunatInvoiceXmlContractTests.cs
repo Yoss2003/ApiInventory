@@ -106,7 +106,7 @@ public sealed class SunatInvoiceXmlContractTests
                     new XElement(Sac + "PaidAmount", new XAttribute("currencyID", "PEN"), "100.00"),
                     new XElement(Sac + "InstructionID", "01")),
                 new XElement(Cac + "TaxTotal",
-                    new XElement(Cbc + "TaxAmount", new XAttribute("currencyID", "PEN"), "18.00"))))));
+                    new XElement(Cbc + "TaxAmount", new XAttribute("currencyID", "PEN"), "18.00")))));
 
     private static readonly XNamespace Inv = "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2";
     private static readonly XNamespace Cbc = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2";
