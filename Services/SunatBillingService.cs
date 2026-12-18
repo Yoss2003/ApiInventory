@@ -24,11 +24,13 @@ public sealed class SunatBillingService(AppDbContext db, IPaymentCredentialProte
         var issuerRuc = await db.Companies.AsNoTracking().Where(x => x.Id == companyId)
             .Select(x => x.Ruc).FirstOrDefaultAsync() ?? string.Empty;
         return ServiceResult.Ok(settings is null
-            ? new SunatConfigurationResponse(issuerRuc, "Beta", "F001", "B001", 1, 1, "", "", "", "", "", 18m, false, false)
+            ? new SunatConfigurationResponse(issuerRuc, "Beta", "F001", "B001", 1, 1, "", "", "", "", "", 18m, false, false, false)
             : new SunatConfigurationResponse(issuerRuc, settings.Environment, settings.InvoiceSeries, settings.ReceiptSeries,
                 settings.NextInvoiceNumber, settings.NextReceiptNumber, settings.FiscalAddress, settings.Ubigeo,
                 settings.Department, settings.Province, settings.District, settings.IgvRate,
-                protector.IsProtected(settings.ProtectedCredentials), settings.IsEnabled));
+                protector.IsProtected(settings.ProtectedCredentials),
+                IsConfigurationComplete(settings, issuerRuc, protector.IsProtected(settings.ProtectedCredentials)),
+                settings.IsEnabled));
     }
 
     public async Task<ServiceResult> SaveConfigurationAsync(int companyId, SaveSunatConfigurationRequest request)
@@ -122,8 +124,19 @@ public sealed class SunatBillingService(AppDbContext db, IPaymentCredentialProte
                     .SetProperty(x => x.NextAttemptAtUtc, (DateTime?)null));
         return ServiceResult.Ok(new SunatConfigurationResponse(company.Ruc, settings.Environment, settings.InvoiceSeries,
             settings.ReceiptSeries, settings.NextInvoiceNumber, settings.NextReceiptNumber, settings.FiscalAddress,
-            settings.Ubigeo, settings.Department, settings.Province, settings.District, settings.IgvRate, true, settings.IsEnabled));
+            settings.Ubigeo, settings.Department, settings.Province, settings.District, settings.IgvRate, true, true, settings.IsEnabled));
     }
+
+    private static bool IsConfigurationComplete(CompanySunatSettings settings, string issuerRuc, bool hasCredentials) =>
+        hasCredentials &&
+        issuerRuc.Length == 11 && issuerRuc.All(char.IsDigit) &&
+        !string.IsNullOrWhiteSpace(settings.FiscalAddress) &&
+        System.Text.RegularExpressions.Regex.IsMatch(settings.Ubigeo, "^[0-9]{6}$") &&
+        !string.IsNullOrWhiteSpace(settings.Department) &&
+        !string.IsNullOrWhiteSpace(settings.Province) &&
+        !string.IsNullOrWhiteSpace(settings.District) &&
+        System.Text.RegularExpressions.Regex.IsMatch(settings.InvoiceSeries, "^(F|B)[0-9]{3}$") &&
+        System.Text.RegularExpressions.Regex.IsMatch(settings.ReceiptSeries, "^(F|B)[0-9]{3}$");
 
     public async Task<ServiceResult> GetDocumentsAsync(
         int companyId,
