@@ -173,27 +173,18 @@ public sealed class SunatCpeProcessor(
               AND "NextAttemptAtUtc" <= {now}
             """, ct);
 
+        // Reconcile summaries whenever their linked receipt has been quarantined.
+        // A ticket or submission marker is retained as evidence; it is never resent here.
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE "SunatDailySummaries" AS summary
             SET "Status" = 'ReviewRequired',
-                "LastError" = 'El proceso del resumen SUNAT perdió su lease. Verifica el ticket/estado antes de reenviar.',
+                "LastError" = CASE
+                    WHEN summary."Ticket" IS NOT NULL OR summary."SubmittedAtUtc" IS NOT NULL
+                    THEN 'El comprobante asociado requiere conciliación. Conserva el ticket y consulta su estado antes de cualquier reenvío.'
+                    ELSE 'El comprobante asociado requiere revisión y el resumen no tiene ticket ni constancia de envío.'
+                END,
                 "NextAttemptAtUtc" = NULL
             WHERE summary."Status" = 'Processing'
-              AND summary."NextAttemptAtUtc" IS NOT NULL
-              AND summary."NextAttemptAtUtc" <= {now}
-              AND summary."Ticket" IS NOT NULL
-            """, ct);
-
-        // Also reconcile orphaned summaries left in Processing when local XML
-        // validation failed before a ticket was obtained.
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            UPDATE "SunatDailySummaries" AS summary
-            SET "Status" = 'ReviewRequired',
-                "LastError" = 'El comprobante asociado requiere revisión y el resumen no tiene ticket ni constancia de envío.',
-                "NextAttemptAtUtc" = NULL
-            WHERE summary."Status" = 'Processing'
-              AND summary."Ticket" IS NULL
-              AND summary."SubmittedAtUtc" IS NULL
               AND EXISTS (
                   SELECT 1
                   FROM "SunatDailySummaryDocuments" AS link
