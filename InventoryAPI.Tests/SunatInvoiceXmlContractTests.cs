@@ -114,6 +114,28 @@ public sealed class SunatInvoiceXmlContractTests
     }
 
     [Fact]
+    public void SignedDocumentContract_RejectsOasisSummaryNamespace()
+    {
+        XNamespace wrongSummary = "urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-1";
+        var document = new XDocument(new XElement(wrongSummary + "SummaryDocuments"));
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => SunatSignedDocumentContract.Validate(document));
+
+        Assert.Contains("raíz UBL", exception.Message);
+    }
+
+    [Fact]
+    public void IsLegacySummaryNamespaceRejection_RecognizesTheIncorrectOasisSummaryDocuments1Namespace()
+    {
+        const string wrongXml = "<SummaryDocuments xmlns=\"urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-1\" />";
+        const string fault = "unrecognized element {urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-1}SummaryDocuments";
+
+        Assert.True(SunatCpeProcessor.IsLegacySummaryNamespaceRejection(
+            wrongXml, "soap-env:Client.0306", fault));
+    }
+
+    [Fact]
     public void SignedDocumentContract_RejectsUnknownUblRoot()
     {
         var document = new XDocument(new XElement("CreditNote"));
@@ -124,7 +146,7 @@ public sealed class SunatInvoiceXmlContractTests
         Assert.Contains("raíz UBL", exception.Message);
     }
 
-    private static readonly XNamespace Summary = "urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-1";
+    private static readonly XNamespace Summary = "urn:sunat:names:specification:ubl:peru:schema:xsd:SummaryDocuments-1";
     private static XDocument CreateValidSummary() =>
         new(new XElement(Summary + "SummaryDocuments",
             new XElement(Cbc + "UBLVersionID", "2.0"),
