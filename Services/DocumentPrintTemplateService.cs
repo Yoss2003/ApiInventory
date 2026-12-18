@@ -70,11 +70,48 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
                 $"{document.Series}-{document.Number:D8}", ReadString(root,"issueDate"), ReadString(root,"currency"),
                 ReadString(issuer,"businessName"), ruc, address, ReadString(buyer,"name"), buyerDoc,
                 ReadDecimal(root,"taxableBase"), ReadDecimal(root,"igvAmount"), ReadDecimal(root,"total"),
-                string.Empty, items, templateJson, templateVersion);
+                AmountInWords(ReadDecimal(root,"total"), ReadString(root,"currency")), items, templateJson, templateVersion);
             return ServiceResult.Ok(data);
         }
         catch (JsonException) { return ServiceResult.Conflict("La instantánea del comprobante no se puede interpretar; requiere revisión técnica."); }
         catch (KeyNotFoundException) { return ServiceResult.Conflict("La instantánea no contiene los datos mínimos para representar el comprobante."); }
+    }
+
+
+    private static string AmountInWords(decimal amount, string currency)
+    {
+        var rounded = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
+        var whole = (long)decimal.Truncate(Math.Abs(rounded));
+        var cents = (int)((Math.Abs(rounded) - whole) * 100m);
+        var currencyName = currency switch { "PEN" => "SOLES", "USD" => "DÓLARES", "EUR" => "EUROS", _ => currency };
+        var sign = rounded < 0 ? "MENOS " : string.Empty;
+        return $"{sign}{NumberToSpanishWords(whole)} CON {cents:00}/100 {currencyName}";
+    }
+
+    private static string NumberToSpanishWords(long number)
+    {
+        string[] units = { "CERO","UNO","DOS","TRES","CUATRO","CINCO","SEIS","SIETE","OCHO","NUEVE","DIEZ","ONCE","DOCE","TRECE","CATORCE","QUINCE","DIECISÉIS","DIECISIETE","DIECIOCHO","DIECINUEVE","VEINTE","VEINTIUNO","VEINTIDÓS","VEINTITRÉS","VEINTICUATRO","VEINTICINCO","VEINTISÉIS","VEINTISIETE","VEINTIOCHO","VEINTINUEVE" };
+        string[] tens = { "", "", "", "TREINTA","CUARENTA","CINCUENTA","SESENTA","SETENTA","OCHENTA","NOVENTA" };
+        string[] hundreds = { "", "CIENTO", "DOSCIENTOS", "TRESCIENTOS", "CUATROCIENTOS", "QUINIENTOS", "SEISCIENTOS", "SETECIENTOS", "OCHOCIENTOS", "NOVECIENTOS" };
+        if (number < 0) return "MENOS " + NumberToSpanishWords(Math.Abs(number));
+        if (number < 30) return units[number];
+        if (number < 100) return tens[number / 10] + (number % 10 == 0 ? "" : " Y " + units[number % 10]);
+        if (number == 100) return "CIEN";
+        if (number < 1000) return hundreds[number / 100] + (number % 100 == 0 ? "" : " " + NumberToSpanishWords(number % 100));
+        if (number < 1_000_000)
+        {
+            var thousands = number / 1000;
+            return (thousands == 1 ? "MIL" : NumberToSpanishWords(thousands) + " MIL") +
+                (number % 1000 == 0 ? "" : " " + NumberToSpanishWords(number % 1000));
+        }
+        if (number < 1_000_000_000)
+        {
+            var millions = number / 1_000_000;
+            return (millions == 1 ? "UN MILLÓN" : NumberToSpanishWords(millions) + " MILLONES") +
+                (number % 1_000_000 == 0 ? "" : " " + NumberToSpanishWords(number % 1_000_000));
+        }
+        return NumberToSpanishWords(number / 1_000_000_000) + " MIL MILLONES" +
+            (number % 1_000_000_000 == 0 ? "" : " " + NumberToSpanishWords(number % 1_000_000_000));
     }
 
     private static bool Supported(string type) => type is "01" or "03";
