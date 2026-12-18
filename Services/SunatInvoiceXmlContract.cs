@@ -114,7 +114,16 @@ public static class SunatInvoiceXmlContract
             RequireAttribute(priceTypeCode, "listURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo16");
         }
 
-        var schemaErrors = Validator.Validate(document)
+        // UBL 2.1 requires at least one foreign-namespace child inside ExtensionContent.
+        // Before signing, the real invoice intentionally keeps this container empty; validate a
+        // schema-only copy with a neutral placeholder so validation never mutates the signed payload.
+        var schemaDocument = new XDocument(document);
+        XNamespace ext = "urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2";
+        var extensionContents = schemaDocument.Descendants(ext + "ExtensionContent").ToArray();
+        foreach (var extensionContent in extensionContents.Where(element => !element.Elements().Any()))
+            extensionContent.Add(new XElement(XNamespace.Get("urn:omnistock:ubl-validation") + "Placeholder"));
+
+        var schemaErrors = Validator.Validate(schemaDocument)
             .Where(error => error.Severity == XmlSeverityType.Error)
             .Select(error => error.Message)
             .Take(8)
