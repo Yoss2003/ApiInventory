@@ -137,8 +137,15 @@ public static class SunatInvoiceXmlContract
                 throw new InvalidOperationException("El código del tributo IGV debe ser 1000.");
         }
 
+        var expectedLineNumber = 1;
+        decimal lineTaxSum = 0m;
         foreach (var line in lines)
         {
+            var lineId = RequireElement(line, Cbc + "ID").Value;
+            if (lineId != expectedLineNumber.ToString(CultureInfo.InvariantCulture))
+                throw new InvalidOperationException("Los identificadores InvoiceLine deben ser consecutivos desde 1.");
+            expectedLineNumber++;
+
             var quantity = RequireElement(line, Cbc + "InvoicedQuantity");
             if (!decimal.TryParse(quantity.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var quantityValue) ||
                 quantityValue <= 0m)
@@ -152,6 +159,7 @@ public static class SunatInvoiceXmlContract
                 throw new InvalidOperationException("Cada línea gravada debe contener un único TaxSubtotal IGV.");
             var lineBase = ReadAmount(line, "LineExtensionAmount");
             var lineTaxAmount = ReadAmount(lineTaxTotal, "TaxAmount");
+            lineTaxSum += lineTaxAmount;
             if (ReadAmount(lineTaxSubtotals[0], "TaxableAmount") != lineBase ||
                 ReadAmount(lineTaxSubtotals[0], "TaxAmount") != lineTaxAmount ||
                 lineTaxAmount != decimal.Round(lineBase * 0.18m, 2, MidpointRounding.AwayFromZero))
@@ -168,7 +176,18 @@ public static class SunatInvoiceXmlContract
             var description = line.Element(Cac + "Item")?.Element(Cbc + "Description")?.Value;
             if (string.IsNullOrWhiteSpace(description))
                 throw new InvalidOperationException("Cada línea de factura requiere una descripción de artículo no vacía.");
+
+            var price = ReadAmount(RequireElement(line, Cac + "Price"), "PriceAmount");
+            var alternativePrice = line.Element(Cac + "PricingReference")?
+                .Element(Cac + "AlternativeConditionPrice");
+            if (alternativePrice is null ||
+                ReadAmount(alternativePrice, "PriceAmount") !=
+                decimal.Round(price * 1.18m, 2, MidpointRounding.AwayFromZero))
+                throw new InvalidOperationException("El precio unitario con IGV debe corresponder al precio base y la tasa del 18 %.");
         }
+
+        if (lineTaxSum != taxAmount)
+            throw new InvalidOperationException("La suma del IGV de las líneas no coincide con el TaxTotal global.");
 
         // UBL 2.1 requires at least one foreign-namespace child inside ExtensionContent.
         // Before signing, the real invoice intentionally keeps this container empty; validate a
