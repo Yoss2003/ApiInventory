@@ -145,10 +145,20 @@ catch (Exception ex)
     app.Logger.LogError(ex, "Error crítico al inicializar Firebase.");
 }
 
+var swaggerEnabled = app.Environment.IsDevelopment() ||
+    app.Configuration.GetValue<bool>("Swagger:Enabled");
+var swaggerUsername = app.Configuration["Swagger:Username"];
+var swaggerPassword = app.Configuration["Swagger:Password"];
+
+if (swaggerEnabled && !app.Environment.IsDevelopment() &&
+    (string.IsNullOrWhiteSpace(swaggerUsername) || string.IsNullOrWhiteSpace(swaggerPassword)))
+{
+    throw new InvalidOperationException(
+        "Swagger está habilitado en producción, pero faltan Swagger:Username y Swagger:Password.");
+}
+
 if (app.Environment.IsDevelopment())
 {
-    app.UseSwagger();
-    app.UseSwaggerUI();
     app.UseDeveloperExceptionPage();
 }
 else
@@ -156,6 +166,69 @@ else
     app.UseExceptionHandler();
     app.UseHsts();
     app.UseHttpsRedirection();
+}
+
+// Swagger is opt-in in production and protected with HTTP Basic authentication.
+// The credentials must be supplied through Render environment variables.
+if (swaggerEnabled && !app.Environment.IsDevelopment())
+{
+    app.Use(async (context, next) =>
+    {
+        if (!context.Request.Path.StartsWithSegments("/swagger"))
+        {
+            await next();
+            return;
+        }
+
+        var authorization = context.Request.Headers.Authorization.ToString();
+        var isValid = false;
+
+        if (System.Net.Http.Headers.AuthenticationHeaderValue.TryParse(
+                authorization, out var header) &&
+            string.Equals(header.Scheme, "Basic", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(header.Parameter))
+        {
+            try
+            {
+                var credentials = System.Text.Encoding.UTF8.GetString(
+                    Convert.FromBase64String(header.Parameter));
+                var separator = credentials.IndexOf(':');
+                if (separator >= 0)
+                {
+                    var suppliedUsername = credentials[..separator];
+                    var suppliedPassword = credentials[(separator + 1)..];
+                    var usernameMatches = System.Security.Cryptography.CryptographicOperations
+                        .FixedTimeEquals(
+                            System.Text.Encoding.UTF8.GetBytes(suppliedUsername),
+                            System.Text.Encoding.UTF8.GetBytes(swaggerUsername!));
+                    var passwordMatches = System.Security.Cryptography.CryptographicOperations
+                        .FixedTimeEquals(
+                            System.Text.Encoding.UTF8.GetBytes(suppliedPassword),
+                            System.Text.Encoding.UTF8.GetBytes(swaggerPassword!));
+                    isValid = usernameMatches & passwordMatches;
+                }
+            }
+            catch (FormatException)
+            {
+                // Invalid Base64 credentials are treated as unauthorized.
+            }
+        }
+
+        if (!isValid)
+        {
+            context.Response.Headers.WWWAuthenticate = "Basic realm=\\"OmniStock API Swagger\\", charset=\\"UTF-8\\"";
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        await next();
+    });
+}
+
+if (swaggerEnabled)
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
 }
 
 app.UseStaticFiles();
