@@ -48,7 +48,9 @@ public sealed class SunatBillingService(AppDbContext db, IPaymentCredentialProte
             return ServiceResult.Conflict("Resuelve los comprobantes pendientes antes de cambiar el ambiente SUNAT.");
 
         var hasExistingCredentials = settings is not null && protector.IsProtected(settings.ProtectedCredentials);
-        if (hasExistingCredentials)
+        var isConfigurationComplete = settings is not null &&
+            IsConfigurationComplete(settings, company.Ruc, hasExistingCredentials);
+        if (isConfigurationComplete)
         {
             var fiscalDataChanged =
                 !string.Equals(settings!.InvoiceSeries, request.InvoiceSeries.Trim(), StringComparison.OrdinalIgnoreCase) ||
@@ -68,7 +70,7 @@ public sealed class SunatBillingService(AppDbContext db, IPaymentCredentialProte
             !string.IsNullOrWhiteSpace(request.CertificatePfxBase64) || !string.IsNullOrWhiteSpace(request.CertificatePassword);
         var hasAllNewCredentials = !string.IsNullOrWhiteSpace(request.SolUser) && !string.IsNullOrWhiteSpace(request.SolPassword) &&
             !string.IsNullOrWhiteSpace(request.CertificatePfxBase64) && !string.IsNullOrWhiteSpace(request.CertificatePassword);
-        if (hasExistingCredentials && hasAnyNewCredential)
+        if (isConfigurationComplete && hasAnyNewCredential)
             return ServiceResult.Conflict("Las credenciales SUNAT ya están protegidas y no pueden reemplazarse desde una configuración completada.");
         if (hasAnyNewCredential && !hasAllNewCredentials)
             return ServiceResult.BadRequest("Para cambiar credenciales, completa usuario SOL, clave SOL, certificado PFX y clave del certificado.");
