@@ -63,4 +63,5 @@ public sealed record SunatConfigurationResponse(
     string District,
     decimal IgvRate,
     bool HasCredentials,
+    bool IsConfigurationComplete,
     bool IsEnabled);
