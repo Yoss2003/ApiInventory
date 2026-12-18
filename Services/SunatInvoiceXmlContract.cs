@@ -64,8 +64,10 @@ public static class SunatInvoiceXmlContract
             throw new InvalidOperationException("InvoiceTypeCode no debe contener listID para el código de operación.");
 
         RequireValue(root, Cbc + "DocumentCurrencyCode", "PEN");
-        ValidatePartyTaxScheme(root, Cac + "AccountingSupplierParty", true);
+        // Validate the legal registration name before the annex address so the
+        // contract reports the most actionable missing issuer field first.
         ValidateIssuerPartyLegalEntity(root);
+        ValidatePartyTaxScheme(root, Cac + "AccountingSupplierParty", true);
         ValidateIssuerPartyIdentification(root);
         ValidatePartyTaxScheme(root, Cac + "AccountingCustomerParty", false);
 
@@ -191,6 +193,14 @@ public static class SunatInvoiceXmlContract
 
         if (issuer && taxScheme.Element(Cac + "RegistrationAddress")?.Element(Cbc + "AddressTypeCode")?.Value != "0000")
             throw new InvalidOperationException("El emisor debe identificar su domicilio fiscal con AddressTypeCode 0000.");
+
+        if (issuer)
+        {
+            var annexCode = party.Element(Cac + "PartyLegalEntity")?
+                .Element(Cac + "RegistrationAddress")?.Element(Cbc + "AddressTypeCode")?.Value;
+            if (annexCode != "0000")
+                throw new InvalidOperationException("Falta el código de local anexo del emisor en PartyLegalEntity/RegistrationAddress/AddressTypeCode (0000).");
+        }
     }
 
     private static XElement RequireElement(XElement parent, XName name) =>
