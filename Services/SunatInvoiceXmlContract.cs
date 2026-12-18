@@ -1,0 +1,144 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using System.Xml.Schema;
+using UblSharp.Validation;
+
+namespace InventoryAPI.Services;
+
+/// <summary>Validates SUNAT-specific invoice rules and the normative OASIS UBL 2.1 XSD.</summary>
+public static class SunatInvoiceXmlContract
+{
+    private static readonly XNamespace Invoice = "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2";
+    private static readonly XNamespace Cbc = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2";
+    private static readonly XNamespace Cac = "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2";
+    private static readonly UblDocumentValidator Validator = new();
+
+    public static string FormatDocumentNumber(string? series, int number)
+    {
+        var normalizedSeries = series?.Trim().ToUpperInvariant();
+        if (normalizedSeries is null || !Regex.IsMatch(normalizedSeries, "^[A-Z][0-9]{3}$", RegexOptions.CultureInvariant))
+            throw new InvalidOperationException("La serie de factura SUNAT debe tener el formato F###.");
+        if (number is < 1 or > 99_999_999)
+            throw new InvalidOperationException("El correlativo de factura SUNAT debe estar entre 1 y 99,999,999.");
+
+        return $"{normalizedSeries}-{number.ToString("D8", CultureInfo.InvariantCulture)}";
+    }
+
+    public static void Validate(XDocument document)
+    {
+        var root = document.Root;
+        if (root?.Name != Invoice + "Invoice")
+            throw new InvalidOperationException("El documento SUNAT debe tener una raíz UBL Invoice 2.1.");
+
+        RequireValue(root, Cbc + "UBLVersionID", "2.1");
+        RequireValue(root, Cbc + "CustomizationID", "2.0");
+        var profile = RequireElement(root, Cbc + "ProfileID");
+        RequireValue(root, Cbc + "ProfileID", "0101");
+        RequireAttribute(profile, "schemeName", "SUNAT:Identificador de Tipo de Operación");
+        RequireAttribute(profile, "schemeAgencyName", "PE:SUNAT");
+        RequireAttribute(profile, "schemeURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo17");
+
+        var id = RequireElement(root, Cbc + "ID").Value;
+        if (!Regex.IsMatch(id, "^[A-Z][0-9]{3}-[0-9]{8}$", RegexOptions.CultureInvariant))
+            throw new InvalidOperationException("El identificador de factura debe usar serie y correlativo de ocho dígitos.");
+
+        var invoiceType = RequireElement(root, Cbc + "InvoiceTypeCode");
+        if (invoiceType.Value != "01")
+            throw new InvalidOperationException("El tipo de comprobante de una factura debe ser 01.");
+        RequireAttribute(invoiceType, "listAgencyName", "PE:SUNAT");
+        RequireAttribute(invoiceType, "listName", "SUNAT:Identificador de Tipo de Documento");
+        RequireAttribute(invoiceType, "listURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo01");
+        if (invoiceType.Attribute("listID") is not null)
+            throw new InvalidOperationException("InvoiceTypeCode no debe contener listID para el código de operación.");
+
+        RequireValue(root, Cbc + "DocumentCurrencyCode", "PEN");
+        ValidatePartyTaxScheme(root, Cac + "AccountingSupplierParty", true);
+        ValidatePartyTaxScheme(root, Cac + "AccountingCustomerParty", false);
+
+        var lineCount = int.Parse(RequireElement(root, Cbc + "LineCountNumeric").Value, CultureInfo.InvariantCulture);
+        var lines = root.Elements(Cac + "InvoiceLine").ToArray();
+        if (lineCount <= 0 || lineCount != lines.Length)
+            throw new InvalidOperationException("LineCountNumeric debe coincidir con la cantidad de InvoiceLine.");
+
+        var monetaryTotal = RequireElement(root, Cac + "LegalMonetaryTotal");
+        var lineTotal = ReadAmount(monetaryTotal, "LineExtensionAmount");
+        var exclusiveTotal = ReadAmount(monetaryTotal, "TaxExclusiveAmount");
+        var inclusiveTotal = ReadAmount(monetaryTotal, "TaxInclusiveAmount");
+        var payableTotal = ReadAmount(monetaryTotal, "PayableAmount");
+        var lineSum = lines.Sum(line => ReadAmount(line, "LineExtensionAmount"));
+        if (lineSum != lineTotal || lineTotal != exclusiveTotal || inclusiveTotal != payableTotal)
+            throw new InvalidOperationException("Los importes de las líneas y los totales monetarios de la factura no coinciden.");
+
+        var taxTotal = RequireElement(root, Cac + "TaxTotal");
+        var taxAmount = ReadAmount(taxTotal, "TaxAmount");
+        var taxSubtotals = taxTotal.Elements(Cac + "TaxSubtotal").ToArray();
+        if (taxSubtotals.Length == 0 ||
+            taxSubtotals.Sum(subtotal => ReadAmount(subtotal, "TaxAmount")) != taxAmount ||
+            inclusiveTotal != exclusiveTotal + taxAmount)
+            throw new InvalidOperationException("El IGV desglosado no coincide con el total de la factura.");
+
+        foreach (var line in lines)
+        {
+            var category = line.Element(Cac + "TaxTotal")?.Element(Cac + "TaxSubtotal")?.Element(Cac + "TaxCategory");
+            if (category is null || category.Element(Cac + "TaxScheme")?.Element(Cbc + "ID")?.Value != "1000")
+                throw new InvalidOperationException("Cada línea gravada debe identificar el esquema IGV 1000.");
+        }
+
+        var schemaErrors = Validator.Validate(document)
+            .Where(error => error.Severity == XmlSeverityType.Error)
+            .Select(error => error.Message)
+            .Take(8)
+            .ToArray();
+        if (schemaErrors.Length > 0)
+            throw new InvalidOperationException("El XML no cumple el esquema oficial UBL 2.1: " + string.Join(" | ", schemaErrors));
+    }
+
+    private static void ValidatePartyTaxScheme(XElement root, XName partyName, bool issuer)
+    {
+        var party = root.Element(partyName)?.Element(Cac + "Party")
+            ?? throw new InvalidOperationException($"Falta la estructura Party de {partyName.LocalName}.");
+        var taxScheme = party.Element(Cac + "PartyTaxScheme")
+            ?? throw new InvalidOperationException($"Falta PartyTaxScheme en {partyName.LocalName}.");
+        if (string.IsNullOrWhiteSpace(taxScheme.Element(Cbc + "RegistrationName")?.Value))
+            throw new InvalidOperationException($"Falta RegistrationName en {partyName.LocalName}.");
+
+        var companyId = taxScheme.Element(Cbc + "CompanyID")
+            ?? throw new InvalidOperationException($"Falta CompanyID en {partyName.LocalName}.");
+        RequireAttribute(companyId, "schemeID", "6");
+        RequireAttribute(companyId, "schemeName", "SUNAT:Identificador de Documento de Identidad");
+        RequireAttribute(companyId, "schemeAgencyName", "PE:SUNAT");
+        RequireAttribute(companyId, "schemeURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo06");
+        if (companyId.Value.Length != 11 || companyId.Value.Any(character => character is < '0' or > '9'))
+            throw new InvalidOperationException($"El RUC de {(issuer ? "emisor" : "comprador")} debe contener once dígitos.");
+
+        if (taxScheme.Element(Cac + "TaxScheme")?.Element(Cbc + "ID") is null)
+            throw new InvalidOperationException($"Falta TaxScheme/ID en {partyName.LocalName}.");
+
+        if (issuer && taxScheme.Element(Cac + "RegistrationAddress")?.Element(Cbc + "AddressTypeCode")?.Value != "0000")
+            throw new InvalidOperationException("El emisor debe identificar su domicilio fiscal con AddressTypeCode 0000.");
+    }
+
+    private static XElement RequireElement(XElement parent, XName name) =>
+        parent.Element(name) ?? throw new InvalidOperationException($"Falta el elemento UBL obligatorio {name.LocalName}.");
+
+    private static void RequireValue(XElement parent, XName name, string expected)
+    {
+        if (RequireElement(parent, name).Value != expected)
+            throw new InvalidOperationException($"El elemento UBL {name.LocalName} debe contener {expected}.");
+    }
+
+    private static void RequireAttribute(XElement element, string name, string expected)
+    {
+        if ((string?)element.Attribute(name) != expected)
+            throw new InvalidOperationException($"El atributo {name} de {element.Name.LocalName} no cumple la especificación SUNAT.");
+    }
+
+    private static decimal ReadAmount(XElement parent, string localName)
+    {
+        var element = RequireElement(parent, Cbc + localName);
+        if ((string?)element.Attribute("currencyID") != "PEN")
+            throw new InvalidOperationException($"El importe {localName} debe declarar la moneda PEN.");
+        return decimal.Parse(element.Value, NumberStyles.Number, CultureInfo.InvariantCulture);
+    }
+}
