@@ -63,13 +63,13 @@ public static class SunatSignedDocumentContract
                 throw new InvalidOperationException("El resumen SUNAT contiene un tipo de comprobante no permitido.");
 
             Required(line, Cbc + "ID");
-            Required(line, Cac + "Status").Element(Cbc + "ConditionCode")
+            _ = Required(line, Cac + "Status").Element(Cbc + "ConditionCode")
                 ?? throw new InvalidOperationException("La línea del resumen SUNAT no contiene ConditionCode.");
             Required(line, Sac + "TotalAmount");
             var payment = Required(line, Sac + "BillingPayment");
             Required(payment, Sac + "PaidAmount");
             Required(payment, Sac + "InstructionID");
-            Required(line, Cac + "TaxTotal").Element(Cbc + "TaxAmount")
+            _ = Required(line, Cac + "TaxTotal").Element(Cbc + "TaxAmount")
                 ?? throw new InvalidOperationException("La línea del resumen SUNAT no contiene TaxAmount.");
         }
     }
