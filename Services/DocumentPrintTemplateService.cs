@@ -1,0 +1,84 @@
+using System.Text.Json;
+using InventoryAPI.Data;
+using InventoryAPI.Models;
+using InventoryAPI.Models.DTO;
+using InventoryAPI.Services.IServices;
+using Microsoft.EntityFrameworkCore;
+namespace InventoryAPI.Services;
+public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPrintTemplateService
+{
+    private const int MaxJsonLength = 100_000;
+    public async Task<ServiceResult> GetAsync(int companyId, string documentType)
+    {
+        if (!Supported(documentType)) return ServiceResult.BadRequest("El tipo debe ser 01 (factura) o 03 (boleta).");
+        var entity = await db.DocumentPrintTemplates.AsNoTracking().FirstOrDefaultAsync(x => x.CompanyId == companyId && x.DocumentType == documentType);
+        return ServiceResult.Ok(entity is null
+            ? new DocumentPrintTemplateResponse(documentType, DefaultTemplate(documentType), 0, DateTime.MinValue)
+            : new DocumentPrintTemplateResponse(entity.DocumentType, entity.TemplateJson, entity.Version, entity.UpdatedAtUtc));
+    }
+    public async Task<ServiceResult> SaveAsync(int companyId, string documentType, SaveDocumentPrintTemplateRequest request)
+    {
+        if (!Supported(documentType)) return ServiceResult.BadRequest("El tipo debe ser 01 (factura) o 03 (boleta).");
+        if (string.IsNullOrWhiteSpace(request.TemplateJson) || request.TemplateJson.Length > MaxJsonLength)
+            return ServiceResult.BadRequest("La plantilla está vacía o supera el máximo de 100 KB.");
+        if (!Validate(request.TemplateJson, out var error)) return ServiceResult.BadRequest(error);
+        var entity = await db.DocumentPrintTemplates.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.DocumentType == documentType);
+        var version = entity?.Version ?? 0;
+        if (request.ExpectedVersion.HasValue && request.ExpectedVersion.Value != version)
+            return ServiceResult.Conflict("La plantilla cambió en otra sesión. Recarga antes de guardar.");
+        if (entity is null) { entity = new DocumentPrintTemplate { CompanyId = companyId, DocumentType = documentType }; db.DocumentPrintTemplates.Add(entity); }
+        entity.TemplateJson = request.TemplateJson;
+        entity.Version = version + 1;
+        entity.UpdatedAtUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+        return ServiceResult.Ok(new DocumentPrintTemplateResponse(entity.DocumentType, entity.TemplateJson, entity.Version, entity.UpdatedAtUtc));
+    }
+    private static bool Supported(string type) => type is "01" or "03";
+    private static readonly HashSet<string> Fields = new(StringComparer.Ordinal)
+    { "issuerName","issuerRuc","issuerAddress","customerName","customerDocument","documentNumber","issueDate","currency","subtotal","tax","total","amountInWords" };
+    private static bool Validate(string json, out string error)
+    {
+        error = "La estructura de la plantilla no es válida.";
+        try {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("page", out var page) ||
+                !root.TryGetProperty("elements", out var elements) || elements.ValueKind != JsonValueKind.Array) return false;
+            double Number(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.TryGetDouble(out var n) && double.IsFinite(n) ? n : double.NaN;
+            var pw=Number(page,"width"); var ph=Number(page,"height");
+            if (pw is < 100 or > 2000 || ph is < 100 or > 3000 || elements.GetArrayLength()>100) return false;
+            var types = new HashSet<string> { "text","field","image","table","line","qr" };
+            foreach (var el in elements.EnumerateArray()) {
+                if (!el.TryGetProperty("id",out var id) || id.ValueKind!=JsonValueKind.String ||
+                    !el.TryGetProperty("type",out var type) || type.ValueKind!=JsonValueKind.String || !types.Contains(type.GetString()!)) return false;
+                var x=Number(el,"x"); var y=Number(el,"y"); var w=Number(el,"width"); var h=Number(el,"height");
+                if (x<0 || y<0 || w<=0 || h<=0 || x+w>pw+1 || y+h>ph+1) return false;
+                if (el.TryGetProperty("field",out var field) && (field.ValueKind!=JsonValueKind.String || !Fields.Contains(field.GetString()!))) return false;
+                if (el.TryGetProperty("text",out var text) && text.ValueKind==JsonValueKind.String && text.GetString()!.Length>500) return false;
+            }
+            error=string.Empty; return true;
+        } catch (JsonException) { return false; }
+    }
+    private static string DefaultTemplate(string type)
+    {
+        var title = type=="01" ? "FACTURA ELECTRÓNICA" : "BOLETA DE VENTA ELECTRÓNICA";
+        var template = new {
+            page = new { width=794, height=1123, unit="px", format="A4" },
+            elements = new object[] {
+                new { id="issuer", type="field", x=40, y=38, width=360, height=30, field="issuerName", fontSize=18, bold=true, align="left" },
+                new { id="title", type="text", x=420, y=38, width=334, height=34, text=title, fontSize=18, bold=true, align="right" },
+                new { id="address", type="field", x=40, y=78, width=360, height=42, field="issuerAddress", fontSize=11, bold=false, align="left" },
+                new { id="ruc", type="field", x=420, y=82, width=334, height=24, field="issuerRuc", fontSize=13, bold=true, align="right" },
+                new { id="number", type="field", x=420, y=116, width=334, height=28, field="documentNumber", fontSize=16, bold=true, align="right" },
+                new { id="customer", type="field", x=40, y=190, width=500, height=26, field="customerName", fontSize=13, bold=true, align="left" },
+                new { id="customerDoc", type="field", x=40, y=222, width=500, height=24, field="customerDocument", fontSize=11, bold=false, align="left" },
+                new { id="date", type="field", x=560, y=190, width=194, height=24, field="issueDate", fontSize=11, bold=false, align="right" },
+                new { id="table", type="table", x=40, y=285, width=714, height=470, text="Detalle de productos", fontSize=11, bold=false, align="left" },
+                new { id="subtotal", type="field", x=500, y=800, width=254, height=24, field="subtotal", fontSize=12, bold=false, align="right" },
+                new { id="tax", type="field", x=500, y=830, width=254, height=24, field="tax", fontSize=12, bold=false, align="right" },
+                new { id="total", type="field", x=500, y=870, width=254, height=32, field="total", fontSize=17, bold=true, align="right" }
+            }
+        };
+        return JsonSerializer.Serialize(template, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    }
+}
