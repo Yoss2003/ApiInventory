@@ -78,11 +78,40 @@ public static class SunatInvoiceXmlContract
             inclusiveTotal != exclusiveTotal + taxAmount)
             throw new InvalidOperationException("El IGV desglosado no coincide con el total de la factura.");
 
+        foreach (var taxCategory in root.Descendants(Cac + "TaxCategory"))
+        {
+            var categoryId = RequireElement(taxCategory, Cbc + "ID");
+            RequireAttribute(categoryId, "schemeID", "UN/ECE 5305");
+            RequireAttribute(categoryId, "schemeName", "Tax Category Identifier");
+            RequireAttribute(categoryId, "schemeAgencyName", "United Nations Economic Commission for Europe");
+            if (categoryId.Value != "S")
+                throw new InvalidOperationException("El código de categoría tributaria IGV debe ser S.");
+
+            var exemption = RequireElement(taxCategory, Cbc + "TaxExemptionReasonCode");
+            RequireAttribute(exemption, "listAgencyName", "PE:SUNAT");
+            RequireAttribute(exemption, "listName", "SUNAT:Codigo de Tipo de Afectación del IGV");
+            RequireAttribute(exemption, "listURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo07");
+
+            var taxSchemeId = taxCategory.Element(Cac + "TaxScheme")?.Element(Cbc + "ID")
+                ?? throw new InvalidOperationException("Falta el identificador del esquema IGV.");
+            RequireAttribute(taxSchemeId, "schemeID", "UN/ECE 5153");
+            RequireAttribute(taxSchemeId, "schemeName", "Tax Scheme Identifier");
+            RequireAttribute(taxSchemeId, "schemeAgencyName", "United Nations Economic Commission for Europe");
+            if (taxSchemeId.Value != "1000")
+                throw new InvalidOperationException("El código del tributo IGV debe ser 1000.");
+        }
+
         foreach (var line in lines)
         {
-            var category = line.Element(Cac + "TaxTotal")?.Element(Cac + "TaxSubtotal")?.Element(Cac + "TaxCategory");
-            if (category is null || category.Element(Cac + "TaxScheme")?.Element(Cbc + "ID")?.Value != "1000")
-                throw new InvalidOperationException("Cada línea gravada debe identificar el esquema IGV 1000.");
+            var quantity = RequireElement(line, Cbc + "InvoicedQuantity");
+            RequireAttribute(quantity, "unitCodeListID", "UN/ECE rec 20");
+            RequireAttribute(quantity, "unitCodeListAgencyName", "United Nations Economic Commission for Europe");
+            var priceTypeCode = line.Element(Cac + "PricingReference")?
+                .Element(Cac + "AlternativeConditionPrice")?.Element(Cbc + "PriceTypeCode")
+                ?? throw new InvalidOperationException("Falta PriceTypeCode en la referencia de precio.");
+            RequireAttribute(priceTypeCode, "listName", "SUNAT:Indicador de Tipo de Precio");
+            RequireAttribute(priceTypeCode, "listAgencyName", "PE:SUNAT");
+            RequireAttribute(priceTypeCode, "listURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo16");
         }
 
         var schemaErrors = Validator.Validate(document)
