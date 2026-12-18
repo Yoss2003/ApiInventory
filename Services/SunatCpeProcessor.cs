@@ -475,6 +475,9 @@ public sealed class SunatCpeProcessor(
         var issueDate = root.GetProperty("issueDate").GetString()!;
         var issueTime = root.GetProperty("issueTime").GetString()!;
         var number = SunatInvoiceXmlContract.FormatDocumentNumber(claim.Document.Series, claim.Document.Number);
+        var operationType = root.TryGetProperty("operationType", out var operationTypeElement)
+            ? operationTypeElement.GetString() ?? "0101"
+            : "0101";
         var baseAmount = root.GetProperty("taxableBase").GetDecimal();
         var igv = root.GetProperty("igvAmount").GetDecimal();
         var total = root.GetProperty("total").GetDecimal();
@@ -507,6 +510,7 @@ public sealed class SunatCpeProcessor(
             C("IssueDate", issueDate),
             C("IssueTime", issueTime),
             new XElement(Cbc + "InvoiceTypeCode",
+                new XAttribute("listID", operationType),
                 new XAttribute("listAgencyName", "PE:SUNAT"),
                 new XAttribute("listName", "SUNAT:Identificador de Tipo de Documento"),
                 new XAttribute("listURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo01"),
@@ -526,6 +530,7 @@ public sealed class SunatCpeProcessor(
                     new XElement(Cac + "ExternalReference", C("URI", "#signatureOmniStock")))),
             SupplierParty(ruc, businessName, claim.Settings),
             CustomerParty(identityType, identityNumber, buyerName, buyer.GetProperty("address").GetString(), claim.Settings),
+            BuildInvoicePaymentTerms(root.GetProperty("paymentTerms")),
             BuildInvoiceTaxTotal(root.GetProperty("items"), igv),
             new XElement(Cac + "LegalMonetaryTotal",
                 AmountElement("LineExtensionAmount", baseAmount),
@@ -534,7 +539,14 @@ public sealed class SunatCpeProcessor(
                 AmountElement("PayableAmount", total)),
             BuildInvoiceLines(root.GetProperty("items")));
         var unsignedDocument = new XDocument(new XDeclaration("1.0", "UTF-8", null), invoice);
-        SunatInvoiceXmlContract.Validate(unsignedDocument);
+        try
+        {
+            SunatInvoiceXmlContract.Validate(unsignedDocument);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new SunatDocumentValidationException(ex.Message, ex);
+        }
         return SignXml(unsignedDocument, claim.Credentials);
     }
 
@@ -871,6 +883,65 @@ public sealed class SunatCpeProcessor(
         var code = Value(xml, "ResponseCode") ?? Value(xml, "statusCode") ?? "UNKNOWN";
         var message = Value(xml, "Description") ?? Value(xml, "statusMessage") ?? "SUNAT no informó una descripción.";
         return new CdrResult(code, message, Convert.ToBase64String(zipBytes));
+    }
+
+    private static XElement[] BuildInvoicePaymentTerms(JsonElement paymentTerms)
+    {
+        var type = paymentTerms.GetProperty("type").GetString();
+        if (type == "Contado")
+        {
+            return
+            [
+                new XElement(Cac + "PaymentTerms",
+                    C("ID", "FormaPago"),
+                    C("PaymentMeansID", "Contado"))
+            ];
+        }
+
+        if (type != "Credito")
+            throw new InvalidOperationException("La forma de pago SUNAT debe ser Contado o Credito.");
+
+        var pendingAmount = paymentTerms.GetProperty("netPendingAmount").GetDecimal();
+        if (pendingAmount <= 0m)
+            throw new InvalidOperationException("Una factura al crédito debe tener un monto neto pendiente mayor que cero.");
+
+        var installments = paymentTerms.GetProperty("installments").EnumerateArray()
+            .OrderBy(item => item.GetProperty("number").GetInt32())
+            .ToArray();
+        if (installments.Length == 0 || installments.Length > 999)
+            throw new InvalidOperationException("La factura al crédito requiere entre una y 999 cuotas.");
+
+        var terms = new List<XElement>
+        {
+            new(Cac + "PaymentTerms",
+                C("ID", "FormaPago"),
+                C("PaymentMeansID", "Credito"),
+                AmountElement("Amount", pendingAmount))
+        };
+
+        var expectedNumber = 1;
+        foreach (var installment in installments)
+        {
+            var number = installment.GetProperty("number").GetInt32();
+            var amount = installment.GetProperty("amount").GetDecimal();
+            var dueDate = installment.GetProperty("dueDate").GetString();
+            if (number != expectedNumber++ || amount <= 0m ||
+                !DateOnly.TryParseExact(dueDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+                throw new InvalidOperationException("El cronograma SUNAT debe contener cuotas consecutivas, importes positivos y fechas válidas.");
+
+            terms.Add(new XElement(Cac + "PaymentTerms",
+                C("ID", "FormaPago"),
+                C("PaymentMeansID", $"Cuota{number:D3}"),
+                AmountElement("Amount", amount),
+                C("PaymentDueDate", dueDate!)));
+        }
+
+        var installmentTotal = installments.Sum(item => item.GetProperty("amount").GetDecimal());
+        if (decimal.Round(installmentTotal, 2, MidpointRounding.AwayFromZero) !=
+            decimal.Round(pendingAmount, 2, MidpointRounding.AwayFromZero))
+            throw new InvalidOperationException("La suma de las cuotas SUNAT debe coincidir con el monto neto pendiente de pago.");
+
+        return terms.ToArray();
     }
 
     private static XElement SupplierParty(string ruc, string name, CompanySunatSettings settings) =>
