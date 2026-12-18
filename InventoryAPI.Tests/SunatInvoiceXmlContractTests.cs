@@ -242,12 +242,10 @@ public sealed class SunatInvoiceXmlContractTests
                     new XElement(Cbc + "ID", "150101"),
                     new XElement(Cbc + "AddressTypeCode", "0000")) : null,
                 new XElement(Cac + "TaxScheme", new XElement(Cbc + "ID", "-"))),
-            issuer ? new XElement(Cac + "PartyLegalEntity",
-                new XElement(Cbc + "RegistrationName", name)) : null,
-            issuer ? new XElement(Cac + "PartyLegalEntity",
+            new XElement(Cac + "PartyLegalEntity",
                 new XElement(Cbc + "RegistrationName", name),
-                new XElement(Cac + "RegistrationAddress",
-                    new XElement(Cbc + "AddressTypeCode", "0000"))) : null);
+                issuer ? new XElement(Cac + "RegistrationAddress",
+                    new XElement(Cbc + "AddressTypeCode", "0000")) : null));
 
     private static XElement TaxCategory() =>
         new(Cac + "TaxCategory",
