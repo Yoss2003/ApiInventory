@@ -13,7 +13,7 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
         if (!Supported(documentType)) return ServiceResult.BadRequest("El tipo debe ser 01 (factura) o 03 (boleta).");
         var entity = await db.DocumentPrintTemplates.AsNoTracking().FirstOrDefaultAsync(x => x.CompanyId == companyId && x.DocumentType == documentType);
         return ServiceResult.Ok(entity is null
-            ? new DocumentPrintTemplateResponse(documentType, DefaultTemplate(documentType), 0, DateTime.MinValue)
+            ? new DocumentPrintTemplateResponse(documentType, GetDefaultTemplateJson(documentType), 0, DateTime.MinValue)
             : new DocumentPrintTemplateResponse(entity.DocumentType, entity.TemplateJson, entity.Version, entity.UpdatedAtUtc));
     }
     public async Task<ServiceResult> SaveAsync(int companyId, string documentType, SaveDocumentPrintTemplateRequest request)
@@ -107,7 +107,7 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
             error=string.Empty; return true;
         } catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return false; }
     }
-    private static string DefaultTemplate(string type)
+    public static string GetDefaultTemplateJson(string type)
     {
         var title = type=="01" ? "FACTURA ELECTRÓNICA" : "BOLETA DE VENTA ELECTRÓNICA";
         var template = new {
