@@ -197,8 +197,6 @@ public sealed class SunatInvoiceXmlContractTests
                     new XAttribute("schemeURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo06"),
                     ruc)) : null,
             new XElement(Cac + "PartyName", new XElement(Cbc + "Name", name)),
-            issuer ? new XElement(Cac + "PartyLegalEntity",
-                new XElement(Cbc + "RegistrationName", name)) : null,
             new XElement(Cac + "PartyTaxScheme",
                 new XElement(Cbc + "RegistrationName", name),
                 new XElement(Cbc + "CompanyID",
@@ -210,7 +208,9 @@ public sealed class SunatInvoiceXmlContractTests
                 issuer ? new XElement(Cac + "RegistrationAddress",
                     new XElement(Cbc + "ID", "150101"),
                     new XElement(Cbc + "AddressTypeCode", "0000")) : null,
-                new XElement(Cac + "TaxScheme", new XElement(Cbc + "ID", "-"))));
+                new XElement(Cac + "TaxScheme", new XElement(Cbc + "ID", "-"))),
+            issuer ? new XElement(Cac + "PartyLegalEntity",
+                new XElement(Cbc + "RegistrationName", name)) : null);
 
     private static XElement TaxCategory() =>
         new(Cac + "TaxCategory",
