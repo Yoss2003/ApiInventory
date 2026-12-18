@@ -216,7 +216,7 @@ if (swaggerEnabled && !app.Environment.IsDevelopment())
 
         if (!isValid)
         {
-            context.Response.Headers["WWW-Authenticate"] = "Basic realm=\\"OmniStock API Swagger\\", charset=\\"UTF-8\\"";
+            context.Response.Headers["WWW-Authenticate"] = "Basic realm=OmniStockSwagger";
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
         }
