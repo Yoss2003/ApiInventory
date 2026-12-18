@@ -62,6 +62,17 @@ public sealed class SunatInvoiceXmlContractTests
     }
 
     [Fact]
+    public void Validate_RejectsInvoiceWithoutBuyerPartyIdentification()
+    {
+        var document = CreateValidInvoice();
+        document.Root!.Element(Cac + "AccountingCustomerParty")!.Element(Cac + "Party")!
+            .Element(Cac + "PartyIdentification")!.Remove();
+
+        var exception = Assert.Throws<InvalidOperationException>(() => SunatInvoiceXmlContract.Validate(document));
+        Assert.Contains("PartyIdentification/ID del receptor", exception.Message);
+    }
+
+    [Fact]
     public void Validate_RejectsInconsistentTaxTotals()
     {
         var document = CreateValidInvoice();
@@ -200,13 +211,13 @@ public sealed class SunatInvoiceXmlContractTests
 
     private static XElement Party(string ruc, string name, bool issuer) =>
         new(Cac + "Party",
-            issuer ? new XElement(Cac + "PartyIdentification",
+            new XElement(Cac + "PartyIdentification",
                 new XElement(Cbc + "ID",
                     new XAttribute("schemeID", "6"),
                     new XAttribute("schemeName", "SUNAT:Identificador de Documento de Identidad"),
                     new XAttribute("schemeAgencyName", "PE:SUNAT"),
                     new XAttribute("schemeURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo06"),
-                    ruc)) : null,
+                    ruc)),
             new XElement(Cac + "PartyName", new XElement(Cbc + "Name", name)),
             new XElement(Cac + "PartyTaxScheme",
                 new XElement(Cbc + "RegistrationName", name),
