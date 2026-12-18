@@ -46,6 +46,22 @@ public sealed class SunatBillingService(AppDbContext db, IPaymentCredentialProte
             return ServiceResult.Conflict("Resuelve los comprobantes pendientes antes de cambiar el ambiente SUNAT.");
 
         var hasExistingCredentials = settings is not null && protector.IsProtected(settings.ProtectedCredentials);
+        if (hasExistingCredentials)
+        {
+            var fiscalDataChanged =
+                !string.Equals(settings!.InvoiceSeries, request.InvoiceSeries.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(settings.ReceiptSeries, request.ReceiptSeries.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                settings.NextInvoiceNumber != request.NextInvoiceNumber ||
+                settings.NextReceiptNumber != request.NextReceiptNumber ||
+                !string.Equals(settings.FiscalAddress, request.FiscalAddress.Trim(), StringComparison.Ordinal) ||
+                !string.Equals(settings.Ubigeo, request.Ubigeo.Trim(), StringComparison.Ordinal) ||
+                !string.Equals(settings.Department, request.Department.Trim(), StringComparison.Ordinal) ||
+                !string.Equals(settings.Province, request.Province.Trim(), StringComparison.Ordinal) ||
+                !string.Equals(settings.District, request.District.Trim(), StringComparison.Ordinal);
+            if (fiscalDataChanged)
+                return ServiceResult.Conflict("La configuración fiscal ya está completada y sus datos están bloqueados. Solo puedes cambiar el ambiente y la emisión automática.");
+        }
+
         var hasAnyNewCredential = !string.IsNullOrWhiteSpace(request.SolUser) || !string.IsNullOrWhiteSpace(request.SolPassword) ||
             !string.IsNullOrWhiteSpace(request.CertificatePfxBase64) || !string.IsNullOrWhiteSpace(request.CertificatePassword);
         var hasAllNewCredentials = !string.IsNullOrWhiteSpace(request.SolUser) && !string.IsNullOrWhiteSpace(request.SolPassword) &&
@@ -109,15 +125,42 @@ public sealed class SunatBillingService(AppDbContext db, IPaymentCredentialProte
             settings.Ubigeo, settings.Department, settings.Province, settings.District, settings.IgvRate, true, settings.IsEnabled));
     }
 
-    public async Task<ServiceResult> GetDocumentsAsync(int companyId)
+    public async Task<ServiceResult> GetDocumentsAsync(
+        int companyId,
+        string? documentType,
+        string? status,
+        DateTime? createdFromUtc,
+        DateTime? createdToUtc,
+        DateTime? submittedFromUtc,
+        DateTime? submittedToUtc)
     {
-        var documents = await db.SunatElectronicDocuments.AsNoTracking().Where(x => x.CompanyId == companyId)
-            .OrderByDescending(x => x.CreatedAtUtc).Take(100).Select(x => new
-            {
-                x.Id, x.SaleId, x.DocumentType, x.Series, x.Number, x.Status, x.ResponseCode, x.ResponseMessage,
-                x.LastError, x.AttemptCount, x.CreatedAtUtc, x.SubmittedAtUtc, x.AcceptedAtUtc,
-                HasCdr = !string.IsNullOrEmpty(x.CdrZipBase64)
-            }).ToListAsync();
+        var query = db.SunatElectronicDocuments.AsNoTracking().Where(x => x.CompanyId == companyId);
+
+        if (!string.IsNullOrWhiteSpace(documentType))
+        {
+            var normalizedType = documentType.Trim();
+            if (normalizedType is not (SunatCpeTypes.Invoice or SunatCpeTypes.Receipt))
+                return ServiceResult.BadRequest("El tipo de documento debe ser 01 (factura) o 03 (boleta).");
+            query = query.Where(x => x.DocumentType == normalizedType);
+        }
+
+        if (!string.IsNullOrWhiteSpace(status))
+            query = query.Where(x => x.Status == status.Trim());
+        if (createdFromUtc.HasValue)
+            query = query.Where(x => x.CreatedAtUtc >= createdFromUtc.Value);
+        if (createdToUtc.HasValue)
+            query = query.Where(x => x.CreatedAtUtc < createdToUtc.Value);
+        if (submittedFromUtc.HasValue)
+            query = query.Where(x => x.SubmittedAtUtc >= submittedFromUtc.Value);
+        if (submittedToUtc.HasValue)
+            query = query.Where(x => x.SubmittedAtUtc < submittedToUtc.Value);
+
+        var documents = await query.OrderByDescending(x => x.CreatedAtUtc).Select(x => new
+        {
+            x.Id, x.SaleId, x.DocumentType, x.Series, x.Number, x.Status, x.ResponseCode, x.ResponseMessage,
+            x.LastError, x.AttemptCount, x.CreatedAtUtc, x.SubmittedAtUtc, x.AcceptedAtUtc,
+            HasCdr = !string.IsNullOrEmpty(x.CdrZipBase64)
+        }).ToListAsync();
         return ServiceResult.Ok(documents);
     }
 
