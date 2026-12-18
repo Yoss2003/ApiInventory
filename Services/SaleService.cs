@@ -1273,9 +1273,19 @@ public class SaleService(
             decimal.Round(netPendingAmount, 2, MidpointRounding.AwayFromZero)))
             throw new InvalidOperationException("El cronograma de cuotas no coincide con el saldo pendiente de la venta; no se generó el comprobante SUNAT.");
 
+        var savedPrintTemplate = await db.DocumentPrintTemplates.AsNoTracking()
+            .Where(x => x.CompanyId == sale.CompanyId && x.DocumentType == sale.CpeType)
+            .Select(x => new { x.TemplateJson, x.Version })
+            .FirstOrDefaultAsync();
+        var printTemplateJson = savedPrintTemplate?.TemplateJson ??
+            DocumentPrintTemplateService.GetDefaultTemplateJson(sale.CpeType);
+        var printTemplateVersion = savedPrintTemplate?.Version ?? 0;
+
         var snapshot = JsonSerializer.Serialize(new
         {
             schema = "omnistock-sunat-sale-v1",
+            printTemplateJson,
+            printTemplateVersion,
             issueDate = issueLocal.ToString("yyyy-MM-dd"),
             issueTime = issueLocal.ToString("HH:mm:ss"),
             documentType = sale.CpeType,
@@ -1292,7 +1302,7 @@ public class SaleService(
                     dueDate = item.DueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                 }).ToArray()
             },
-            issuer = new { ruc = issuerRuc, businessName = company.BusinessName.Trim() },
+            issuer = new { ruc = issuerRuc, businessName = company.BusinessName.Trim(), address = settings?.FiscalAddress ?? string.Empty },
             buyer = new
             {
                 documentType = sale.BuyerDocumentType,
