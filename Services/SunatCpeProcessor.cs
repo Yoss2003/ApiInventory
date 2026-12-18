@@ -49,7 +49,7 @@ public sealed class SunatCpeProcessor(
     private const string MerchantCode = "SUNAT";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly XNamespace Inv = "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2";
-    private static readonly XNamespace Summary = "urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-1";
+    private static readonly XNamespace Summary = "urn:sunat:names:specification:ubl:peru:schema:xsd:SummaryDocuments-1";
     private static readonly XNamespace Cbc = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2";
     private static readonly XNamespace Cac = "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2";
     private static readonly XNamespace Sac = "urn:sunat:names:specification:ubl:peru:schema:xsd:SunatAggregateComponents-1";
@@ -62,7 +62,11 @@ public sealed class SunatCpeProcessor(
     private sealed record Claim(SunatElectronicDocument Document, CompanySunatSettings Settings, Company Company, Credentials Credentials);
     private sealed record CdrResult(string Code, string Message, string? ZipBase64);
 
-    private const string LegacySummaryNamespace = "urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-2";
+    private static readonly string[] InvalidSummaryNamespaces =
+    [
+        "urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-1",
+        "urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-2"
+    ];
 
     public static bool IsLegacySummaryNamespaceRejection(string xml, string faultCode, string faultMessage) =>
         !string.IsNullOrWhiteSpace(xml) &&
@@ -70,8 +74,9 @@ public sealed class SunatCpeProcessor(
         !string.IsNullOrWhiteSpace(faultMessage) &&
         faultCode.Contains("Client.0306", StringComparison.OrdinalIgnoreCase) &&
         faultMessage.Contains("unrecognized element", StringComparison.OrdinalIgnoreCase) &&
-        faultMessage.Contains("{" + LegacySummaryNamespace + "}", StringComparison.OrdinalIgnoreCase) &&
-        xml.Contains(LegacySummaryNamespace, StringComparison.Ordinal);
+        InvalidSummaryNamespaces.Any(ns =>
+            faultMessage.Contains("{" + ns + "}", StringComparison.OrdinalIgnoreCase) &&
+            xml.Contains(ns, StringComparison.Ordinal));
 
     public async Task<(bool Success, string Message)> RecoverReceiptForResubmissionAsync(
         int companyId, int documentId, CancellationToken ct)
