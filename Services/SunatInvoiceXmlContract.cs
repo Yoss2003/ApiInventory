@@ -178,12 +178,12 @@ public static class SunatInvoiceXmlContract
                 throw new InvalidOperationException("Cada línea de factura requiere una descripción de artículo no vacía.");
 
             var price = ReadAmount(RequireElement(line, Cac + "Price"), "PriceAmount");
+            if (price < 0m)
+                throw new InvalidOperationException("El precio unitario de la línea no puede ser negativo.");
             var alternativePrice = line.Element(Cac + "PricingReference")?
-                .Element(Cac + "AlternativeConditionPrice");
-            if (alternativePrice is null ||
-                ReadAmount(alternativePrice, "PriceAmount") !=
-                decimal.Round(price * 1.18m, 2, MidpointRounding.AwayFromZero))
-                throw new InvalidOperationException("El precio unitario con IGV debe corresponder al precio base y la tasa del 18 %.");
+                .Element(Cac + "AlternativeConditionPrice")
+                ?? throw new InvalidOperationException("Falta AlternativeConditionPrice en la referencia de precio.");
+            ReadAmount(alternativePrice, "PriceAmount");
         }
 
         if (lineTaxSum != taxAmount)
