@@ -41,6 +41,70 @@ public sealed class SunatInvoiceXmlContractTests
     }
 
     [Fact]
+    public void Validate_RejectsInvoiceWithoutOperationTypeListId()
+    {
+        var document = CreateValidInvoice();
+        document.Root!.Element(Cbc + "InvoiceTypeCode")!.Attribute("listID")!.Remove();
+
+        var exception = Assert.Throws<InvalidOperationException>(() => SunatInvoiceXmlContract.Validate(document));
+        Assert.Contains("listID", exception.Message);
+    }
+
+    [Fact]
+    public void Validate_RejectsInvoiceWithUnsupportedOperationTypeListId()
+    {
+        var document = CreateValidInvoice();
+        document.Root!.Element(Cbc + "InvoiceTypeCode")!.SetAttributeValue("listID", "0102");
+
+        var exception = Assert.Throws<InvalidOperationException>(() => SunatInvoiceXmlContract.Validate(document));
+        Assert.Contains("listID", exception.Message);
+    }
+
+    [Fact]
+    public void Validate_RejectsInvoiceWithoutPaymentTerms()
+    {
+        var document = CreateValidInvoice();
+        document.Root!.Elements(Cac + "PaymentTerms").Remove();
+
+        var exception = Assert.Throws<InvalidOperationException>(() => SunatInvoiceXmlContract.Validate(document));
+        Assert.Contains("PaymentTerms", exception.Message);
+    }
+
+    [Fact]
+    public void Validate_AcceptsCreditInvoiceWithMatchingInstallmentSchedule()
+    {
+        var document = CreateValidInvoice();
+        SetCreditPaymentTerms(document, 118m, 118m);
+
+        SunatInvoiceXmlContract.Validate(document);
+    }
+
+    [Fact]
+    public void Validate_RejectsCreditInvoiceWhenInstallmentsDoNotMatchPendingAmount()
+    {
+        var document = CreateValidInvoice();
+        SetCreditPaymentTerms(document, 118m, 117m);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => SunatInvoiceXmlContract.Validate(document));
+        Assert.Contains("suma de las cuotas", exception.Message);
+    }
+
+    [Fact]
+    public void Validate_RejectsCreditInvoiceWithoutInstallments()
+    {
+        var document = CreateValidInvoice();
+        document.Root!.Elements(Cac + "PaymentTerms").Remove();
+        document.Root!.Element(Cac + "TaxTotal")!.AddBeforeSelf(
+            new XElement(Cac + "PaymentTerms",
+                new XElement(Cbc + "ID", "FormaPago"),
+                new XElement(Cbc + "PaymentMeansID", "Credito"),
+                new XElement(Cbc + "Amount", new XAttribute("currencyID", "PEN"), "118.00")));
+
+        var exception = Assert.Throws<InvalidOperationException>(() => SunatInvoiceXmlContract.Validate(document));
+        Assert.Contains("al menos una cuota", exception.Message);
+    }
+
+    [Fact]
     public void Validate_RejectsInvoiceWithoutOperationProfile()
     {
         var document = CreateValidInvoice();
@@ -190,6 +254,24 @@ public sealed class SunatInvoiceXmlContractTests
         Assert.Contains("raíz UBL", exception.Message);
     }
 
+    private static void SetCreditPaymentTerms(XDocument document, decimal pendingAmount, decimal installmentAmount)
+    {
+        var root = document.Root!;
+        root.Elements(Cac + "PaymentTerms").Remove();
+        root.Element(Cac + "TaxTotal")!.AddBeforeSelf(
+            new XElement(Cac + "PaymentTerms",
+                new XElement(Cbc + "ID", "FormaPago"),
+                new XElement(Cbc + "PaymentMeansID", "Credito"),
+                new XElement(Cbc + "Amount", new XAttribute("currencyID", "PEN"),
+                    pendingAmount.ToString("0.00", CultureInfo.InvariantCulture))),
+            new XElement(Cac + "PaymentTerms",
+                new XElement(Cbc + "ID", "FormaPago"),
+                new XElement(Cbc + "PaymentMeansID", "Cuota001"),
+                new XElement(Cbc + "Amount", new XAttribute("currencyID", "PEN"),
+                    installmentAmount.ToString("0.00", CultureInfo.InvariantCulture)),
+                new XElement(Cbc + "PaymentDueDate", "2026-12-18")));
+    }
+
     private static readonly XNamespace Summary = "urn:sunat:names:specification:ubl:peru:schema:xsd:SummaryDocuments-1";
     private static XDocument CreateValidSummary() =>
         new(new XElement(Summary + "SummaryDocuments",
@@ -283,6 +365,7 @@ public sealed class SunatInvoiceXmlContractTests
             new XElement(Cbc + "IssueDate", "2026-12-17"),
             new XElement(Cbc + "IssueTime", "12:00:00"),
             new XElement(Cbc + "InvoiceTypeCode",
+                new XAttribute("listID", "0101"),
                 new XAttribute("listAgencyName", "PE:SUNAT"),
                 new XAttribute("listName", "SUNAT:Identificador de Tipo de Documento"),
                 new XAttribute("listURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo01"), "01"),
@@ -300,6 +383,9 @@ public sealed class SunatInvoiceXmlContractTests
                     new XElement(Cac + "ExternalReference", new XElement(Cbc + "URI", "#signatureOmniStock")))),
             new XElement(Cac + "AccountingSupplierParty", Party("20123456789", "EMISOR SAC", true)),
             new XElement(Cac + "AccountingCustomerParty", Party("20987654321", "CLIENTE SAC", false)),
+            new XElement(Cac + "PaymentTerms",
+                new XElement(Cbc + "ID", "FormaPago"),
+                new XElement(Cbc + "PaymentMeansID", "Contado")),
             new XElement(Cac + "TaxTotal",
                 Amount("TaxAmount", 18m),
                 new XElement(Cac + "TaxSubtotal",
