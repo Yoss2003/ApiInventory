@@ -62,6 +62,64 @@ public sealed class SunatCpeProcessor(
     private sealed record Claim(SunatElectronicDocument Document, CompanySunatSettings Settings, Company Company, Credentials Credentials);
     private sealed record CdrResult(string Code, string Message, string? ZipBase64);
 
+    public async Task<(bool Success, string Message)> RecoverReceiptForResubmissionAsync(
+        int companyId, int documentId, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var document = await db.SunatElectronicDocuments
+            .FromSqlInterpolated($"""
+                SELECT * FROM "SunatElectronicDocuments"
+                WHERE "Id" = {documentId} AND "CompanyId" = {companyId}
+                FOR UPDATE
+                """)
+            .FirstOrDefaultAsync(ct);
+
+        if (document is null)
+            return (false, "No se encontró el comprobante en la empresa actual.");
+        if (document.DocumentType != SunatCpeTypes.Receipt)
+            return (false, "La recuperación controlada disponible actualmente solo admite boletas.");
+        if (document.Status != SunatCpeStatuses.ReviewRequired)
+            return (false, "El comprobante no está en estado ReviewRequired.");
+        if (document.CdrZipBase64 is not null || document.ResponseCode is not null ||
+            document.ResponseMessage is not null || document.SubmittedAtUtc is not null)
+            return (false, "El comprobante tiene evidencia de respuesta o envío; requiere conciliación, no reenvío.");
+
+        var summaryIds = await db.SunatDailySummaryDocuments
+            .Where(link => link.CompanyId == companyId && link.ElectronicDocumentId == documentId)
+            .Select(link => link.SummaryId)
+            .Distinct()
+            .ToArrayAsync(ct);
+        if (summaryIds.Length != 1)
+            return (false, "No existe un único resumen diario asociado; no se modificó el comprobante.");
+
+        var summary = await db.SunatDailySummaries
+            .FromSqlInterpolated($"""
+                SELECT * FROM "SunatDailySummaries"
+                WHERE "Id" = {summaryIds[0]} AND "CompanyId" = {companyId}
+                FOR UPDATE
+                """)
+            .FirstOrDefaultAsync(ct);
+        if (summary is null ||
+            summary.Status is not (SunatCpeStatuses.ReviewRequired or SunatCpeStatuses.Processing) ||
+            summary.Ticket is not null || summary.SubmittedAtUtc is not null ||
+            summary.SignedXmlBase64 is not null || summary.CdrZipBase64 is not null)
+            return (false, "El resumen no cumple los estados y evidencias requeridos para una recuperación segura; no se modificó.");
+
+        // Both records are requeued together. The worker will rebuild and sign the
+        // SummaryDocuments XML using the corrected contract, preserving the same
+        // receipt ID, series, number, sale, snapshot, and summary sequence.
+        document.Status = SunatCpeStatuses.Queued;
+        document.LastError = null;
+        document.NextAttemptAtUtc = null;
+        summary.Status = SunatCpeStatuses.Queued;
+        summary.LastError = null;
+        summary.NextAttemptAtUtc = null;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        return (true, $"La boleta {document.Series}-{document.Number} quedó en cola para regenerar el XML del mismo comprobante.");
+    }
+
     public async Task<bool> ProcessNextAsync(CancellationToken ct)
     {
         var claim = await ClaimNextAsync(ct);
@@ -101,10 +159,46 @@ public sealed class SunatCpeProcessor(
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var now = DateTime.UtcNow;
+
+        // Processing is a lease, not a retryable queue state. If its lease expires,
+        // the previous worker may have reached SUNAT before crashing. Never resend it
+        // automatically: move it to manual review so the outcome can be reconciled.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "SunatElectronicDocuments"
+            SET "Status" = 'ReviewRequired',
+                "LastError" = 'El proceso SUNAT perdió su lease. El resultado del envío no puede asumirse; requiere conciliación antes de cualquier reenvío.',
+                "NextAttemptAtUtc" = NULL
+            WHERE "Status" = 'Processing'
+              AND "NextAttemptAtUtc" IS NOT NULL
+              AND "NextAttemptAtUtc" <= {now}
+            """, ct);
+
+        // Reconcile summaries whenever their linked receipt has been quarantined.
+        // A ticket or submission marker is retained as evidence; it is never resent here.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "SunatDailySummaries" AS summary
+            SET "Status" = 'ReviewRequired',
+                "LastError" = CASE
+                    WHEN summary."Ticket" IS NOT NULL OR summary."SubmittedAtUtc" IS NOT NULL
+                    THEN 'El comprobante asociado requiere conciliación. Conserva el ticket y consulta su estado antes de cualquier reenvío.'
+                    ELSE 'El comprobante asociado requiere revisión y el resumen no tiene ticket ni constancia de envío.'
+                END,
+                "NextAttemptAtUtc" = NULL
+            WHERE summary."Status" = 'Processing'
+              AND EXISTS (
+                  SELECT 1
+                  FROM "SunatDailySummaryDocuments" AS link
+                  INNER JOIN "SunatElectronicDocuments" AS document
+                    ON document."Id" = link."ElectronicDocumentId"
+                  WHERE link."SummaryId" = summary."Id"
+                    AND document."Status" = 'ReviewRequired'
+              )
+            """, ct);
+
         var document = await db.SunatElectronicDocuments
             .FromSqlInterpolated($"""
                 SELECT * FROM "SunatElectronicDocuments"
-                WHERE "Status" IN ('Queued','Retry','Processing')
+                WHERE "Status" IN ('Queued','Retry')
                   AND ("NextAttemptAtUtc" IS NULL OR "NextAttemptAtUtc" <= {now})
                 ORDER BY "CreatedAtUtc"
                 LIMIT 1 FOR UPDATE SKIP LOCKED
@@ -659,6 +753,30 @@ public sealed class SunatCpeProcessor(
         document.Status = SunatCpeStatuses.ReviewRequired;
         document.NextAttemptAtUtc = null;
         document.LastError = Limit(message, 2000);
+
+        var linkedSummaryIds = await db.SunatDailySummaryDocuments
+            .Where(link => link.ElectronicDocumentId == documentId)
+            .Select(link => link.SummaryId)
+            .Distinct()
+            .ToArrayAsync(ct);
+        if (linkedSummaryIds.Length > 0)
+        {
+            var summaries = await db.SunatDailySummaries
+                .Where(summary => linkedSummaryIds.Contains(summary.Id))
+                .ToListAsync(ct);
+            foreach (var summary in summaries)
+            {
+                // A locally invalid receipt summary was never submitted. Keep its state
+                // aligned with the receipt and require an explicit recovery decision.
+                if (string.IsNullOrWhiteSpace(summary.Ticket) && summary.SubmittedAtUtc is null)
+                {
+                    summary.Status = SunatCpeStatuses.ReviewRequired;
+                    summary.NextAttemptAtUtc = null;
+                    summary.LastError = Limit(message, 2000);
+                }
+            }
+        }
+
         await db.SaveChangesAsync(ct);
     }
 
