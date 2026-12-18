@@ -938,7 +938,7 @@ public class SaleService(
         article.ModificationDate = DateTime.UtcNow;
         await db.SaveChangesAsync();
 
-        await QueueSunatDocumentAsync(sale);
+        await QueueSunatDocumentAsync(sale, schedule);
 
         if (pricing.Customer is not null &&
             (pricing.Benefit is not null || pricing.TypeDiscount is not null))
@@ -1206,7 +1206,7 @@ public class SaleService(
                 locked[item.ArticleId].ModificationDate = DateTime.UtcNow;
             }
             await db.SaveChangesAsync();
-            await QueueSunatDocumentAsync(sale);
+            await QueueSunatDocumentAsync(sale, schedule);
 
             foreach (var item in schedule)
             {
@@ -1240,7 +1240,7 @@ public class SaleService(
             return (false, "La venta no pudo registrarse; se revirtió la operación.");
         }
     }
-    private async Task QueueSunatDocumentAsync(Sale sale)
+    private async Task QueueSunatDocumentAsync(Sale sale, IReadOnlyCollection<SaleInstallment> installments)
     {
         if (sale.CpeType is not (SunatCpeTypes.Invoice or SunatCpeTypes.Receipt))
             throw new InvalidOperationException("La venta no tiene un tipo de comprobante SUNAT.");
@@ -1265,13 +1265,33 @@ public class SaleService(
             detail.MeasurementUnitSnapshot ??= articleSnapshot.MeasurementUnit;
         }
         var issueLocal = DateTime.UtcNow.AddHours(-5);
+        var isCredit = sale.PaymentType == PaymentType.Cuotas;
+        var orderedInstallments = installments.OrderBy(item => item.InstallmentNumber).ToArray();
+        var netPendingAmount = isCredit ? sale.TotalAmount - sale.AmountReceived.GetValueOrDefault() : 0m;
+        if (isCredit && (orderedInstallments.Length == 0 || netPendingAmount <= 0m ||
+            decimal.Round(orderedInstallments.Sum(item => item.InstallmentAmount), 2, MidpointRounding.AwayFromZero) !=
+            decimal.Round(netPendingAmount, 2, MidpointRounding.AwayFromZero)))
+            throw new InvalidOperationException("El cronograma de cuotas no coincide con el saldo pendiente de la venta; no se generó el comprobante SUNAT.");
+
         var snapshot = JsonSerializer.Serialize(new
         {
             schema = "omnistock-sunat-sale-v1",
             issueDate = issueLocal.ToString("yyyy-MM-dd"),
             issueTime = issueLocal.ToString("HH:mm:ss"),
             documentType = sale.CpeType,
+            operationType = "0101",
             currency = "PEN",
+            paymentTerms = new
+            {
+                type = isCredit ? "Credito" : "Contado",
+                netPendingAmount,
+                installments = orderedInstallments.Select(item => new
+                {
+                    number = item.InstallmentNumber,
+                    amount = item.InstallmentAmount,
+                    dueDate = item.DueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                }).ToArray()
+            },
             issuer = new { ruc = issuerRuc, businessName = company.BusinessName.Trim() },
             buyer = new
             {
