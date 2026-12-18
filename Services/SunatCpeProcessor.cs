@@ -501,6 +501,18 @@ public sealed class SunatCpeProcessor(
         var igv = root.GetProperty("igvAmount").GetDecimal();
         var total = root.GetProperty("total").GetDecimal();
         var ruc = SunatIssuerValidator.ValidateAndNormalize(claim.Company.Ruc);
+        XElement[] paymentTermsElements;
+        try
+        {
+            paymentTermsElements = BuildInvoicePaymentTerms(paymentTerms);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or FormatException)
+        {
+            throw new SunatDocumentValidationException(
+                "La información de pago guardada no cumple las reglas de SUNAT. " + ex.Message,
+                ex);
+        }
+
         var businessName = issuer.GetProperty("businessName").GetString() ?? claim.Company.BusinessName;
         if (string.IsNullOrWhiteSpace(businessName))
             throw new InvalidOperationException("La razón social del emisor no está configurada.");
@@ -549,7 +561,7 @@ public sealed class SunatCpeProcessor(
                     new XElement(Cac + "ExternalReference", C("URI", "#signatureOmniStock")))),
             SupplierParty(ruc, businessName, claim.Settings),
             CustomerParty(identityType, identityNumber, buyerName, buyer.GetProperty("address").GetString(), claim.Settings),
-            BuildInvoicePaymentTerms(paymentTerms),
+            paymentTermsElements,
             BuildInvoiceTaxTotal(root.GetProperty("items"), igv),
             new XElement(Cac + "LegalMonetaryTotal",
                 AmountElement("LineExtensionAmount", baseAmount),
