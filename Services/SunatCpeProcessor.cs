@@ -76,6 +76,12 @@ public sealed class SunatCpeProcessor(
                 await ProcessReceiptAsync(claim, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (SunatSubmissionOutcomeUnknownException ex)
+        {
+            logger.LogWarning(ex, "El resultado del envío SUNAT es incierto para {Series}-{Number}, empresa {CompanyId}. Se requiere revisión antes de reenviar.",
+                claim.Document.Series, claim.Document.Number, claim.Document.CompanyId);
+            await MarkReviewRequiredAsync(claim.Document.Id, ex.Message, ct);
+        }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "No se pudo transmitir el comprobante {Series}-{Number} de la empresa {CompanyId}.",
@@ -192,7 +198,8 @@ public sealed class SunatCpeProcessor(
             if (recovered is not null)
                 await ApplyCdrAsync(claim.Document.Id, recovered, ct);
             else
-                throw;
+                throw new SunatSubmissionOutcomeUnknownException(
+                    $"SUNAT no confirmó el resultado del envío de {claim.Document.Series}-{claim.Document.Number}. Consulta su estado antes de cualquier reenvío.", ex);
         }
     }
 
@@ -489,7 +496,7 @@ public sealed class SunatCpeProcessor(
         {
             Content = new StringContent(new XDocument(envelope).ToString(SaveOptions.DisableFormatting), Encoding.UTF8, "text/xml")
         };
-        request.Headers.TryAddWithoutValidation("SOAPAction", "\"\"");
+        request.Headers.TryAddWithoutValidation("SOAPAction", $"\"urn:{method}\"");
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
@@ -584,6 +591,16 @@ public sealed class SunatCpeProcessor(
         document.Status = SunatCpeStatuses.Retry;
         document.LastError = Limit(message, 2000);
         document.NextAttemptAtUtc = next;
+        await db.SaveChangesAsync(ct);
+    }
+
+    private async Task MarkReviewRequiredAsync(int documentId, string message, CancellationToken ct)
+    {
+        var document = await db.SunatElectronicDocuments.FirstOrDefaultAsync(x => x.Id == documentId, ct);
+        if (document is null) return;
+        document.Status = SunatCpeStatuses.ReviewRequired;
+        document.NextAttemptAtUtc = null;
+        document.LastError = Limit(message, 2000);
         await db.SaveChangesAsync(ct);
     }
 
@@ -799,5 +816,8 @@ public sealed class SunatCpeProcessor(
     }
 
     private sealed class SunatSoapException(string message, Exception? innerException = null)
+        : Exception(message, innerException);
+
+    private sealed class SunatSubmissionOutcomeUnknownException(string message, Exception innerException)
         : Exception(message, innerException);
 }
