@@ -33,11 +33,21 @@ public sealed class SunatBillingController(
 
     [HttpGet("documents")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public async Task<IActionResult> GetDocuments()
+    public async Task<IActionResult> GetDocuments(
+        [FromQuery] string? documentType,
+        [FromQuery] string? status,
+        [FromQuery] DateTime? createdFromUtc,
+        [FromQuery] DateTime? createdToUtc,
+        [FromQuery] DateTime? submittedFromUtc,
+        [FromQuery] DateTime? submittedToUtc)
     {
         if (!await access.HasAsync(User, InventoryPermissionCodes.ManageMaster)) return Forbid();
         var companyId = ObtenerEmpresaSegura();
-        return companyId <= 0 ? Unauthorized() : FromServiceResult(await sunatBillingService.GetDocumentsAsync(companyId));
+        if (companyId <= 0) return Unauthorized();
+        if (createdFromUtc > createdToUtc || submittedFromUtc > submittedToUtc)
+            return BadRequest(new { error = "El rango de fechas no es válido." });
+        return FromServiceResult(await sunatBillingService.GetDocumentsAsync(
+            companyId, documentType, status, createdFromUtc, createdToUtc, submittedFromUtc, submittedToUtc));
     }
 
     [HttpPost("documents/{id:int}/recover-receipt")]
