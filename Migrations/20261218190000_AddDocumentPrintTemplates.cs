@@ -3,8 +3,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace InventoryAPI.Migrations;
-[DbContext(typeof(AppDbContext))]
-[Migration("20261218190000_AddDocumentPrintTemplates")]
 public sealed partial class AddDocumentPrintTemplates : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
