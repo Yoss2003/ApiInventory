@@ -114,7 +114,6 @@ public sealed class SunatInvoiceXmlContractTests
     }
 
     [Fact]
-        [Fact]
     public void SignedDocumentContract_RejectsOasisSummaryNamespace()
     {
         XNamespace wrongSummary = "urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-1";
@@ -136,7 +135,8 @@ public sealed class SunatInvoiceXmlContractTests
             wrongXml, "soap-env:Client.0306", fault));
     }
 
-public void SignedDocumentContract_RejectsUnknownUblRoot()
+    [Fact]
+    public void SignedDocumentContract_RejectsUnknownUblRoot()
     {
         var document = new XDocument(new XElement("CreditNote"));
 
