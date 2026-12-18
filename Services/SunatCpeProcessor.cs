@@ -196,11 +196,20 @@ public sealed class SunatCpeProcessor(
             ex is TaskCanceledException && !ct.IsCancellationRequested)
         {
             var recovered = await TryGetInvoiceCdrAsync(claim, ct);
-            if (recovered is not null)
-                await ApplyCdrAsync(claim.Document.Id, recovered, ct);
-            else
+            if (recovered is null)
                 throw new SunatSubmissionOutcomeUnknownException(
                     $"SUNAT no confirmó el resultado del envío de {claim.Document.Series}-{claim.Document.Number}. Consulta su estado antes de cualquier reenvío.", ex);
+
+            try
+            {
+                await ApplyCdrAsync(claim.Document.Id, recovered, ct);
+            }
+            catch (Exception recoveryException) when (recoveryException is not OperationCanceledException)
+            {
+                throw new SunatSubmissionOutcomeUnknownException(
+                    $"SUNAT devolvió una CDR para {claim.Document.Series}-{claim.Document.Number}, pero OmniStock no pudo guardarla. No reenvíes el comprobante; requiere revisión.",
+                    new AggregateException(ex, recoveryException));
+            }
         }
     }
 
