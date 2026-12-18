@@ -64,8 +64,10 @@ public static class SunatInvoiceXmlContract
             throw new InvalidOperationException("InvoiceTypeCode no debe contener listID para el código de operación.");
 
         RequireValue(root, Cbc + "DocumentCurrencyCode", "PEN");
-        ValidatePartyTaxScheme(root, Cac + "AccountingSupplierParty", true);
+        // Validate the legal registration name before the annex address so the
+        // contract reports the most actionable missing issuer field first.
         ValidateIssuerPartyLegalEntity(root);
+        ValidatePartyTaxScheme(root, Cac + "AccountingSupplierParty", true);
         ValidateIssuerPartyIdentification(root);
         ValidatePartyTaxScheme(root, Cac + "AccountingCustomerParty", false);
 
