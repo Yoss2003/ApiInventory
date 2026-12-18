@@ -417,6 +417,7 @@ namespace InventoryAPI.Data
             modelBuilder.Entity<DocumentPrintTemplate>(e =>
             {
                 e.HasIndex(x => new { x.CompanyId, x.DocumentType }).IsUnique();
+                e.Property(x => x.Version).IsConcurrencyToken();
                 e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
             });
             modelBuilder.Entity<SunatDailySummaryDocument>(e =>
