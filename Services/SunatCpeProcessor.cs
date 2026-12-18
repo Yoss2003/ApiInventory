@@ -104,7 +104,7 @@ public sealed class SunatCpeProcessor(
         var document = await db.SunatElectronicDocuments
             .FromSqlInterpolated($"""
                 SELECT * FROM "SunatElectronicDocuments"
-                WHERE "Status" IN ('Queued','Retry','Processing')
+                WHERE "Status" IN ('Queued','Retry')
                   AND ("NextAttemptAtUtc" IS NULL OR "NextAttemptAtUtc" <= {now})
                 ORDER BY "CreatedAtUtc"
                 LIMIT 1 FOR UPDATE SKIP LOCKED
@@ -659,6 +659,30 @@ public sealed class SunatCpeProcessor(
         document.Status = SunatCpeStatuses.ReviewRequired;
         document.NextAttemptAtUtc = null;
         document.LastError = Limit(message, 2000);
+
+        var linkedSummaryIds = await db.SunatDailySummaryDocuments
+            .Where(link => link.ElectronicDocumentId == documentId)
+            .Select(link => link.SummaryId)
+            .Distinct()
+            .ToArrayAsync(ct);
+        if (linkedSummaryIds.Length > 0)
+        {
+            var summaries = await db.SunatDailySummaries
+                .Where(summary => linkedSummaryIds.Contains(summary.Id))
+                .ToListAsync(ct);
+            foreach (var summary in summaries)
+            {
+                // A locally invalid receipt summary was never submitted. Keep its state
+                // aligned with the receipt and require an explicit recovery decision.
+                if (string.IsNullOrWhiteSpace(summary.Ticket) && summary.SubmittedAtUtc is null)
+                {
+                    summary.Status = SunatCpeStatuses.ReviewRequired;
+                    summary.NextAttemptAtUtc = null;
+                    summary.LastError = Limit(message, 2000);
+                }
+            }
+        }
+
         await db.SaveChangesAsync(ct);
     }
 
