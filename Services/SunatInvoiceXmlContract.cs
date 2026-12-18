@@ -57,11 +57,10 @@ public static class SunatInvoiceXmlContract
         var invoiceType = RequireElement(root, Cbc + "InvoiceTypeCode");
         if (invoiceType.Value != "01")
             throw new InvalidOperationException("El tipo de comprobante de una factura debe ser 01.");
+        RequireAttribute(invoiceType, "listID", "0101");
         RequireAttribute(invoiceType, "listAgencyName", "PE:SUNAT");
         RequireAttribute(invoiceType, "listName", "SUNAT:Identificador de Tipo de Documento");
         RequireAttribute(invoiceType, "listURI", "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo01");
-        if (invoiceType.Attribute("listID") is not null)
-            throw new InvalidOperationException("InvoiceTypeCode no debe contener listID para el código de operación.");
 
         RequireValue(root, Cbc + "DocumentCurrencyCode", "PEN");
         // Validate the legal registration name before the annex address so the
@@ -86,6 +85,9 @@ public static class SunatInvoiceXmlContract
         var lineSum = lines.Sum(line => ReadAmount(line, "LineExtensionAmount"));
         if (lineSum != lineTotal || lineTotal != exclusiveTotal || inclusiveTotal != payableTotal)
             throw new InvalidOperationException("Los importes de las líneas y los totales monetarios de la factura no coinciden.");
+
+        ValidatePaymentTerms(root, inclusiveTotal,
+            DateOnly.ParseExact(RequireElement(root, Cbc + "IssueDate").Value, "yyyy-MM-dd", CultureInfo.InvariantCulture));
 
         var taxTotal = RequireElement(root, Cac + "TaxTotal");
         var taxAmount = ReadAmount(taxTotal, "TaxAmount");
@@ -147,6 +149,65 @@ public static class SunatInvoiceXmlContract
             .ToArray();
         if (schemaErrors.Length > 0)
             throw new InvalidOperationException("El XML no cumple el esquema oficial UBL 2.1: " + string.Join(" | ", schemaErrors));
+    }
+
+    private static void ValidatePaymentTerms(XElement root, decimal invoiceTotal, DateOnly issueDate)
+    {
+        var terms = root.Elements(Cac + "PaymentTerms").ToArray();
+        if (terms.Length == 0)
+            throw new InvalidOperationException("Falta cac:PaymentTerms/cbc:ID=FormaPago requerido por SUNAT (3244).");
+
+        foreach (var term in terms)
+            RequireValue(term, Cbc + "ID", "FormaPago");
+
+        var paymentMeans = terms.Select(term => RequireElement(term, Cbc + "PaymentMeansID").Value).ToArray();
+        var cashCount = paymentMeans.Count(value => value == "Contado");
+        var creditCount = paymentMeans.Count(value => value == "Credito");
+        if (cashCount == 1 && creditCount == 0 && paymentMeans.Length == 1)
+        {
+            if (terms[0].Element(Cbc + "Amount") is not null || terms[0].Element(Cbc + "PaymentDueDate") is not null)
+                throw new InvalidOperationException("La forma de pago Contado no debe incluir monto pendiente ni fecha de cuota.");
+            return;
+        }
+
+        if (cashCount != 0 || creditCount != 1)
+            throw new InvalidOperationException("La factura debe indicar una sola forma de pago: Contado o Credito.");
+
+        var creditTerm = terms.Single(term => term.Element(Cbc + "PaymentMeansID")?.Value == "Credito");
+        var pendingAmount = ReadAmount(creditTerm, "Amount");
+        if (pendingAmount <= 0m || pendingAmount > invoiceTotal)
+            throw new InvalidOperationException("El monto neto pendiente de la factura al crédito debe ser positivo y no superar el total.");
+
+        var installments = terms.Where(term =>
+            term.Element(Cbc + "PaymentMeansID")?.Value.StartsWith("Cuota", StringComparison.Ordinal) == true).ToArray();
+        if (installments.Length == 0 || installments.Length != terms.Length - 1)
+            throw new InvalidOperationException("La factura al crédito debe incluir al menos una cuota y no puede mezclar otros tipos de pago.");
+
+        var identifiers = new HashSet<string>(StringComparer.Ordinal);
+        var expectedNumber = 1;
+        decimal installmentTotal = 0m;
+        foreach (var installment in installments)
+        {
+            var id = RequireElement(installment, Cbc + "PaymentMeansID").Value;
+            if (!Regex.IsMatch(id, "^Cuota[0-9]{3}$", RegexOptions.CultureInvariant) ||
+                id != $"Cuota{expectedNumber:D3}" || !identifiers.Add(id))
+                throw new InvalidOperationException("Los identificadores de cuotas deben ser únicos y consecutivos desde Cuota001.");
+
+            var amount = ReadAmount(installment, "Amount");
+            if (amount <= 0m)
+                throw new InvalidOperationException("El importe de cada cuota debe ser mayor que cero.");
+            installmentTotal += amount;
+
+            var dueDateText = RequireElement(installment, Cbc + "PaymentDueDate").Value;
+            if (!DateOnly.TryParseExact(dueDateText, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var dueDate) || dueDate <= issueDate)
+                throw new InvalidOperationException("La fecha de vencimiento de cada cuota debe ser válida y posterior a la emisión.");
+            expectedNumber++;
+        }
+
+        if (decimal.Round(installmentTotal, 2, MidpointRounding.AwayFromZero) !=
+            decimal.Round(pendingAmount, 2, MidpointRounding.AwayFromZero))
+            throw new InvalidOperationException("La suma de las cuotas no coincide con el monto neto pendiente de pago.");
     }
 
     private static void ValidateIssuerPartyLegalEntity(XElement root)
