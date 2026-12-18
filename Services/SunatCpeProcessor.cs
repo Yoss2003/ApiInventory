@@ -62,14 +62,16 @@ public sealed class SunatCpeProcessor(
     private sealed record Claim(SunatElectronicDocument Document, CompanySunatSettings Settings, Company Company, Credentials Credentials);
     private sealed record CdrResult(string Code, string Message, string? ZipBase64);
 
+    private const string LegacySummaryNamespace = "urn:oasis:names:specification:ubl:schema:xsd:SummaryDocuments-2";
+
     public static bool IsLegacySummaryNamespaceRejection(string xml, string faultCode, string faultMessage) =>
         !string.IsNullOrWhiteSpace(xml) &&
         !string.IsNullOrWhiteSpace(faultCode) &&
         !string.IsNullOrWhiteSpace(faultMessage) &&
         faultCode.Contains("Client.0306", StringComparison.OrdinalIgnoreCase) &&
         faultMessage.Contains("unrecognized element", StringComparison.OrdinalIgnoreCase) &&
-        faultMessage.Contains("SummaryDocuments-2", StringComparison.OrdinalIgnoreCase) &&
-        xml.Contains("SummaryDocuments-2", StringComparison.Ordinal);
+        faultMessage.Contains("{" + LegacySummaryNamespace + "}", StringComparison.OrdinalIgnoreCase) &&
+        xml.Contains(LegacySummaryNamespace, StringComparison.Ordinal);
 
     public async Task<(bool Success, string Message)> RecoverReceiptForResubmissionAsync(
         int companyId, int documentId, CancellationToken ct)
