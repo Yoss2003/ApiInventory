@@ -99,9 +99,11 @@ public sealed class SunatCpeProcessor(
                 FOR UPDATE
                 """)
             .FirstOrDefaultAsync(ct);
-        if (summary is null || summary.Ticket is not null || summary.SubmittedAtUtc is not null ||
+        if (summary is null ||
+            summary.Status is not (SunatCpeStatuses.ReviewRequired or SunatCpeStatuses.Processing) ||
+            summary.Ticket is not null || summary.SubmittedAtUtc is not null ||
             summary.SignedXmlBase64 is not null || summary.CdrZipBase64 is not null)
-            return (false, "El resumen tiene un ticket, XML firmado o evidencia de envío; no es seguro reenviarlo.");
+            return (false, "El resumen no cumple los estados y evidencias requeridos para una recuperación segura; no se modificó.");
 
         // Both records are requeued together. The worker will rebuild and sign the
         // SummaryDocuments XML using the corrected contract, preserving the same
