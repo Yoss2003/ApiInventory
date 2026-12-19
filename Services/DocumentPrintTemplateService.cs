@@ -137,7 +137,7 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
             double Number(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.TryGetDouble(out var n) && double.IsFinite(n) ? n : double.NaN;
             var pw=Number(page,"width"); var ph=Number(page,"height");
             if (pw is < 100 or > 2000 || ph is < 100 or > 3000 || elements.GetArrayLength()>100) return false;
-            var types = new HashSet<string> { "text","field","image","table","line","qr" };
+            var types = new HashSet<string> { "text","field","image","table","grid","container","line","qr" };
             var requiredFields = new HashSet<string>(StringComparer.Ordinal) { "issuerName", "issuerRuc", "documentNumber", "issueDate", "total" };
             var foundFields = new HashSet<string>(StringComparer.Ordinal);
             var hasQr = false;
@@ -147,6 +147,8 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
                     !el.TryGetProperty("type",out var type) || type.ValueKind!=JsonValueKind.String || !types.Contains(type.GetString()!)) return false;
                 var x=Number(el,"x"); var y=Number(el,"y"); var w=Number(el,"width"); var h=Number(el,"height");
                 if (x<0 || y<0 || w<=0 || h<=0 || x+w>pw+1 || y+h>ph+1) return false;
+                if (type.GetString() == "grid" && !ValidGrid(el)) return false;
+                if (type.GetString() == "container" && !ValidContainer(el, w, h)) return false;
                 if (type.GetString() == "qr") { hasQr = true; if (w > 227 || h > 227) return false; }
                 if (type.GetString() == "table") hasTable = true;
                 if (el.TryGetProperty("field",out var field) && (field.ValueKind!=JsonValueKind.String || !Fields.Contains(field.GetString()!))) return false;
