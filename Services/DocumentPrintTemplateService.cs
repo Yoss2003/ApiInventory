@@ -189,7 +189,7 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
                 if (!element.TryGetProperty("children", out var children) || children.ValueKind != JsonValueKind.Array || children.GetArrayLength() > 50) return false;
                 foreach (var child in children.EnumerateArray())
                 {
-                    if (!child.TryGetProperty("type", out var childType) || childType.ValueKind != JsonValueKind.String || childType.GetString() is not ("text" or "field")) return false;
+                    if (!child.TryGetProperty("type", out var childType) || childType.ValueKind != JsonValueKind.String || childType.GetString() is not ("text" or "field" or "image" or "line")) return false;
                     var x=Number(child,"x");var y=Number(child,"y");var w=Number(child,"width");var h=Number(child,"height");
                     if(x<0||y<0||w<=0||h<=0||x+w>width||y+h>height)return false;
                     if(child.TryGetProperty("text",out var childText)&&(childText.ValueKind!=JsonValueKind.String||(childText.GetString()?.Length??0)>500))return false;
