@@ -201,7 +201,7 @@ public sealed class DocumentDesignRecognitionService(
             };
             foreach (var node in source)
             {
-                if (node is not JsonObject item || elements.Count >= 80) continue;
+                if (node is not JsonObject item || elements.Count >= 70) continue;
                 var type = item["type"]?.GetValue<string>();
                 if (type is null || !allowedTypes.Contains(type)) continue;
                 if (type == "field")
@@ -235,15 +235,17 @@ public sealed class DocumentDesignRecognitionService(
                 .Select(item => item["field"]?.GetValue<string>())
                 .Where(value => value is not null)
                 .ToHashSet(StringComparer.Ordinal);
+            var requiredFieldIndex = 0;
             foreach (var field in new[] { "issuerName", "issuerRuc", "documentNumber", "issueDate", "total" })
             {
                 if (presentFields.Contains(field)) continue;
                 elements.Add(new JsonObject
                 {
                     ["id"] = $"required-{field}", ["type"] = "field", ["field"] = field,
-                    ["x"] = 48, ["y"] = 40 + elements.Count * 30, ["width"] = 320, ["height"] = 24,
+                    ["x"] = 48, ["y"] = 32 + requiredFieldIndex * 28, ["width"] = 320, ["height"] = 24,
                     ["fontSize"] = 12, ["color"] = "#202938"
                 });
+                requiredFieldIndex++;
             }
             if (!elements.OfType<JsonObject>().Any(item => item["type"]?.GetValue<string>() == "table"))
                 elements.Add(new JsonObject
