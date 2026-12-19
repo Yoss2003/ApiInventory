@@ -8,8 +8,7 @@ namespace InventoryAPI.Controllers;
 [Route("api/company-document-designs")]
 public sealed class CompanyDocumentDesignsController(
     ICompanyDocumentDesignService designs,
-    IDocumentDesignRecognitionService recognition,
-    InventoryAccessPolicy access) : BaseApiController
+    IDocumentDesignRecognitionService recognition) : BaseApiController
 {
     [HttpGet]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
