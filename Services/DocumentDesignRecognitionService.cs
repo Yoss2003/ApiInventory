@@ -190,10 +190,17 @@ public sealed class DocumentDesignRecognitionService(
             if (json.Length > 100_000) return null;
             var root = JsonNode.Parse(json) as JsonObject;
             if (root is null) return null;
+            var detectedMargins = root["page"]?["margins"] as JsonObject;
+            var marginTop = Math.Clamp(ReadNumber(detectedMargins?["top"], 24), 0, 300);
+            var marginRight = Math.Clamp(ReadNumber(detectedMargins?["right"], 24), 0, 300);
+            var marginBottom = Math.Clamp(ReadNumber(detectedMargins?["bottom"], 24), 0, 300);
+            var marginLeft = Math.Clamp(ReadNumber(detectedMargins?["left"], 24), 0, 300);
+            if (marginLeft + marginRight >= 794 || marginTop + marginBottom >= 1123)
+                marginTop = marginRight = marginBottom = marginLeft = 24;
             root["page"] = new JsonObject
             {
                 ["width"] = 794, ["height"] = 1123, ["unit"] = "px", ["format"] = "A4",
-                ["margins"] = new JsonObject { ["top"] = 24, ["right"] = 24, ["bottom"] = 24, ["left"] = 24 }
+                ["margins"] = new JsonObject { ["top"] = marginTop, ["right"] = marginRight, ["bottom"] = marginBottom, ["left"] = marginLeft }
             };
             var source = root["elements"] as JsonArray;
             if (source is null) return null;
