@@ -74,16 +74,22 @@ public sealed class CompanyDocumentDesignService(AppDbContext db) : ICompanyDocu
     {
         if (documentType is not ("01" or "03"))
             return ServiceResult.BadRequest("El tipo debe ser 01 (factura) o 03 (boleta).");
+        await using var transaction = await db.Database.BeginTransactionAsync();
         var rows = await db.CompanyDocumentDesigns.Where(x => x.CompanyId == companyId).ToListAsync();
         var selected = rows.FirstOrDefault(x => x.Id == designId);
         if (selected is null) return ServiceResult.NotFound("No se encontró el diseño de esta empresa.");
         foreach (var row in rows)
         {
-            if (documentType == "01") row.IsActiveForInvoice = row.Id == designId;
-            else row.IsActiveForReceipt = row.Id == designId;
+            if (documentType == "01") row.IsActiveForInvoice = false;
+            else row.IsActiveForReceipt = false;
             row.UpdatedAtUtc = DateTime.UtcNow;
         }
         await db.SaveChangesAsync();
+        if (documentType == "01") selected.IsActiveForInvoice = true;
+        else selected.IsActiveForReceipt = true;
+        selected.UpdatedAtUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
         return ServiceResult.Ok(ToResponse(selected));
     }
 
