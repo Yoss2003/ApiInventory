@@ -1273,13 +1273,22 @@ public class SaleService(
             decimal.Round(netPendingAmount, 2, MidpointRounding.AwayFromZero)))
             throw new InvalidOperationException("El cronograma de cuotas no coincide con el saldo pendiente de la venta; no se generó el comprobante SUNAT.");
 
+        var companyDesign = await db.CompanyDocumentDesigns.AsNoTracking()
+            .Where(x => x.CompanyId == sale.CompanyId &&
+                (sale.CpeType == "01" ? x.IsActiveForInvoice : x.IsActiveForReceipt))
+            .Select(x => new
+            {
+                TemplateJson = sale.CpeType == "01" ? x.InvoiceTemplateJson : x.ReceiptTemplateJson,
+                x.Version
+            })
+            .FirstOrDefaultAsync();
         var savedPrintTemplate = await db.DocumentPrintTemplates.AsNoTracking()
             .Where(x => x.CompanyId == sale.CompanyId && x.DocumentType == sale.CpeType)
             .Select(x => new { x.TemplateJson, x.Version })
             .FirstOrDefaultAsync();
-        var printTemplateJson = savedPrintTemplate?.TemplateJson ??
+        var printTemplateJson = companyDesign?.TemplateJson ?? savedPrintTemplate?.TemplateJson ??
             DocumentPrintTemplateService.GetDefaultTemplateJson(sale.CpeType);
-        var printTemplateVersion = savedPrintTemplate?.Version ?? 0;
+        var printTemplateVersion = companyDesign?.Version ?? savedPrintTemplate?.Version ?? 0;
 
         var snapshot = JsonSerializer.Serialize(new
         {

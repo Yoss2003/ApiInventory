@@ -69,6 +69,7 @@ namespace InventoryAPI.Data
         public DbSet<SunatDailySummary> SunatDailySummaries { get; set; }
         public DbSet<SunatDailySummaryDocument> SunatDailySummaryDocuments { get; set; }
         public DbSet<DocumentPrintTemplate> DocumentPrintTemplates { get; set; }
+        public DbSet<CompanyDocumentDesign> CompanyDocumentDesigns { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -418,6 +419,15 @@ namespace InventoryAPI.Data
             {
                 e.HasIndex(x => new { x.CompanyId, x.DocumentType }).IsUnique();
                 e.Property(x => x.Version).IsConcurrencyToken();
+                e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            });
+            modelBuilder.Entity<CompanyDocumentDesign>(e =>
+            {
+                e.HasIndex(x => x.CompanyId);
+                e.HasIndex(x => new { x.CompanyId, x.IsActiveForInvoice }).IsUnique()
+                    .HasFilter("\"IsActiveForInvoice\" = true");
+                e.HasIndex(x => new { x.CompanyId, x.IsActiveForReceipt }).IsUnique()
+                    .HasFilter("\"IsActiveForReceipt\" = true");
                 e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
             });
             modelBuilder.Entity<SunatDailySummaryDocument>(e =>

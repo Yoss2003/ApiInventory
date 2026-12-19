@@ -20,7 +20,7 @@ public sealed class MigrationSnapshotTests
         var modelDiffer = context.GetService<IMigrationsModelDiffer>();
         var latestMigration = migrationsAssembly.Migrations.Last();
 
-        Assert.Equal("20261218190000_AddDocumentPrintTemplates", latestMigration.Key);
+        Assert.Equal("20261219010000_CompanyDocumentDesignGallery", latestMigration.Key);
 
         var migration = migrationsAssembly.CreateMigration(
             latestMigration.Value,

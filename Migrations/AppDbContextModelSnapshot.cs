@@ -3560,6 +3560,35 @@ namespace InventoryAPI.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("InventoryAPI.Models.CompanyDocumentDesign", b =>
+                {
+                    b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer");
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    b.Property<int>("CompanyId").HasColumnType("integer");
+                    b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<string>("InvoiceTemplateJson").IsRequired().HasColumnType("jsonb");
+                    b.Property<bool>("IsActiveForInvoice").HasColumnType("boolean");
+                    b.Property<bool>("IsActiveForReceipt").HasColumnType("boolean");
+                    b.Property<string>("Name").IsRequired().HasMaxLength(80).HasColumnType("character varying(80)");
+                    b.Property<string>("ReceiptTemplateJson").IsRequired().HasColumnType("jsonb");
+                    b.Property<DateTime>("UpdatedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<int>("Version").HasColumnType("integer");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId");
+                    b.HasIndex("CompanyId", "IsActiveForInvoice").IsUnique().HasFilter("\"IsActiveForInvoice\" = true");
+                    b.HasIndex("CompanyId", "IsActiveForReceipt").IsUnique().HasFilter("\"IsActiveForReceipt\" = true");
+                    b.ToTable("CompanyDocumentDesigns");
+                });
+
+            modelBuilder.Entity("InventoryAPI.Models.CompanyDocumentDesign", b =>
+                {
+                    b.HasOne("InventoryAPI.Models.Company", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
 #pragma warning restore 612, 618
         }
     }
