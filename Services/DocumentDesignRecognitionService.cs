@@ -35,11 +35,11 @@ public sealed class DocumentDesignRecognitionService(
             su distribución visual con precisión: márgenes, bloques, alineaciones, tamaños relativos, tabla, totales y pie.
             El documento es {{(documentType == "01" ? "FACTURA" : "BOLETA")}}.
             Devuelve exclusivamente JSON válido, sin Markdown ni explicaciones, con esta estructura:
-            {"page":{"width":794,"height":1123,"unit":"px","format":"A4"},"elements":[
-              {"id":"unique-id","type":"text|field|image|table|line|qr","x":0,"y":0,"width":100,"height":30,
+            {"page":{"width":794,"height":1123,"unit":"px","format":"A4","margins":{"top":24,"right":24,"bottom":24,"left":24}},"elements":[
+              {"id":"unique-id","type":"text|field|image|table|grid|container|line|qr","x":0,"y":0,"width":100,"height":30,
                "text":"solo texto fijo que realmente aparezca impreso","label":"etiqueta opcional","field":"issuerName|issuerRuc|issuerAddress|customerName|customerDocument|documentNumber|issueDate|currency|subtotal|tax|total|amountInWords",
                "fontSize":12,"fontFamily":"Arial, sans-serif","bold":false,"italic":false,
-               "align":"left|center|right","color":"#202938","background":"transparent"}
+               "align":"left|center|right","color":"#202938","background":"transparent","cells":[["","",""]],"children":[],"borderRadius":8,"borderColor":"#cbd5e1","borderWidth":1}
             ]}
             REGLAS OBLIGATORIAS:
             - La página siempre mide exactamente 794x1123 px (A4).
@@ -51,6 +51,8 @@ public sealed class DocumentDesignRecognitionService(
             - Incluye exactamente al menos estos campos dinámicos separados: issuerName, issuerRuc, documentNumber,
               issueDate y total. Añade issuerAddress, customerName, customerDocument, subtotal, tax y amountInWords
               cuando correspondan a la distribución observada.
+            - Usa grid para tablas de diseño vacías que deban editarse celda por celda; incluye cells como matriz rectangular de cadenas vacías.
+            - Usa container para agrupar bloques visuales relacionados; children debe contener elementos text o field con coordenadas locales dentro del contenedor.
             - Incluye al menos un elemento table y uno qr, colocados donde corresponden visualmente. Incluye image solo
               si se observa un logotipo y line solo si hay separadores.
             - Para la tabla, usa tableColumns cuando sea posible: description, code, quantity, unit, unitPrice, taxableBase, tax, total.
@@ -189,12 +191,13 @@ public sealed class DocumentDesignRecognitionService(
             if (root is null) return null;
             root["page"] = new JsonObject
             {
-                ["width"] = 794, ["height"] = 1123, ["unit"] = "px", ["format"] = "A4"
+                ["width"] = 794, ["height"] = 1123, ["unit"] = "px", ["format"] = "A4",
+                ["margins"] = new JsonObject { ["top"] = 24, ["right"] = 24, ["bottom"] = 24, ["left"] = 24 }
             };
             var source = root["elements"] as JsonArray;
             if (source is null) return null;
             var elements = new JsonArray();
-            var allowedTypes = new HashSet<string>(StringComparer.Ordinal) { "text", "field", "image", "table", "line", "qr" };
+            var allowedTypes = new HashSet<string>(StringComparer.Ordinal) { "text", "field", "image", "table", "grid", "container", "line", "qr" };
             var allowedFields = new HashSet<string>(StringComparer.Ordinal)
             {
                 "issuerName", "issuerRuc", "issuerAddress", "customerName", "customerDocument",
@@ -205,6 +208,48 @@ public sealed class DocumentDesignRecognitionService(
                 if (node is not JsonObject item || elements.Count >= 70) continue;
                 var type = item["type"]?.GetValue<string>();
                 if (type is null || !allowedTypes.Contains(type)) continue;
+                if (type == "grid")
+                {
+                    if (item["cells"] is not JsonArray cells || cells.Count == 0)
+                        item["cells"] = new JsonArray(new JsonArray("", "", ""), new JsonArray("", "", ""), new JsonArray("", "", ""));
+                    else
+                    {
+                        var safeRows = new JsonArray();
+                        foreach (var rowNode in cells.Take(30))
+                        {
+                            if (rowNode is not JsonArray row) continue;
+                            var safeRow = new JsonArray();
+                            foreach (var cell in row.Take(20)) safeRow.Add((cell?.GetValue<string>() ?? string.Empty)[..Math.Min(500, (cell?.GetValue<string>() ?? string.Empty).Length)]);
+                            if (safeRow.Count > 0) safeRows.Add(safeRow);
+                        }
+                        if (safeRows.Count == 0) safeRows.Add(new JsonArray("", "", ""));
+                        item["cells"] = safeRows;
+                    }
+                }
+                if (type == "container")
+                {
+                    if (item["children"] is not JsonArray children) item["children"] = new JsonArray();
+                    else
+                    {
+                        var safeChildren = new JsonArray();
+                        foreach (var childNode in children.Take(50))
+                        {
+                            if (childNode is not JsonObject child) continue;
+                            var childType = child["type"]?.GetValue<string>();
+                            if (childType is not ("text" or "field")) continue;
+                            if (childType == "field") { var childField=child["field"]?.GetValue<string>(); if(childField is null || !allowedFields.Contains(childField)) continue; child.Remove("text"); }
+                            var childWidth=Math.Clamp(ReadNumber(child["width"],Math.Max(40,width-24)),2,Math.Max(2,width-24));
+                            var childHeight=Math.Clamp(ReadNumber(child["height"],24),2,Math.Max(2,height-24));
+                            child["x"]=Math.Clamp(ReadNumber(child["x"],12),0,Math.Max(0,width-childWidth));
+                            child["y"]=Math.Clamp(ReadNumber(child["y"],12),0,Math.Max(0,height-childHeight));
+                            child["width"]=childWidth; child["height"]=childHeight;
+                            safeChildren.Add(child.DeepClone());
+                        }
+                        item["children"]=safeChildren;
+                    }
+                    item["borderRadius"]=Math.Clamp(ReadNumber(item["borderRadius"],8),0,48);
+                    item["padding"]=Math.Clamp(ReadNumber(item["padding"],12),0,40);
+                }
                 if (type == "field")
                 {
                     var field = item["field"]?.GetValue<string>();
@@ -296,13 +341,15 @@ public sealed class DocumentDesignRecognitionService(
                 elements.ValueKind != JsonValueKind.Array || elements.GetArrayLength() is 0 or > 100)
                 return false;
             var rows = elements.EnumerateArray().ToArray();
-            var allowed = new HashSet<string>(StringComparer.Ordinal) { "text", "field", "image", "table", "line", "qr" };
+            var allowed = new HashSet<string>(StringComparer.Ordinal) { "text", "field", "image", "table", "grid", "container", "line", "qr" };
             foreach (var item in rows)
             {
                 if (!item.TryGetProperty("type", out var type) || !allowed.Contains(type.GetString() ?? string.Empty)) return false;
                 if (!Number(item, "x", out var x) || !Number(item, "y", out var y) ||
                     !Number(item, "width", out var w) || !Number(item, "height", out var h) ||
                     x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 794 || y + h > 1123) return false;
+                if (type.GetString() == "grid" && (!item.TryGetProperty("cells", out var cells) || cells.ValueKind != JsonValueKind.Array || cells.GetArrayLength() is < 1 or > 30)) return false;
+                if (type.GetString() == "container" && (!item.TryGetProperty("children", out var children) || children.ValueKind != JsonValueKind.Array || children.GetArrayLength() > 50)) return false;
             }
             var types = rows.Select(x => x.GetProperty("type").GetString()).ToHashSet(StringComparer.Ordinal);
             var requiredFields = new HashSet<string>(StringComparer.Ordinal)
