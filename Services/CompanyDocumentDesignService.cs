@@ -108,6 +108,7 @@ public sealed class CompanyDocumentDesignService(AppDbContext db) : ICompanyDocu
                 elements.GetArrayLength() is < 3 or > 100) return false;
             if (page.TryGetProperty("margins", out var margins))
             {
+                if (margins.ValueKind != JsonValueKind.Object) return false;
                 double Margin(string key) => margins.TryGetProperty(key, out var value) && value.TryGetDouble(out var number) && double.IsFinite(number) ? number : double.NaN;
                 var top=Margin("top");var right=Margin("right");var bottom=Margin("bottom");var left=Margin("left");
                 if (top<0||right<0||bottom<0||left<0||top>300||right>300||bottom>300||left>300||left+right>=794||top+bottom>=1123) return false;
@@ -154,12 +155,14 @@ public sealed class CompanyDocumentDesignService(AppDbContext db) : ICompanyDocu
                     children.GetArrayLength() > 50) return false;
                 foreach (var child in children.EnumerateArray())
                 {
+                    if (child.ValueKind != JsonValueKind.Object) return false;
                     if (!child.TryGetProperty("type", out var childType) || childType.ValueKind != JsonValueKind.String ||
                         childType.GetString() is not ("text" or "field")) return false;
                     if (!Number(child, "x", out var x) || !Number(child, "y", out var y) ||
                         !Number(child, "width", out var w) || !Number(child, "height", out var h) ||
                         x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > width || y + h > height) return false;
                     if (child.TryGetProperty("text", out var text) && (text.ValueKind != JsonValueKind.String || (text.GetString()?.Length ?? 0) > 500)) return false;
+                    if (child.TryGetProperty("field", out var childField) && (childField.ValueKind != JsonValueKind.String || !new HashSet<string>(StringComparer.Ordinal) { "issuerName","issuerRuc","issuerAddress","customerName","customerDocument","documentNumber","issueDate","currency","subtotal","tax","total","amountInWords" }.Contains(childField.GetString() ?? string.Empty))) return false;
                 }
                 return true;
             }
