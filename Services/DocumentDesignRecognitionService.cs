@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text;
-using System.Text.Json;
+using System.Text.Json;\nusing System.Text.Json.Nodes;
 using InventoryAPI.Services.IServices;
 
 namespace InventoryAPI.Services;
@@ -30,22 +30,32 @@ public sealed class DocumentDesignRecognitionService(
         if (string.IsNullOrWhiteSpace(model)) model = "gemini-3.1-flash-lite";
 
         var prompt = $$"""
-            Analiza esta imagen como referencia visual para una representación imprimible A4 de OmniStock.
-            Reconstruye su composición usando exclusivamente estos tipos de elementos:
-            text, field, image, table, line, qr.
+            Eres un motor de reconstrucción de plantillas A4 para OmniStock. Analiza la imagen completa y reproduce
+            su distribución visual con precisión: márgenes, bloques, alineaciones, tamaños relativos, tabla, totales y pie.
             El documento es {{(documentType == "01" ? "FACTURA" : "BOLETA")}}.
-            Devuelve únicamente un objeto JSON con esta estructura:
+            Devuelve exclusivamente JSON válido, sin Markdown ni explicaciones, con esta estructura:
             {"page":{"width":794,"height":1123,"unit":"px","format":"A4"},"elements":[
-              {"id":"...","type":"text|field|image|table|line|qr","x":0,"y":0,"width":100,"height":30,
-               "text":"...","label":"...","field":"issuerName|issuerRuc|issuerAddress|customerName|customerDocument|documentNumber|issueDate|currency|subtotal|tax|total|amountInWords",
+              {"id":"unique-id","type":"text|field|image|table|line|qr","x":0,"y":0,"width":100,"height":30,
+               "text":"solo texto fijo que realmente aparezca impreso","label":"etiqueta opcional","field":"issuerName|issuerRuc|issuerAddress|customerName|customerDocument|documentNumber|issueDate|currency|subtotal|tax|total|amountInWords",
                "fontSize":12,"fontFamily":"Arial, sans-serif","bold":false,"italic":false,
                "align":"left|center|right","color":"#202938","background":"transparent"}
             ]}
-            Ajusta posiciones y tamaños a la hoja A4 de 794x1123 px. No inventes datos personales, RUC, importes ni productos:
-            usa campos dinámicos para datos variables. Usa image para el logotipo, table para los ítems, qr para el código QR
-            y line para separadores. Incluye campos tributarios obligatorios del comprobante aunque no sean claramente visibles:
-            issuerName, issuerRuc, documentNumber, issueDate y total; incluye al menos una tabla y un QR.
-            Máximo 100 elementos. Estima la distribución visual; no añadas textos decorativos que no estén en la referencia.
+            REGLAS OBLIGATORIAS:
+            - La página siempre mide exactamente 794x1123 px (A4).
+            - Cada elemento debe tener id, type, x, y, width y height numéricos; ningún elemento puede salir de la página.
+            - Usa field para TODOS los datos variables. Nunca copies nombres, RUC/NIF, direcciones, fechas, números, importes,
+              monedas, datos de clientes ni productos de la fotografía como valores de ejemplo. Nunca inventes datos.
+            - Para type=field, field debe ser exactamente uno de los identificadores permitidos en el esquema.
+              No agrupes varios datos en un solo field. Por ejemplo, razón social, identificación y dirección son campos separados.
+            - Incluye exactamente al menos estos campos dinámicos separados: issuerName, issuerRuc, documentNumber,
+              issueDate y total. Añade issuerAddress, customerName, customerDocument, subtotal, tax y amountInWords
+              cuando correspondan a la distribución observada.
+            - Incluye al menos un elemento table y uno qr, colocados donde corresponden visualmente. Incluye image solo
+              si se observa un logotipo y line solo si hay separadores.
+            - Para la tabla, usa tableColumns cuando sea posible: description, code, quantity, unit, unitPrice, taxableBase, tax, total.
+            - No dupliques elementos ni superpongas deliberadamente bloques. Mantén espacios entre secciones.
+            - Máximo 80 elementos. Si algún dato no es legible, conserva el campo dinámico correspondiente; no rechaces la imagen.
+            - Si la imagen no muestra una sección, usa una composición limpia y razonable sin inventar textos.
             """;
 
         var payload = new
@@ -72,7 +82,7 @@ public sealed class DocumentDesignRecognitionService(
             generationConfig = new
             {
                 temperature = 0.1,
-                maxOutputTokens = 6000,
+                maxOutputTokens = 8000,
                 responseMimeType = "application/json"
             }
         };
@@ -123,10 +133,14 @@ public sealed class DocumentDesignRecognitionService(
                     .Where(part => part.TryGetProperty("text", out _))
                     .Select(part => part.GetProperty("text").GetString()));
 
-            if (string.IsNullOrWhiteSpace(content) || !ValidTemplate(content))
-                return ServiceResult.BadGateway("La IA devolvió una composición incompleta. Prueba con una imagen más nítida.");
+            if (string.IsNullOrWhiteSpace(content))
+                return ServiceResult.BadGateway("Gemini no devolvió una composición. Comprueba que la imagen muestre el documento completo.");
 
-            return ServiceResult.Ok(new { templateJson = content });
+            var normalized = NormalizeTemplate(content);
+            if (normalized is null || !ValidTemplate(normalized))
+                return ServiceResult.BadGateway("No se pudo construir una plantilla válida a partir de la imagen. Usa una fotografía completa, enfocada, bien iluminada y tomada de frente.");
+
+            return ServiceResult.Ok(new { templateJson = normalized });
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -162,6 +176,106 @@ public sealed class DocumentDesignRecognitionService(
         catch (JsonException)
         {
             return null;
+        }
+    }
+
+    private static string? NormalizeTemplate(string json)
+    {
+        try
+        {
+            if (json.Length > 100_000) return null;
+            var root = JsonNode.Parse(json) as JsonObject;
+            if (root is null) return null;
+            root["page"] = new JsonObject
+            {
+                ["width"] = 794, ["height"] = 1123, ["unit"] = "px", ["format"] = "A4"
+            };
+            var source = root["elements"] as JsonArray;
+            if (source is null) return null;
+            var elements = new JsonArray();
+            var allowedTypes = new HashSet<string>(StringComparer.Ordinal) { "text", "field", "image", "table", "line", "qr" };
+            var allowedFields = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "issuerName", "issuerRuc", "issuerAddress", "customerName", "customerDocument",
+                "documentNumber", "issueDate", "currency", "subtotal", "tax", "total", "amountInWords"
+            };
+            foreach (var node in source)
+            {
+                if (node is not JsonObject item || elements.Count >= 80) continue;
+                var type = item["type"]?.GetValue<string>();
+                if (type is null || !allowedTypes.Contains(type)) continue;
+                if (type == "field")
+                {
+                    var field = item["field"]?.GetValue<string>();
+                    if (field is null || !allowedFields.Contains(field)) continue;
+                    // Dynamic fields must not retain invented/example values from the reference image.
+                    item.Remove("text");
+                }
+                var x = ReadNumber(item["x"], 24);
+                var y = ReadNumber(item["y"], 24);
+                var width = ReadNumber(item["width"], type == "qr" ? 100 : 180);
+                var height = ReadNumber(item["height"], type == "qr" ? 100 : type == "line" ? 2 : 28);
+                width = Math.Clamp(width, 2, 794);
+                height = Math.Clamp(height, 2, 1123);
+                x = Math.Clamp(x, 0, 794 - width);
+                y = Math.Clamp(y, 0, 1123 - height);
+                item["x"] = x;
+                item["y"] = y;
+                item["width"] = width;
+                item["height"] = height;
+                if (string.IsNullOrWhiteSpace(item["id"]?.GetValue<string>()))
+                    item["id"] = $"ai-{elements.Count + 1}";
+                elements.Add(item.DeepClone());
+            }
+
+            if (elements.Count == 0) return null;
+            var presentFields = elements
+                .OfType<JsonObject>()
+                .Where(item => item["type"]?.GetValue<string>() == "field")
+                .Select(item => item["field"]?.GetValue<string>())
+                .Where(value => value is not null)
+                .ToHashSet(StringComparer.Ordinal);
+            foreach (var field in new[] { "issuerName", "issuerRuc", "documentNumber", "issueDate", "total" })
+            {
+                if (presentFields.Contains(field)) continue;
+                elements.Add(new JsonObject
+                {
+                    ["id"] = $"required-{field}", ["type"] = "field", ["field"] = field,
+                    ["x"] = 48, ["y"] = 40 + elements.Count * 30, ["width"] = 320, ["height"] = 24,
+                    ["fontSize"] = 12, ["color"] = "#202938"
+                });
+            }
+            if (!elements.OfType<JsonObject>().Any(item => item["type"]?.GetValue<string>() == "table"))
+                elements.Add(new JsonObject
+                {
+                    ["id"] = "required-items-table", ["type"] = "table", ["x"] = 48, ["y"] = 360,
+                    ["width"] = 698, ["height"] = 220, ["tableStyle"] = "classic",
+                    ["tableColumns"] = new JsonArray("description", "quantity", "unit", "unitPrice", "total")
+                });
+            if (!elements.OfType<JsonObject>().Any(item => item["type"]?.GetValue<string>() == "qr"))
+                elements.Add(new JsonObject
+                {
+                    ["id"] = "required-qr", ["type"] = "qr", ["x"] = 48, ["y"] = 900,
+                    ["width"] = 96, ["height"] = 96
+                });
+            root["elements"] = elements;
+            var normalized = root.ToJsonString();
+            return normalized.Length <= 100_000 ? normalized : null;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            return null;
+        }
+
+        static double ReadNumber(JsonNode? node, double fallback)
+        {
+            if (node is null) return fallback;
+            try
+            {
+                using var value = JsonDocument.Parse(node.ToJsonString());
+                return value.RootElement.TryGetDouble(out var number) && double.IsFinite(number) ? number : fallback;
+            }
+            catch (JsonException) { return fallback; }
         }
     }
 
