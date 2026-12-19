@@ -194,6 +194,14 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
                     if(x<0||y<0||w<=0||h<=0||x+w>width||y+h>height)return false;
                     if(child.TryGetProperty("text",out var childText)&&(childText.ValueKind!=JsonValueKind.String||(childText.GetString()?.Length??0)>500))return false;
                     if(child.TryGetProperty("field",out var childField)&&(childField.ValueKind!=JsonValueKind.String||!Fields.Contains(childField.GetString()!)))return false;
+                    if(child.TryGetProperty("imageUrl",out var childImageUrl))
+                    {
+                        if(childImageUrl.ValueKind!=JsonValueKind.String||childImageUrl.GetString()!.Length>2048)return false;
+                        var value=childImageUrl.GetString()!;
+                        var safeRelative=value.StartsWith("/",StringComparison.Ordinal)&&!value.StartsWith("//",StringComparison.Ordinal);
+                        var safeHttps=Uri.TryCreate(value,UriKind.Absolute,out var uri)&&uri.Scheme==Uri.UriSchemeHttps;
+                        if(!safeRelative&&!safeHttps)return false;
+                    }
                 }
                 return true;
             }
