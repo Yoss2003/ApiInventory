@@ -110,10 +110,29 @@ public sealed class DocumentDesignRecognitionService(
                 !root.TryGetProperty("elements", out var elements) ||
                 elements.ValueKind != JsonValueKind.Array || elements.GetArrayLength() is 0 or > 100)
                 return false;
-            var types = elements.EnumerateArray()
-                .Where(x => x.TryGetProperty("type", out _))
-                .Select(x => x.GetProperty("type").GetString()).ToHashSet(StringComparer.Ordinal);
-            return types.Contains("table") && types.Contains("qr") && types.Contains("field");
+            var rows = elements.EnumerateArray().ToArray();
+            var allowed = new HashSet<string>(StringComparer.Ordinal) { "text", "field", "image", "table", "line", "qr" };
+            foreach (var item in rows)
+            {
+                if (!item.TryGetProperty("type", out var type) || !allowed.Contains(type.GetString() ?? string.Empty)) return false;
+                if (!Number(item, "x", out var x) || !Number(item, "y", out var y) ||
+                    !Number(item, "width", out var w) || !Number(item, "height", out var h) ||
+                    x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 794 || y + h > 1123) return false;
+            }
+            var types = rows.Select(x => x.GetProperty("type").GetString()).ToHashSet(StringComparer.Ordinal);
+            var requiredFields = new HashSet<string>(StringComparer.Ordinal)
+                { "issuerName", "issuerRuc", "documentNumber", "issueDate", "total" };
+            var fields = rows.Where(x => x.GetProperty("type").GetString() == "field" && x.TryGetProperty("field", out _))
+                .Select(x => x.GetProperty("field").GetString()).ToHashSet(StringComparer.Ordinal);
+            return types.Contains("table") && types.Contains("qr") && requiredFields.IsSubsetOf(fields);
+
+            static bool Number(JsonElement element, string name, out double value)
+            {
+                value = 0;
+                return element.TryGetProperty(name, out var property) &&
+                    property.ValueKind == JsonValueKind.Number && property.TryGetDouble(out value) &&
+                    double.IsFinite(value);
+            }
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException)
         {
