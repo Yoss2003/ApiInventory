@@ -106,6 +106,12 @@ public sealed class CompanyDocumentDesignService(AppDbContext db) : ICompanyDocu
                 !page.TryGetProperty("height", out var pageHeight) || !pageHeight.TryGetInt32(out var height) || height != 1123 ||
                 !root.TryGetProperty("elements", out var elements) || elements.ValueKind != JsonValueKind.Array ||
                 elements.GetArrayLength() is < 3 or > 100) return false;
+            if (page.TryGetProperty("margins", out var margins))
+            {
+                double Margin(string key) => margins.TryGetProperty(key, out var value) && value.TryGetDouble(out var number) && double.IsFinite(number) ? number : double.NaN;
+                var top=Margin("top");var right=Margin("right");var bottom=Margin("bottom");var left=Margin("left");
+                if (top<0||right<0||bottom<0||left<0||top>300||right>300||bottom>300||left>300||left+right>=794||top+bottom>=1123) return false;
+            }
 
             var rows = elements.EnumerateArray().ToArray();
             var allowedTypes = new HashSet<string>(StringComparer.Ordinal) { "text", "field", "image", "table", "grid", "container", "line", "qr" };
