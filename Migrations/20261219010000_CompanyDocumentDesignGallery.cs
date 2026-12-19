@@ -1,13 +1,10 @@
 using InventoryAPI.Data;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
 namespace InventoryAPI.Migrations;
 
-[DbContext(typeof(AppDbContext))]
-[Migration("20261219010000_CompanyDocumentDesignGallery")]
 public partial class CompanyDocumentDesignGallery : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
