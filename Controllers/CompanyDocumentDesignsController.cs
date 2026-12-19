@@ -24,7 +24,7 @@ public sealed class CompanyDocumentDesignsController(
     [Consumes("multipart/form-data")]
     public async Task<IActionResult> Analyze([FromForm] IFormFile image, [FromForm] string documentType, CancellationToken cancellationToken)
     {
-        if (!InventoryAccessPolicy.IsManager(User)) return Forbid();
+        if (!InventoryAccessPolicy.IsAdmin(User)) return Forbid();
         if (image is null || image.Length <= 0 || image.Length > 10 * 1024 * 1024)
             return BadRequest(new { error = "La imagen debe pesar entre 1 byte y 10 MB." });
         await using var stream = new MemoryStream();
@@ -37,7 +37,7 @@ public sealed class CompanyDocumentDesignsController(
     [HttpPut("{designId:int}")]
     public async Task<IActionResult> Save(int designId, [FromBody] SaveCompanyDocumentDesignRequest request)
     {
-        if (!InventoryAccessPolicy.IsManager(User)) return Forbid();
+        if (!InventoryAccessPolicy.IsAdmin(User)) return Forbid();
         if (!ModelState.IsValid) return BadRequest(ModelState);
         var companyId = ObtenerEmpresaSegura();
         return companyId <= 0 ? Unauthorized() : FromServiceResult(await designs.SaveAsync(companyId, designId, request));
@@ -46,7 +46,7 @@ public sealed class CompanyDocumentDesignsController(
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] SaveCompanyDocumentDesignRequest request)
     {
-        if (!InventoryAccessPolicy.IsManager(User)) return Forbid();
+        if (!InventoryAccessPolicy.IsAdmin(User)) return Forbid();
         if (!ModelState.IsValid) return BadRequest(ModelState);
         var companyId = ObtenerEmpresaSegura();
         return companyId <= 0 ? Unauthorized() : FromServiceResult(await designs.SaveAsync(companyId, 0, request));
@@ -55,7 +55,7 @@ public sealed class CompanyDocumentDesignsController(
     [HttpDelete("{designId:int}")]
     public async Task<IActionResult> Delete(int designId)
     {
-        if (!InventoryAccessPolicy.IsManager(User)) return Forbid();
+        if (!InventoryAccessPolicy.IsAdmin(User)) return Forbid();
         var companyId = ObtenerEmpresaSegura();
         return companyId <= 0 ? Unauthorized() : FromServiceResult(await designs.DeleteAsync(companyId, designId));
     }
@@ -63,7 +63,7 @@ public sealed class CompanyDocumentDesignsController(
     [HttpPut("{designId:int}/active/{documentType}")]
     public async Task<IActionResult> SetActive(int designId, string documentType)
     {
-        if (!InventoryAccessPolicy.IsManager(User)) return Forbid();
+        if (!InventoryAccessPolicy.IsAdmin(User)) return Forbid();
         var companyId = ObtenerEmpresaSegura();
         return companyId <= 0 ? Unauthorized() : FromServiceResult(await designs.SetActiveAsync(companyId, designId, documentType));
     }
