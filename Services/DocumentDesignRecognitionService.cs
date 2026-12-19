@@ -56,7 +56,8 @@ public sealed class DocumentDesignRecognitionService(
             - Incluye al menos un elemento table y uno qr, colocados donde corresponden visualmente. Incluye image solo
               si se observa un logotipo y line solo si hay separadores.
             - Para la tabla, usa tableColumns cuando sea posible: description, code, quantity, unit, unitPrice, taxableBase, tax, total.
-            - Asigna confidence por elemento: high si la geometría es clara, medium si hay ambigüedad y low si la estimación es débil. No ocultes incertidumbre.\n            - No dupliques elementos ni superpongas deliberadamente bloques. Mantén espacios entre secciones.
+            - Asigna confidence por elemento: high si la geometría es clara, medium si hay ambigüedad y low si la estimación es débil. No ocultes incertidumbre.
+            - No dupliques elementos ni superpongas deliberadamente bloques. Mantén espacios entre secciones.
             - Máximo 80 elementos. Si algún dato no es legible, conserva el campo dinámico correspondiente; no rechaces la imagen.
             - Si la imagen no muestra una sección, usa una composición limpia y razonable sin inventar textos.
             """;
