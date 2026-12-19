@@ -1,4 +1,4 @@
-using System.Net.Http.Headers;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using InventoryAPI.Services.IServices;
@@ -7,7 +7,8 @@ namespace InventoryAPI.Services;
 
 public sealed class DocumentDesignRecognitionService(
     IHttpClientFactory clients,
-    IConfiguration configuration) : IDocumentDesignRecognitionService
+    IConfiguration configuration,
+    ILogger<DocumentDesignRecognitionService> logger) : IDocumentDesignRecognitionService
 {
     private const int MaxImageBytes = 10 * 1024 * 1024;
     private static readonly HashSet<string> SupportedTypes = new(StringComparer.OrdinalIgnoreCase)
@@ -21,11 +22,13 @@ public sealed class DocumentDesignRecognitionService(
         if (!SupportedTypes.Contains(contentType)) return ServiceResult.BadRequest("Sube una imagen JPG, PNG o WEBP.");
         if (imageBytes.Length is 0 or > MaxImageBytes) return ServiceResult.BadRequest("La imagen debe pesar como máximo 10 MB.");
 
-        var apiKey = configuration["OpenAI:ApiKey"];
+        var apiKey = configuration["Gemini:ApiKey"];
         if (string.IsNullOrWhiteSpace(apiKey))
-            return ServiceResult.ServiceUnavailable("El reconocimiento visual no está configurado. Falta OpenAI:ApiKey en el entorno de la API.");
+            return ServiceResult.ServiceUnavailable("El reconocimiento visual no está configurado. Falta Gemini:ApiKey en el entorno de la API.");
 
-        var model = configuration["OpenAI:VisionModel"] ?? "gpt-4.1-mini";
+        var model = configuration["Gemini:Model"];
+        if (string.IsNullOrWhiteSpace(model)) model = "gemini-3.1-flash-lite";
+
         var prompt = $$"""
             Analiza esta imagen como referencia visual para una representación imprimible A4 de OmniStock.
             Reconstruye su composición usando exclusivamente estos tipos de elementos:
@@ -45,55 +48,120 @@ public sealed class DocumentDesignRecognitionService(
             Máximo 100 elementos. Estima la distribución visual; no añadas textos decorativos que no estén en la referencia.
             """;
 
-        var dataUri = $"data:{contentType};base64,{Convert.ToBase64String(imageBytes)}";
         var payload = new
         {
-            model,
-            temperature = 0.1,
-            max_tokens = 6000,
-            response_format = new { type = "json_object" },
-            messages = new object[]
+            contents = new[]
             {
-                new { role = "system", content = "Eres un especialista en reconstrucción de layouts de documentos. Responde solo JSON válido." },
-                new { role = "user", content = new object[]
+                new
+                {
+                    role = "user",
+                    parts = new object[]
                     {
-                        new { type = "text", text = prompt },
-                        new { type = "image_url", image_url = new { url = dataUri, detail = "high" } }
+                        new { text = prompt },
+                        new
+                        {
+                            inlineData = new
+                            {
+                                mimeType = contentType,
+                                data = Convert.ToBase64String(imageBytes)
+                            }
+                        }
                     }
                 }
+            },
+            generationConfig = new
+            {
+                temperature = 0.1,
+                maxOutputTokens = 6000,
+                responseMimeType = "application/json"
             }
         };
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/chat/completions");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+            using var request = new HttpRequestMessage(
+                HttpMethod.Post,
+                $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent");
+            request.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey);
             request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-            using var response = await clients.CreateClient("DocumentDesignVision").SendAsync(request, cancellationToken);
+
+            using var response = await clients.CreateClient("DocumentDesignVision")
+                .SendAsync(request, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+
             if (!response.IsSuccessStatusCode)
-                return ServiceResult.BadGateway("El proveedor de reconocimiento visual no pudo procesar la imagen.");
+            {
+                var providerStatus = ReadProviderStatus(responseBody);
+                logger.LogWarning(
+                    "Gemini document recognition failed with HTTP {StatusCode} and provider status {ProviderStatus}.",
+                    (int)response.StatusCode,
+                    providerStatus ?? "unspecified");
+
+                return response.StatusCode switch
+                {
+                    HttpStatusCode.TooManyRequests =>
+                        ServiceResult.ServiceUnavailable("Se alcanzó el límite gratuito de Gemini. Inténtalo más tarde o revisa la cuota del modelo en Google AI Studio."),
+                    HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized =>
+                        ServiceResult.ServiceUnavailable("Gemini rechazó la autenticación o el acceso al modelo. Revisa la API Key y los permisos del proyecto en Google AI Studio."),
+                    HttpStatusCode.BadRequest =>
+                        ServiceResult.BadGateway("Gemini no pudo procesar la imagen o la solicitud. Verifica el formato y vuelve a intentarlo."),
+                    _ when (int)response.StatusCode >= 500 =>
+                        ServiceResult.BadGateway("Gemini presenta una interrupción temporal. Inténtalo nuevamente más tarde."),
+                    _ => ServiceResult.BadGateway("Gemini no pudo procesar la imagen.")
+                };
+            }
+
             using var envelope = JsonDocument.Parse(responseBody);
-            var content = envelope.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
+            if (!envelope.RootElement.TryGetProperty("candidates", out var candidates) ||
+                candidates.ValueKind != JsonValueKind.Array || candidates.GetArrayLength() == 0)
+                return ServiceResult.BadGateway("Gemini no devolvió una composición. Prueba con una imagen más nítida.");
+
+            var parts = candidates[0].GetProperty("content").GetProperty("parts");
+            var content = string.Join(
+                "",
+                parts.EnumerateArray()
+                    .Where(part => part.TryGetProperty("text", out _))
+                    .Select(part => part.GetProperty("text").GetString()));
+
             if (string.IsNullOrWhiteSpace(content) || !ValidTemplate(content))
                 return ServiceResult.BadGateway("La IA devolvió una composición incompleta. Prueba con una imagen más nítida.");
+
             return ServiceResult.Ok(new { templateJson = content });
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             return ServiceResult.GatewayTimeout("El reconocimiento visual superó el tiempo permitido.");
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException ex)
         {
-            return ServiceResult.BadGateway("No fue posible conectar con el servicio de reconocimiento visual.");
+            logger.LogWarning(ex, "No fue posible conectar con Gemini para el reconocimiento del diseño.");
+            return ServiceResult.BadGateway("No fue posible conectar con Gemini. Inténtalo nuevamente.");
+        }
+        catch (JsonException ex)
+        {
+            logger.LogWarning(ex, "Gemini devolvió una respuesta JSON que no se pudo interpretar.");
+            return ServiceResult.BadGateway("La respuesta del reconocimiento visual no contiene un diseño válido.");
+        }
+        catch (KeyNotFoundException ex)
+        {
+            logger.LogWarning(ex, "La respuesta de Gemini no contiene la composición esperada.");
+            return ServiceResult.BadGateway("La respuesta del reconocimiento visual no contiene la composición esperada.");
+        }
+    }
+
+    private static string? ReadProviderStatus(string responseBody)
+    {
+        try
+        {
+            using var parsed = JsonDocument.Parse(responseBody);
+            return parsed.RootElement.TryGetProperty("error", out var error) &&
+                   error.TryGetProperty("status", out var status)
+                ? status.GetString()
+                : null;
         }
         catch (JsonException)
         {
-            return ServiceResult.BadGateway("La respuesta del reconocimiento visual no contiene un diseño válido.");
-        }
-        catch (KeyNotFoundException)
-        {
-            return ServiceResult.BadGateway("La respuesta del reconocimiento visual no contiene la composición esperada.");
+            return null;
         }
     }
 
