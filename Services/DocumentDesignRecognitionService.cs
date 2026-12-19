@@ -52,7 +52,7 @@ public sealed class DocumentDesignRecognitionService(
               issueDate y total. Añade issuerAddress, customerName, customerDocument, subtotal, tax y amountInWords
               cuando correspondan a la distribución observada.
             - Usa grid para tablas de diseño vacías que deban editarse celda por celda; incluye cells como matriz rectangular de cadenas vacías.
-            - Usa container para agrupar bloques visuales relacionados; children debe contener elementos text o field con coordenadas locales dentro del contenedor.
+            - Usa container para agrupar bloques visuales relacionados; children debe contener elementos text, field, image o line con coordenadas locales dentro del contenedor.
             - Incluye al menos un elemento table y uno qr, colocados donde corresponden visualmente. Incluye image solo
               si se observa un logotipo y line solo si hay separadores.
             - Para la tabla, usa tableColumns cuando sea posible: description, code, quantity, unit, unitPrice, taxableBase, tax, total.
@@ -266,8 +266,10 @@ public sealed class DocumentDesignRecognitionService(
                         {
                             if (childNode is not JsonObject child) continue;
                             var childType = child["type"]?.GetValue<string>();
-                            if (childType is not ("text" or "field")) continue;
+                            if (childType is not ("text" or "field" or "image" or "line")) continue;
                             if (childType == "field") { var childField=child["field"]?.GetValue<string>(); if(childField is null || !allowedFields.Contains(childField)) continue; child.Remove("text"); }
+                            if (childType == "image") { var imageUrl=child["imageUrl"]?.GetValue<string>(); if(string.IsNullOrWhiteSpace(imageUrl) || imageUrl.Length>2048 || (!imageUrl.StartsWith("/",StringComparison.Ordinal) && (!Uri.TryCreate(imageUrl,UriKind.Absolute,out var imageUri) || imageUri.Scheme!=Uri.UriSchemeHttps))) continue; }
+                            if (childType == "line" && child["lineStyle"] is null) child["lineStyle"]="solid";
                             var childWidth=Math.Clamp(ReadNumber(child["width"],Math.Max(40,width-24)),2,Math.Max(2,width-24));
                             var childHeight=Math.Clamp(ReadNumber(child["height"],24),2,Math.Max(2,height-24));
                             child["x"]=Math.Clamp(ReadNumber(child["x"],12),0,Math.Max(0,width-childWidth));
