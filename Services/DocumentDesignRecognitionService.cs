@@ -227,6 +227,25 @@ public sealed class DocumentDesignRecognitionService(
                         item["cells"] = safeRows;
                     }
                 }
+                if (type == "field")
+                {
+                    var field = item["field"]?.GetValue<string>();
+                    if (field is null || !allowedFields.Contains(field)) continue;
+                    // Dynamic fields must not retain invented/example values from the reference image.
+                    item.Remove("text");
+                }
+                var x = ReadNumber(item["x"], 24);
+                var y = ReadNumber(item["y"], 24);
+                var width = ReadNumber(item["width"], type == "qr" ? 100 : 180);
+                var height = ReadNumber(item["height"], type == "qr" ? 100 : type == "line" ? 2 : 28);
+                width = Math.Clamp(width, 2, 794);
+                height = Math.Clamp(height, 2, 1123);
+                x = Math.Clamp(x, 0, 794 - width);
+                y = Math.Clamp(y, 0, 1123 - height);
+                item["x"] = x;
+                item["y"] = y;
+                item["width"] = width;
+                item["height"] = height;
                 if (type == "container")
                 {
                     if (item["children"] is not JsonArray children) item["children"] = new JsonArray();
@@ -251,25 +270,6 @@ public sealed class DocumentDesignRecognitionService(
                     item["borderRadius"]=Math.Clamp(ReadNumber(item["borderRadius"],8),0,48);
                     item["padding"]=Math.Clamp(ReadNumber(item["padding"],12),0,40);
                 }
-                if (type == "field")
-                {
-                    var field = item["field"]?.GetValue<string>();
-                    if (field is null || !allowedFields.Contains(field)) continue;
-                    // Dynamic fields must not retain invented/example values from the reference image.
-                    item.Remove("text");
-                }
-                var x = ReadNumber(item["x"], 24);
-                var y = ReadNumber(item["y"], 24);
-                var width = ReadNumber(item["width"], type == "qr" ? 100 : 180);
-                var height = ReadNumber(item["height"], type == "qr" ? 100 : type == "line" ? 2 : 28);
-                width = Math.Clamp(width, 2, 794);
-                height = Math.Clamp(height, 2, 1123);
-                x = Math.Clamp(x, 0, 794 - width);
-                y = Math.Clamp(y, 0, 1123 - height);
-                item["x"] = x;
-                item["y"] = y;
-                item["width"] = width;
-                item["height"] = height;
                 if (string.IsNullOrWhiteSpace(item["id"]?.GetValue<string>()))
                     item["id"] = $"ai-{elements.Count + 1}";
                 elements.Add(item.DeepClone());
