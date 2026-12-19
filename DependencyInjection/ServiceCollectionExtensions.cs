@@ -40,6 +40,8 @@ public static class ServiceCollectionExtensions
         services.AddHttpClient();
         services.AddHttpClient("BrevoTransactionalEmail", client =>
             client.Timeout = TimeSpan.FromSeconds(20));
+        services.AddHttpClient("DocumentDesignVision", client =>
+            client.Timeout = TimeSpan.FromSeconds(90));
         services.AddSingleton<ExcelWorkbookBuilder>();
 
         services.AddScoped<IDecolectaTokenProvider, DecolectaTokenProvider>();
@@ -94,6 +96,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ISunatBillingService, SunatBillingService>();
         services.AddScoped<IDocumentPrintTemplateService, DocumentPrintTemplateService>();
         services.AddScoped<ICompanyDocumentDesignService, CompanyDocumentDesignService>();
+        services.AddScoped<IDocumentDesignRecognitionService, DocumentDesignRecognitionService>();
         services.AddScoped<SunatCpeProcessor>();
         services.AddSingleton<IPaymentCredentialProtector, PaymentCredentialProtector>();
         services.AddScoped<ICompanyPaymentAccountService, CompanyPaymentAccountService>();
