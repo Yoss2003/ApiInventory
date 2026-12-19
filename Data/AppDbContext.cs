@@ -69,6 +69,7 @@ namespace InventoryAPI.Data
         public DbSet<SunatDailySummary> SunatDailySummaries { get; set; }
         public DbSet<SunatDailySummaryDocument> SunatDailySummaryDocuments { get; set; }
         public DbSet<DocumentPrintTemplate> DocumentPrintTemplates { get; set; }
+        public DbSet<CompanyDocumentDesign> CompanyDocumentDesigns { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
