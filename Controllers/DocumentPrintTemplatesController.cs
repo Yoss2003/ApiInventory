@@ -10,7 +10,6 @@ public sealed class DocumentPrintTemplatesController(IDocumentPrintTemplateServi
     [ResponseCache(NoStore=true, Location=ResponseCacheLocation.None)]
     public async Task<IActionResult> Get(string documentType)
     {
-        if (!await access.HasAsync(User, InventoryPermissionCodes.ManageMaster)) return Forbid();
         var companyId=ObtenerEmpresaSegura();
         return companyId<=0 ? Unauthorized() : FromServiceResult(await templates.GetAsync(companyId,documentType));
     }
@@ -18,7 +17,6 @@ public sealed class DocumentPrintTemplatesController(IDocumentPrintTemplateServi
     [ResponseCache(NoStore=true, Location=ResponseCacheLocation.None)]
     public async Task<IActionResult> GetDocumentData(int documentId)
     {
-        if (!await access.HasAsync(User, InventoryPermissionCodes.ManageMaster)) return Forbid();
         var companyId=ObtenerEmpresaSegura();
         return companyId<=0 ? Unauthorized() : FromServiceResult(await templates.GetDocumentDataAsync(companyId,documentId));
     }
