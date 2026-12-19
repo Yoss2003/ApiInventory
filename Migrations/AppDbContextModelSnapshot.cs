@@ -3575,8 +3575,8 @@ namespace InventoryAPI.Migrations
                     b.Property<int>("Version").HasColumnType("integer");
                     b.HasKey("Id");
                     b.HasIndex("CompanyId");
-                    b.HasIndex("CompanyId", "IsActiveForInvoice").IsUnique().HasFilter("\\"IsActiveForInvoice\\" = true");
-                    b.HasIndex("CompanyId", "IsActiveForReceipt").IsUnique().HasFilter("\\"IsActiveForReceipt\\" = true");
+                    b.HasIndex("CompanyId", "IsActiveForInvoice").IsUnique().HasFilter("\"IsActiveForInvoice\" = true");
+                    b.HasIndex("CompanyId", "IsActiveForReceipt").IsUnique().HasFilter("\"IsActiveForReceipt\" = true");
                     b.ToTable("CompanyDocumentDesigns");
                 });
 
