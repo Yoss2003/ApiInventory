@@ -421,6 +421,15 @@ namespace InventoryAPI.Data
                 e.Property(x => x.Version).IsConcurrencyToken();
                 e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
             });
+            modelBuilder.Entity<CompanyDocumentDesign>(e =>
+            {
+                e.HasIndex(x => x.CompanyId);
+                e.HasIndex(x => new { x.CompanyId, x.IsActiveForInvoice }).IsUnique()
+                    .HasFilter("\"IsActiveForInvoice\" = true");
+                e.HasIndex(x => new { x.CompanyId, x.IsActiveForReceipt }).IsUnique()
+                    .HasFilter("\"IsActiveForReceipt\" = true");
+                e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            });
             modelBuilder.Entity<SunatDailySummaryDocument>(e =>
             {
                 e.HasIndex(x => new { x.SummaryId, x.ElectronicDocumentId }).IsUnique();
