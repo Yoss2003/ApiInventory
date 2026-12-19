@@ -122,7 +122,7 @@ public sealed class CompanyDocumentDesignService(AppDbContext db) : ICompanyDocu
                 { "issuerName", "issuerRuc", "documentNumber", "issueDate", "total" };
             var fields = rows.Where(x => x.GetProperty("type").GetString() == "field" &&
                     x.TryGetProperty("field", out var field) && field.ValueKind == JsonValueKind.String)
-                .Select(x => x.GetProperty("field").GetString()).ToHashSet(StringComparer.Ordinal);
+                .Select(x => x.GetProperty("field").GetString() ?? string.Empty).ToHashSet(StringComparer.Ordinal);
             return types.Contains("table") && types.Contains("qr") && requiredFields.IsSubsetOf(fields);
 
             static bool Number(JsonElement element, string name, out double value)
