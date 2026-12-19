@@ -108,7 +108,7 @@ public sealed class CompanyDocumentDesignService(AppDbContext db) : ICompanyDocu
                 elements.GetArrayLength() is < 3 or > 100) return false;
 
             var rows = elements.EnumerateArray().ToArray();
-            var allowedTypes = new HashSet<string>(StringComparer.Ordinal) { "text", "field", "image", "table", "line", "qr" };
+            var allowedTypes = new HashSet<string>(StringComparer.Ordinal) { "text", "field", "image", "table", "grid", "container", "line", "qr" };
             foreach (var item in rows)
             {
                 if (!item.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String ||
@@ -116,6 +116,8 @@ public sealed class CompanyDocumentDesignService(AppDbContext db) : ICompanyDocu
                 if (!Number(item, "x", out var x) || !Number(item, "y", out var y) ||
                     !Number(item, "width", out var w) || !Number(item, "height", out var h) ||
                     x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 794 || y + h > 1123) return false;
+                if (type.GetString() == "grid" && !ValidGrid(item)) return false;
+                if (type.GetString() == "container" && !ValidContainer(item, w, h)) return false;
             }
             var types = rows.Select(x => x.GetProperty("type").GetString()).ToHashSet(StringComparer.Ordinal);
             var requiredFields = new HashSet<string>(StringComparer.Ordinal)
@@ -125,6 +127,36 @@ public sealed class CompanyDocumentDesignService(AppDbContext db) : ICompanyDocu
                 .Select(x => x.GetProperty("field").GetString() ?? string.Empty).ToHashSet(StringComparer.Ordinal);
             return types.Contains("table") && types.Contains("qr") && requiredFields.IsSubsetOf(fields);
 
+            static bool ValidGrid(JsonElement element)
+            {
+                if (!element.TryGetProperty("cells", out var cells) || cells.ValueKind != JsonValueKind.Array ||
+                    cells.GetArrayLength() is < 1 or > 30) return false;
+                var columnCount = -1;
+                foreach (var row in cells.EnumerateArray())
+                {
+                    if (row.ValueKind != JsonValueKind.Array || row.GetArrayLength() is < 1 or > 20) return false;
+                    if (columnCount < 0) columnCount = row.GetArrayLength();
+                    if (row.GetArrayLength() != columnCount) return false;
+                    foreach (var cell in row.EnumerateArray())
+                        if (cell.ValueKind != JsonValueKind.String || (cell.GetString()?.Length ?? 0) > 500) return false;
+                }
+                return true;
+            }
+            static bool ValidContainer(JsonElement element, double width, double height)
+            {
+                if (!element.TryGetProperty("children", out var children) || children.ValueKind != JsonValueKind.Array ||
+                    children.GetArrayLength() > 50) return false;
+                foreach (var child in children.EnumerateArray())
+                {
+                    if (!child.TryGetProperty("type", out var childType) || childType.ValueKind != JsonValueKind.String ||
+                        childType.GetString() is not ("text" or "field")) return false;
+                    if (!Number(child, "x", out var x) || !Number(child, "y", out var y) ||
+                        !Number(child, "width", out var w) || !Number(child, "height", out var h) ||
+                        x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > width || y + h > height) return false;
+                    if (child.TryGetProperty("text", out var text) && (text.ValueKind != JsonValueKind.String || (text.GetString()?.Length ?? 0) > 500)) return false;
+                }
+                return true;
+            }
             static bool Number(JsonElement element, string name, out double value)
             {
                 value = 0;
