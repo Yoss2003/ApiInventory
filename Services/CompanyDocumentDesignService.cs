@@ -157,11 +157,19 @@ public sealed class CompanyDocumentDesignService(AppDbContext db) : ICompanyDocu
                 {
                     if (child.ValueKind != JsonValueKind.Object) return false;
                     if (!child.TryGetProperty("type", out var childType) || childType.ValueKind != JsonValueKind.String ||
-                        childType.GetString() is not ("text" or "field")) return false;
+                        childType.GetString() is not ("text" or "field" or "image" or "line")) return false;
                     if (!Number(child, "x", out var x) || !Number(child, "y", out var y) ||
                         !Number(child, "width", out var w) || !Number(child, "height", out var h) ||
                         x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > width || y + h > height) return false;
                     if (child.TryGetProperty("text", out var text) && (text.ValueKind != JsonValueKind.String || (text.GetString()?.Length ?? 0) > 500)) return false;
+                    if (child.TryGetProperty("imageUrl", out var imageUrl))
+                    {
+                        if (imageUrl.ValueKind != JsonValueKind.String || imageUrl.GetString()!.Length > 2048) return false;
+                        var value = imageUrl.GetString()!;
+                        var safeRelative = value.StartsWith("/", StringComparison.Ordinal) && !value.StartsWith("//", StringComparison.Ordinal);
+                        var safeHttps = Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps;
+                        if (!safeRelative && !safeHttps) return false;
+                    }
                     if (child.TryGetProperty("field", out var childField) && (childField.ValueKind != JsonValueKind.String || !new HashSet<string>(StringComparer.Ordinal) { "issuerName","issuerRuc","issuerAddress","customerName","customerDocument","documentNumber","issueDate","currency","subtotal","tax","total","amountInWords" }.Contains(childField.GetString() ?? string.Empty))) return false;
                 }
                 return true;
