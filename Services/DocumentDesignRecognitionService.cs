@@ -234,6 +234,8 @@ public sealed class DocumentDesignRecognitionService(
                         item["cells"] = safeRows;
                     }
                 }
+                var confidence = item["confidence"]?.GetValue<string>();
+                if (confidence is not ("high" or "medium" or "low")) item.Remove("confidence");
                 if (type == "field")
                 {
                     var field = item["field"]?.GetValue<string>();
