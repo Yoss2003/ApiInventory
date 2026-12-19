@@ -30,16 +30,16 @@ public sealed class DocumentDesignRecognitionService(
         var model = configuration["Gemini:Model"];
         if (string.IsNullOrWhiteSpace(model)) model = "gemini-3.1-flash-lite";
 
-        var prompt = $$"""
+        var prompt = """
             Eres un motor de reconstrucción de plantillas A4 para OmniStock. Analiza la imagen completa y reproduce
             su distribución visual con precisión: márgenes, bloques, alineaciones, tamaños relativos, tabla, totales y pie.
-            El documento es {{(documentType == "01" ? "FACTURA" : "BOLETA")}}.
+            El documento es __DOCUMENT_TYPE__.
             Devuelve exclusivamente JSON válido, sin Markdown ni explicaciones, con esta estructura:
-            {"page":{"width":794,"height":1123,"unit":"px","format":"A4"},"elements":[
-              {"id":"unique-id","type":"text|field|image|table|line|qr","x":0,"y":0,"width":100,"height":30,
+            {"page":{"width":794,"height":1123,"unit":"px","format":"A4","margins":{"top":24,"right":24,"bottom":24,"left":24}},"elements":[
+              {"id":"unique-id","type":"text|field|image|table|grid|container|line|qr","x":0,"y":0,"width":100,"height":30,
                "text":"solo texto fijo que realmente aparezca impreso","label":"etiqueta opcional","field":"issuerName|issuerRuc|issuerAddress|customerName|customerDocument|documentNumber|issueDate|currency|subtotal|tax|total|amountInWords",
                "fontSize":12,"fontFamily":"Arial, sans-serif","bold":false,"italic":false,
-               "align":"left|center|right","color":"#202938","background":"transparent"}
+               "align":"left|center|right","color":"#202938","background":"transparent","cells":[["","",""]],"children":[],"borderRadius":8,"borderColor":"#cbd5e1","borderWidth":1,"confidence":"high|medium|low"}
             ]}
             REGLAS OBLIGATORIAS:
             - La página siempre mide exactamente 794x1123 px (A4).
@@ -51,13 +51,17 @@ public sealed class DocumentDesignRecognitionService(
             - Incluye exactamente al menos estos campos dinámicos separados: issuerName, issuerRuc, documentNumber,
               issueDate y total. Añade issuerAddress, customerName, customerDocument, subtotal, tax y amountInWords
               cuando correspondan a la distribución observada.
+            - Usa grid para tablas de diseño vacías que deban editarse celda por celda; incluye cells como matriz rectangular de cadenas vacías.
+            - Usa container para agrupar bloques visuales relacionados; children debe contener elementos text, field, image o line con coordenadas locales dentro del contenedor.
             - Incluye al menos un elemento table y uno qr, colocados donde corresponden visualmente. Incluye image solo
               si se observa un logotipo y line solo si hay separadores.
             - Para la tabla, usa tableColumns cuando sea posible: description, code, quantity, unit, unitPrice, taxableBase, tax, total.
+            - Asigna confidence por elemento: high si la geometría es clara, medium si hay ambigüedad y low si la estimación es débil. No ocultes incertidumbre.
             - No dupliques elementos ni superpongas deliberadamente bloques. Mantén espacios entre secciones.
             - Máximo 80 elementos. Si algún dato no es legible, conserva el campo dinámico correspondiente; no rechaces la imagen.
             - Si la imagen no muestra una sección, usa una composición limpia y razonable sin inventar textos.
             """;
+        prompt = prompt.Replace("__DOCUMENT_TYPE__", documentType == "01" ? "FACTURA" : "BOLETA", StringComparison.Ordinal);
 
         var payload = new
         {
@@ -187,14 +191,22 @@ public sealed class DocumentDesignRecognitionService(
             if (json.Length > 100_000) return null;
             var root = JsonNode.Parse(json) as JsonObject;
             if (root is null) return null;
+            var detectedMargins = root["page"]?["margins"] as JsonObject;
+            var marginTop = Math.Clamp(ReadNumber(detectedMargins?["top"], 24), 0, 300);
+            var marginRight = Math.Clamp(ReadNumber(detectedMargins?["right"], 24), 0, 300);
+            var marginBottom = Math.Clamp(ReadNumber(detectedMargins?["bottom"], 24), 0, 300);
+            var marginLeft = Math.Clamp(ReadNumber(detectedMargins?["left"], 24), 0, 300);
+            if (marginLeft + marginRight >= 794 || marginTop + marginBottom >= 1123)
+                marginTop = marginRight = marginBottom = marginLeft = 24;
             root["page"] = new JsonObject
             {
-                ["width"] = 794, ["height"] = 1123, ["unit"] = "px", ["format"] = "A4"
+                ["width"] = 794, ["height"] = 1123, ["unit"] = "px", ["format"] = "A4",
+                ["margins"] = new JsonObject { ["top"] = marginTop, ["right"] = marginRight, ["bottom"] = marginBottom, ["left"] = marginLeft }
             };
             var source = root["elements"] as JsonArray;
             if (source is null) return null;
             var elements = new JsonArray();
-            var allowedTypes = new HashSet<string>(StringComparer.Ordinal) { "text", "field", "image", "table", "line", "qr" };
+            var allowedTypes = new HashSet<string>(StringComparer.Ordinal) { "text", "field", "image", "table", "grid", "container", "line", "qr" };
             var allowedFields = new HashSet<string>(StringComparer.Ordinal)
             {
                 "issuerName", "issuerRuc", "issuerAddress", "customerName", "customerDocument",
@@ -205,6 +217,26 @@ public sealed class DocumentDesignRecognitionService(
                 if (node is not JsonObject item || elements.Count >= 70) continue;
                 var type = item["type"]?.GetValue<string>();
                 if (type is null || !allowedTypes.Contains(type)) continue;
+                if (type == "grid")
+                {
+                    if (item["cells"] is not JsonArray cells || cells.Count == 0)
+                        item["cells"] = new JsonArray(new JsonArray("", "", ""), new JsonArray("", "", ""), new JsonArray("", "", ""));
+                    else
+                    {
+                        var safeRows = new JsonArray();
+                        foreach (var rowNode in cells.Take(30))
+                        {
+                            if (rowNode is not JsonArray row) continue;
+                            var safeRow = new JsonArray();
+                            foreach (var cell in row.Take(20)) safeRow.Add((cell?.GetValue<string>() ?? string.Empty)[..Math.Min(500, (cell?.GetValue<string>() ?? string.Empty).Length)]);
+                            if (safeRow.Count > 0) safeRows.Add(safeRow);
+                        }
+                        if (safeRows.Count == 0) safeRows.Add(new JsonArray("", "", ""));
+                        item["cells"] = safeRows;
+                    }
+                }
+                var confidence = item["confidence"]?.GetValue<string>();
+                if (confidence is not ("high" or "medium" or "low")) item.Remove("confidence");
                 if (type == "field")
                 {
                     var field = item["field"]?.GetValue<string>();
@@ -224,6 +256,32 @@ public sealed class DocumentDesignRecognitionService(
                 item["y"] = y;
                 item["width"] = width;
                 item["height"] = height;
+                if (type == "container")
+                {
+                    if (item["children"] is not JsonArray children) item["children"] = new JsonArray();
+                    else
+                    {
+                        var safeChildren = new JsonArray();
+                        foreach (var childNode in children.Take(50))
+                        {
+                            if (childNode is not JsonObject child) continue;
+                            var childType = child["type"]?.GetValue<string>();
+                            if (childType is not ("text" or "field" or "image" or "line")) continue;
+                            if (childType == "field") { var childField=child["field"]?.GetValue<string>(); if(childField is null || !allowedFields.Contains(childField)) continue; child.Remove("text"); }
+                            if (childType == "image") { var imageUrl=child["imageUrl"]?.GetValue<string>(); if(string.IsNullOrWhiteSpace(imageUrl) || imageUrl.Length>2048 || (!imageUrl.StartsWith("/",StringComparison.Ordinal) && (!Uri.TryCreate(imageUrl,UriKind.Absolute,out var imageUri) || imageUri.Scheme!=Uri.UriSchemeHttps))) continue; }
+                            if (childType == "line" && child["lineStyle"] is null) child["lineStyle"]="solid";
+                            var childWidth=Math.Clamp(ReadNumber(child["width"],Math.Max(40,width-24)),2,Math.Max(2,width-24));
+                            var childHeight=Math.Clamp(ReadNumber(child["height"],24),2,Math.Max(2,height-24));
+                            child["x"]=Math.Clamp(ReadNumber(child["x"],12),0,Math.Max(0,width-childWidth));
+                            child["y"]=Math.Clamp(ReadNumber(child["y"],12),0,Math.Max(0,height-childHeight));
+                            child["width"]=childWidth; child["height"]=childHeight;
+                            safeChildren.Add(child.DeepClone());
+                        }
+                        item["children"]=safeChildren;
+                    }
+                    item["borderRadius"]=Math.Clamp(ReadNumber(item["borderRadius"],8),0,48);
+                    item["padding"]=Math.Clamp(ReadNumber(item["padding"],12),0,40);
+                }
                 if (string.IsNullOrWhiteSpace(item["id"]?.GetValue<string>()))
                     item["id"] = $"ai-{elements.Count + 1}";
                 elements.Add(item.DeepClone());
@@ -296,13 +354,15 @@ public sealed class DocumentDesignRecognitionService(
                 elements.ValueKind != JsonValueKind.Array || elements.GetArrayLength() is 0 or > 100)
                 return false;
             var rows = elements.EnumerateArray().ToArray();
-            var allowed = new HashSet<string>(StringComparer.Ordinal) { "text", "field", "image", "table", "line", "qr" };
+            var allowed = new HashSet<string>(StringComparer.Ordinal) { "text", "field", "image", "table", "grid", "container", "line", "qr" };
             foreach (var item in rows)
             {
                 if (!item.TryGetProperty("type", out var type) || !allowed.Contains(type.GetString() ?? string.Empty)) return false;
                 if (!Number(item, "x", out var x) || !Number(item, "y", out var y) ||
                     !Number(item, "width", out var w) || !Number(item, "height", out var h) ||
                     x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 794 || y + h > 1123) return false;
+                if (type.GetString() == "grid" && (!item.TryGetProperty("cells", out var cells) || cells.ValueKind != JsonValueKind.Array || cells.GetArrayLength() is < 1 or > 30)) return false;
+                if (type.GetString() == "container" && (!item.TryGetProperty("children", out var children) || children.ValueKind != JsonValueKind.Array || children.GetArrayLength() > 50)) return false;
             }
             var types = rows.Select(x => x.GetProperty("type").GetString()).ToHashSet(StringComparer.Ordinal);
             var requiredFields = new HashSet<string>(StringComparer.Ordinal)

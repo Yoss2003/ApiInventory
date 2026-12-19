@@ -137,7 +137,13 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
             double Number(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.TryGetDouble(out var n) && double.IsFinite(n) ? n : double.NaN;
             var pw=Number(page,"width"); var ph=Number(page,"height");
             if (pw is < 100 or > 2000 || ph is < 100 or > 3000 || elements.GetArrayLength()>100) return false;
-            var types = new HashSet<string> { "text","field","image","table","line","qr" };
+            if (page.TryGetProperty("margins", out var margins))
+            {
+                double Margin(string key) => margins.TryGetProperty(key, out var value) && value.TryGetDouble(out var number) && double.IsFinite(number) ? number : double.NaN;
+                var top=Margin("top");var right=Margin("right");var bottom=Margin("bottom");var left=Margin("left");
+                if (top<0||right<0||bottom<0||left<0||top>300||right>300||bottom>300||left>300||left+right>=pw||top+bottom>=ph) return false;
+            }
+            var types = new HashSet<string> { "text","field","image","table","grid","container","line","qr" };
             var requiredFields = new HashSet<string>(StringComparer.Ordinal) { "issuerName", "issuerRuc", "documentNumber", "issueDate", "total" };
             var foundFields = new HashSet<string>(StringComparer.Ordinal);
             var hasQr = false;
@@ -147,6 +153,8 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
                     !el.TryGetProperty("type",out var type) || type.ValueKind!=JsonValueKind.String || !types.Contains(type.GetString()!)) return false;
                 var x=Number(el,"x"); var y=Number(el,"y"); var w=Number(el,"width"); var h=Number(el,"height");
                 if (x<0 || y<0 || w<=0 || h<=0 || x+w>pw+1 || y+h>ph+1) return false;
+                if (type.GetString() == "grid" && !ValidGrid(el)) return false;
+                if (type.GetString() == "container" && !ValidContainer(el, w, h)) return false;
                 if (type.GetString() == "qr") { hasQr = true; if (w > 227 || h > 227) return false; }
                 if (type.GetString() == "table") hasTable = true;
                 if (el.TryGetProperty("field",out var field) && (field.ValueKind!=JsonValueKind.String || !Fields.Contains(field.GetString()!))) return false;
@@ -161,6 +169,41 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
                     var safeHttps = Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps;
                     if (!safeRelative && !safeHttps) return false;
                 }
+            }
+            static bool ValidGrid(JsonElement element)
+            {
+                if (!element.TryGetProperty("cells", out var cells) || cells.ValueKind != JsonValueKind.Array || cells.GetArrayLength() is < 1 or > 30) return false;
+                var columnCount = -1;
+                foreach (var row in cells.EnumerateArray())
+                {
+                    if (row.ValueKind != JsonValueKind.Array || row.GetArrayLength() is < 1 or > 20) return false;
+                    if (columnCount < 0) columnCount = row.GetArrayLength();
+                    if (row.GetArrayLength() != columnCount) return false;
+                    foreach (var cell in row.EnumerateArray())
+                        if (cell.ValueKind != JsonValueKind.String || (cell.GetString()?.Length ?? 0) > 500) return false;
+                }
+                return true;
+            }
+            bool ValidContainer(JsonElement element, double width, double height)
+            {
+                if (!element.TryGetProperty("children", out var children) || children.ValueKind != JsonValueKind.Array || children.GetArrayLength() > 50) return false;
+                foreach (var child in children.EnumerateArray())
+                {
+                    if (!child.TryGetProperty("type", out var childType) || childType.ValueKind != JsonValueKind.String || childType.GetString() is not ("text" or "field" or "image" or "line")) return false;
+                    var x=Number(child,"x");var y=Number(child,"y");var w=Number(child,"width");var h=Number(child,"height");
+                    if(x<0||y<0||w<=0||h<=0||x+w>width||y+h>height)return false;
+                    if(child.TryGetProperty("text",out var childText)&&(childText.ValueKind!=JsonValueKind.String||(childText.GetString()?.Length??0)>500))return false;
+                    if(child.TryGetProperty("field",out var childField)&&(childField.ValueKind!=JsonValueKind.String||!Fields.Contains(childField.GetString()!)))return false;
+                    if(child.TryGetProperty("imageUrl",out var childImageUrl))
+                    {
+                        if(childImageUrl.ValueKind!=JsonValueKind.String||childImageUrl.GetString()!.Length>2048)return false;
+                        var value=childImageUrl.GetString()!;
+                        var safeRelative=value.StartsWith("/",StringComparison.Ordinal)&&!value.StartsWith("//",StringComparison.Ordinal);
+                        var safeHttps=Uri.TryCreate(value,UriKind.Absolute,out var uri)&&uri.Scheme==Uri.UriSchemeHttps;
+                        if(!safeRelative&&!safeHttps)return false;
+                    }
+                }
+                return true;
             }
             if (!hasQr || !hasTable || !requiredFields.IsSubsetOf(foundFields))
             { error = "La plantilla debe conservar el QR, la tabla de productos y los campos tributarios obligatorios."; return false; }
