@@ -164,6 +164,33 @@ public sealed class DocumentPrintTemplateService(AppDbContext db) : IDocumentPri
                     if (!safeRelative && !safeHttps) return false;
                 }
             }
+            static bool ValidGrid(JsonElement element)
+            {
+                if (!element.TryGetProperty("cells", out var cells) || cells.ValueKind != JsonValueKind.Array || cells.GetArrayLength() is < 1 or > 30) return false;
+                var columnCount = -1;
+                foreach (var row in cells.EnumerateArray())
+                {
+                    if (row.ValueKind != JsonValueKind.Array || row.GetArrayLength() is < 1 or > 20) return false;
+                    if (columnCount < 0) columnCount = row.GetArrayLength();
+                    if (row.GetArrayLength() != columnCount) return false;
+                    foreach (var cell in row.EnumerateArray())
+                        if (cell.ValueKind != JsonValueKind.String || (cell.GetString()?.Length ?? 0) > 500) return false;
+                }
+                return true;
+            }
+            bool ValidContainer(JsonElement element, double width, double height)
+            {
+                if (!element.TryGetProperty("children", out var children) || children.ValueKind != JsonValueKind.Array || children.GetArrayLength() > 50) return false;
+                foreach (var child in children.EnumerateArray())
+                {
+                    if (!child.TryGetProperty("type", out var childType) || childType.ValueKind != JsonValueKind.String || childType.GetString() is not ("text" or "field")) return false;
+                    var x=Number(child,"x");var y=Number(child,"y");var w=Number(child,"width");var h=Number(child,"height");
+                    if(x<0||y<0||w<=0||h<=0||x+w>width||y+h>height)return false;
+                    if(child.TryGetProperty("text",out var childText)&&(childText.ValueKind!=JsonValueKind.String||(childText.GetString()?.Length??0)>500))return false;
+                    if(child.TryGetProperty("field",out var childField)&&(childField.ValueKind!=JsonValueKind.String||!Fields.Contains(childField.GetString()!)))return false;
+                }
+                return true;
+            }
             if (!hasQr || !hasTable || !requiredFields.IsSubsetOf(foundFields))
             { error = "La plantilla debe conservar el QR, la tabla de productos y los campos tributarios obligatorios."; return false; }
             error=string.Empty; return true;
