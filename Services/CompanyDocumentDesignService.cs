@@ -16,9 +16,8 @@ public sealed class CompanyDocumentDesignService(AppDbContext db) : ICompanyDocu
     {
         var rows = await db.CompanyDocumentDesigns.AsNoTracking()
             .Where(x => x.CompanyId == companyId)
-            .OrderBy(x => x.CreatedAtUtc).ThenBy(x => x.Id)
-            .Select(x => ToResponse(x)).ToListAsync();
-        return ServiceResult.Ok(rows);
+             .OrderBy(x => x.CreatedAtUtc).ThenBy(x => x.Id).ToListAsync();
+        return ServiceResult.Ok(rows.Select(ToResponse).ToList());
     }
 
     public async Task<ServiceResult> SaveAsync(int companyId, int designId, SaveCompanyDocumentDesignRequest request)
