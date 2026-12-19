@@ -33,7 +33,7 @@ public sealed class DocumentDesignRecognitionService(
         var prompt = $$"""
             Eres un motor de reconstrucción de plantillas A4 para OmniStock. Analiza la imagen completa y reproduce
             su distribución visual con precisión: márgenes, bloques, alineaciones, tamaños relativos, tabla, totales y pie.
-            El documento es {{{(documentType == "01" ? "FACTURA" : "BOLETA")}}}.
+            El documento es {{{{(documentType == "01" ? "FACTURA" : "BOLETA")}}}}.
             Devuelve exclusivamente JSON válido, sin Markdown ni explicaciones, con esta estructura:
             {"page":{"width":794,"height":1123,"unit":"px","format":"A4","margins":{"top":24,"right":24,"bottom":24,"left":24}},"elements":[
               {"id":"unique-id","type":"text|field|image|table|grid|container|line|qr","x":0,"y":0,"width":100,"height":30,
