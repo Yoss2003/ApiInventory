@@ -100,7 +100,7 @@ public sealed class DocumentDesignRecognitionService(
                 return response.StatusCode switch
                 {
                     HttpStatusCode.TooManyRequests =>
-                        ServiceResult.ServiceUnavailable("Se alcanzó el límite gratuito de Gemini. Inténtalo más tarde o revisa la cuota del modelo en Google AI Studio."),
+                        ServiceResult.TooManyRequests("Se alcanzó el límite gratuito de Gemini. Inténtalo más tarde o revisa la cuota del modelo en Google AI Studio."),
                     HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized =>
                         ServiceResult.ServiceUnavailable("Gemini rechazó la autenticación o el acceso al modelo. Revisa la API Key y los permisos del proyecto en Google AI Studio."),
                     HttpStatusCode.BadRequest =>
