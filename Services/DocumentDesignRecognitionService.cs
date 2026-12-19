@@ -30,10 +30,10 @@ public sealed class DocumentDesignRecognitionService(
         var model = configuration["Gemini:Model"];
         if (string.IsNullOrWhiteSpace(model)) model = "gemini-3.1-flash-lite";
 
-        var prompt = $$"""
+        var prompt = """
             Eres un motor de reconstrucción de plantillas A4 para OmniStock. Analiza la imagen completa y reproduce
             su distribución visual con precisión: márgenes, bloques, alineaciones, tamaños relativos, tabla, totales y pie.
-            El documento es {{{{(documentType == "01" ? "FACTURA" : "BOLETA")}}}}.
+            El documento es __DOCUMENT_TYPE__.
             Devuelve exclusivamente JSON válido, sin Markdown ni explicaciones, con esta estructura:
             {"page":{"width":794,"height":1123,"unit":"px","format":"A4","margins":{"top":24,"right":24,"bottom":24,"left":24}},"elements":[
               {"id":"unique-id","type":"text|field|image|table|grid|container|line|qr","x":0,"y":0,"width":100,"height":30,
@@ -60,6 +60,7 @@ public sealed class DocumentDesignRecognitionService(
             - Máximo 80 elementos. Si algún dato no es legible, conserva el campo dinámico correspondiente; no rechaces la imagen.
             - Si la imagen no muestra una sección, usa una composición limpia y razonable sin inventar textos.
             """;
+        prompt = prompt.Replace("__DOCUMENT_TYPE__", documentType == "01" ? "FACTURA" : "BOLETA", StringComparison.Ordinal);
 
         var payload = new
         {
