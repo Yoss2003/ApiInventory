@@ -17,16 +17,27 @@ public sealed class WarehouseTransferService(
         var query = db.WarehouseTransfers.AsNoTracking()
             .Where(x => x.CompanyId == companyId && accessible.Contains(x.InventoryId));
         if (inventoryId.HasValue) query = query.Where(x => x.InventoryId == inventoryId.Value);
-        var rows = await query.OrderByDescending(x => x.CreatedAtUtc)
+        var headers = await query.OrderByDescending(x => x.CreatedAtUtc)
             .Select(x => new
             {
-                x.Id, x.InventoryId, x.SourceWarehouseId, SourceWarehouse = db.Warehouses.Where(w => w.Id == x.SourceWarehouseId).Select(w => w.Name).FirstOrDefault(),
-                x.DestinationWarehouseId, DestinationWarehouse = db.Warehouses.Where(w => w.Id == x.DestinationWarehouseId).Select(w => w.Name).FirstOrDefault(),
-                x.Status, x.Notes, x.CreatedByUserId, x.CreatedAtUtc, x.CompletedAtUtc,
-                Lines = db.WarehouseTransferLines.Where(l => l.TransferId == x.Id)
-                    .Select(l => new { l.Id, l.ArticleId, ArticleName = db.Articles.Where(a => a.Id == l.ArticleId).Select(a => a.Name).FirstOrDefault(), l.Quantity })
-                    .ToList()
+                x.Id, x.InventoryId, x.SourceWarehouseId,
+                SourceWarehouse = db.Warehouses.Where(w => w.Id == x.SourceWarehouseId).Select(w => w.Name).FirstOrDefault(),
+                x.DestinationWarehouseId,
+                DestinationWarehouse = db.Warehouses.Where(w => w.Id == x.DestinationWarehouseId).Select(w => w.Name).FirstOrDefault(),
+                x.Status, x.Notes, x.CreatedByUserId, x.CreatedAtUtc, x.CompletedAtUtc
             }).ToListAsync(ct);
+        var ids = headers.Select(x => x.Id).ToArray();
+        var lines = await db.WarehouseTransferLines.AsNoTracking().Where(x => ids.Contains(x.TransferId))
+            .Join(db.Articles.AsNoTracking(), line => line.ArticleId, article => article.Id,
+                (line, article) => new { line.TransferId, line.Id, line.ArticleId, ArticleName = article.Name, line.Quantity })
+            .ToListAsync(ct);
+        var rows = headers.Select(header => new
+        {
+            header.Id, header.InventoryId, header.SourceWarehouseId, header.SourceWarehouse,
+            header.DestinationWarehouseId, header.DestinationWarehouse, header.Status, header.Notes,
+            header.CreatedByUserId, header.CreatedAtUtc, header.CompletedAtUtc,
+            Lines = lines.Where(line => line.TransferId == header.Id).ToArray()
+        }).ToArray();
         return ServiceResult.Ok(rows);
     }
 
@@ -86,6 +97,7 @@ public sealed class WarehouseTransferService(
         }
         catch (DbUpdateException)
         {
+            await createTx.RollbackAsync(ct);
             db.ChangeTracker.Clear();
             var duplicate = await db.WarehouseTransfers.AsNoTracking()
                 .Where(x => x.CompanyId == companyId && x.IdempotencyKey == request.IdempotencyKey)
