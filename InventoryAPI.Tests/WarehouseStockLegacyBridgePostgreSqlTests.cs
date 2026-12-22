@@ -112,11 +112,11 @@ public sealed class WarehouseStockLegacyBridgePostgreSqlTests
         Assert.Equal(1, await fixture.ScalarIntAsync("""SELECT COUNT(*) FROM "WarehouseStocks" """));
     }
 
-    private static string GetMigrationSql()
+    private static string GetMigrationSql(Type migrationType)
     {
-        var migration = new WarehouseStockLegacyBridge();
+        var migration = (Migration)Activator.CreateInstance(migrationType)!;
         var builder = new MigrationBuilder("Npgsql.EntityFrameworkCore.PostgreSQL");
-        var up = typeof(WarehouseStockLegacyBridge).GetMethod(
+        var up = migrationType.GetMethod(
             "Up",
             BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(up);
@@ -219,7 +219,13 @@ public sealed class WarehouseStockLegacyBridgePostgreSqlTests
 
         public Task SeedAsync(string sql) => ExecuteAsync(sql);
 
-        public Task ApplyMigrationAsync() => ExecuteAsync(GetMigrationSql());
+        public Task ApplyMigrationAsync() => ApplyMigrationsAsync();
+
+        private async Task ApplyMigrationsAsync()
+        {
+            await ExecuteAsync(GetMigrationSql(typeof(WarehouseStockLegacyBridge)));
+            await ExecuteAsync(GetMigrationSql(typeof(WarehouseStockDeltaUpsertFix)));
+        }
 
         public async Task<int> ScalarIntAsync(string sql)
         {
