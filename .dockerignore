@@ -1,9 +1,0 @@
-**/bin/
-**/obj/
-**/TestResults/
-**/.vs/
-.git/
-.github/
-.vscode/
-*.user
-*.suo
