@@ -291,6 +291,8 @@ namespace InventoryAPI.Migrations
 
                     b.HasIndex("ArticleId");
 
+                    b.HasIndex("WarehouseId");
+
                     b.HasIndex("InventoryId");
 
                     b.HasIndex("OperationKey")
@@ -401,6 +403,14 @@ namespace InventoryAPI.Migrations
                     b.HasIndex("ArticleId");
 
                     b.ToTable("ArticleDetails");
+                });
+
+            modelBuilder.Entity("InventoryAPI.Models.ArticleDetails", b =>
+                {
+                    b.HasOne("InventoryAPI.Models.Warehouse", null)
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("InventoryAPI.Models.ArticleUnitOperation", b =>

@@ -938,6 +938,11 @@ public class SaleService(
         if (!stockResult.Success)
             return ServiceResult.Conflict(stockResult.Error ?? "No se pudo descontar el stock del almacén.");
 
+        if (article.Tracking.ToString() == "Serialized" &&
+            await db.Set<ArticleDetails>().CountAsync(d => d.ArticleId == article.Id &&
+                detailIds.Contains(d.Id) && d.WarehouseId == stockResult.WarehouseId) != detailIds.Count)
+            return ServiceResult.Conflict("Una de las series no se encuentra en el almacén del que se está descontando stock.");
+
         await db.SaveChangesAsync();
 
         await QueueSunatDocumentAsync(sale, schedule);
@@ -1001,6 +1006,8 @@ public class SaleService(
                 SaleId = sale.Id,
                 CreatedAt = DateTime.UtcNow
             });
+            var detail = await db.Set<ArticleDetails>().FirstAsync(d => d.Id == detailId && d.ArticleId == article.Id);
+            detail.WarehouseId = null;
         }
 
         db.SaleOperations.Add(new SaleOperation { OperationKey = request.OperationKey, SaleId = sale.Id, CompanyId = companyId });
@@ -1112,6 +1119,14 @@ public class SaleService(
         {
             soldUnit.IsReversed = true;
             soldUnit.ReversedAt = DateTime.UtcNow;
+            var restoredWarehouseId = await db.Movements.AsNoTracking()
+                .Where(m => m.CompanyId == companyId && m.ArticleId == soldUnit.ArticleId &&
+                    m.ActionId == 2 && m.DocumentNumber == $"VENTA-{id}")
+                .OrderBy(m => m.Id)
+                .Select(m => m.WarehouseId)
+                .FirstOrDefaultAsync();
+            var detail = await db.Set<ArticleDetails>().FirstAsync(d => d.Id == soldUnit.ArticleDetailId && d.ArticleId == soldUnit.ArticleId);
+            detail.WarehouseId = restoredWarehouseId;
         }
 
         db.SaleCancellations.Add(new SaleCancellation

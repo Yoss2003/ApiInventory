@@ -123,6 +123,11 @@ public sealed class AssignmentService(
         var warehouseId = await ResolveWarehouseIdAsync(article, request.WarehouseId);
         if (!warehouseId.HasValue)
             return ServiceResult.BadRequest("El almacén indicado no existe, está inactivo o no pertenece al inventario del artículo.");
+        if (article.Tracking.ToString() == "Serialized" &&
+            await db.Set<ArticleDetails>().CountAsync(d => d.ArticleId == article.Id &&
+                detailIds.Contains(d.Id) && d.WarehouseId == warehouseId.Value) != detailIds.Count)
+            return ServiceResult.Conflict("Una de las series no se encuentra en el almacén seleccionado.");
+
         if (!await ApplyWarehouseDeltaAsync(article, warehouseId.Value, -request.Quantity))
             return ServiceResult.Conflict("Stock insuficiente en el almacén seleccionado.");
 
@@ -176,6 +181,8 @@ public sealed class AssignmentService(
                 AssignmentId = assignment.Id,
                 CreatedAt = DateTime.UtcNow
             });
+            var detail = await db.Set<ArticleDetails>().FirstAsync(d => d.Id == detailId && d.ArticleId == article.Id);
+            detail.WarehouseId = null;
         }
 
         db.ArticleAssignmentEvents.Add(new ArticleAssignmentEvent

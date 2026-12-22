@@ -11,6 +11,9 @@ namespace InventoryAPI.Models
         [Required]
         public int ArticleId { get; set; }
 
+        /// <summary>Physical warehouse while the serialized unit is available; null when outside warehouse stock.</summary>
+        public int? WarehouseId { get; set; }
+
         [Required]
         [StringLength(150)]
         public string SerialNumber { get; set; } = string.Empty;
