@@ -3589,6 +3589,129 @@ namespace InventoryAPI.Migrations
                         .IsRequired();
                 });
 
+
+            modelBuilder.Entity("InventoryAPI.Models.Warehouse", b =>
+            {
+                b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer");
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                b.Property<int>("CompanyId").HasColumnType("integer");
+                b.Property<int>("InventoryId").HasColumnType("integer");
+                b.Property<string>("Code").IsRequired().HasMaxLength(32).HasColumnType("character varying(32)");
+                b.Property<string>("Name").IsRequired().HasMaxLength(120).HasColumnType("character varying(120)");
+                b.Property<string>("Address").HasMaxLength(500).HasColumnType("character varying(500)");
+                b.Property<bool>("IsDefault").HasColumnType("boolean");
+                b.Property<bool>("IsActive").HasColumnType("boolean");
+                b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
+                b.Property<DateTime>("UpdatedAtUtc").HasColumnType("timestamp with time zone");
+                b.HasKey("Id");
+                b.HasIndex("CompanyId");
+                b.HasIndex("InventoryId", "Code").IsUnique();
+                b.HasIndex("InventoryId", "IsDefault").IsUnique().HasFilter("\"IsDefault\" = true");
+                b.ToTable("Warehouses");
+            });
+            modelBuilder.Entity("InventoryAPI.Models.WarehouseStock", b =>
+            {
+                b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer");
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                b.Property<int>("CompanyId").HasColumnType("integer");
+                b.Property<int>("WarehouseId").HasColumnType("integer");
+                b.Property<int>("ArticleId").HasColumnType("integer");
+                b.Property<decimal>("Quantity").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
+                b.Property<DateTime>("UpdatedAtUtc").HasColumnType("timestamp with time zone");
+                b.HasKey("Id");
+                b.HasIndex("CompanyId");
+                b.HasIndex("ArticleId");
+                b.HasIndex("WarehouseId", "ArticleId").IsUnique();
+                b.ToTable("WarehouseStocks");
+            });
+            modelBuilder.Entity("InventoryAPI.Models.InventoryLot", b =>
+            {
+                b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer");
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                b.Property<int>("CompanyId").HasColumnType("integer");
+                b.Property<int>("WarehouseId").HasColumnType("integer");
+                b.Property<int>("ArticleId").HasColumnType("integer");
+                b.Property<string>("LotCode").IsRequired().HasMaxLength(80).HasColumnType("character varying(80)");
+                b.Property<DateOnly?>("ManufacturedOn").HasColumnType("date");
+                b.Property<DateOnly?>("ExpiresOn").HasColumnType("date");
+                b.Property<decimal>("ReceivedQuantity").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
+                b.Property<decimal>("AvailableQuantity").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
+                b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
+                b.HasKey("Id");
+                b.HasIndex("ArticleId");
+                b.HasIndex("WarehouseId", "ArticleId", "LotCode").IsUnique();
+                b.HasIndex("CompanyId", "ExpiresOn");
+                b.ToTable("InventoryLots");
+            });
+            modelBuilder.Entity("InventoryAPI.Models.WarehouseTransfer", b =>
+            {
+                b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer");
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                b.Property<int>("CompanyId").HasColumnType("integer");
+                b.Property<int>("InventoryId").HasColumnType("integer");
+                b.Property<int>("SourceWarehouseId").HasColumnType("integer");
+                b.Property<int>("DestinationWarehouseId").HasColumnType("integer");
+                b.Property<int>("CreatedByUserId").HasColumnType("integer");
+                b.Property<Guid>("IdempotencyKey").HasColumnType("uuid");
+                b.Property<string>("Status").IsRequired().HasMaxLength(24).HasColumnType("character varying(24)");
+                b.Property<string>("Notes").HasMaxLength(1000).HasColumnType("character varying(1000)");
+                b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
+                b.Property<DateTime?>("CompletedAtUtc").HasColumnType("timestamp with time zone");
+                b.HasKey("Id");
+                b.HasIndex("InventoryId");
+                b.HasIndex("SourceWarehouseId");
+                b.HasIndex("DestinationWarehouseId");
+                b.HasIndex("CreatedByUserId");
+                b.HasIndex("CompanyId", "IdempotencyKey").IsUnique();
+                b.HasIndex("CompanyId", "CreatedAtUtc");
+                b.ToTable("WarehouseTransfers");
+            });
+            modelBuilder.Entity("InventoryAPI.Models.WarehouseTransferLine", b =>
+            {
+                b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer");
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                b.Property<int>("TransferId").HasColumnType("integer");
+                b.Property<int>("ArticleId").HasColumnType("integer");
+                b.Property<int?>("InventoryLotId").HasColumnType("integer");
+                b.Property<decimal>("Quantity").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
+                b.HasKey("Id");
+                b.HasIndex("ArticleId");
+                b.HasIndex("InventoryLotId");
+                b.HasIndex("TransferId", "ArticleId", "InventoryLotId").IsUnique();
+                b.ToTable("WarehouseTransferLines");
+            });
+            modelBuilder.Entity("InventoryAPI.Models.Warehouse", b =>
+            {
+                b.HasOne("InventoryAPI.Models.Company", null).WithMany().HasForeignKey("CompanyId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.Inventory", null).WithMany().HasForeignKey("InventoryId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            });
+            modelBuilder.Entity("InventoryAPI.Models.WarehouseStock", b =>
+            {
+                b.HasOne("InventoryAPI.Models.Company", null).WithMany().HasForeignKey("CompanyId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.Warehouse", null).WithMany().HasForeignKey("WarehouseId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.Article", null).WithMany().HasForeignKey("ArticleId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            });
+            modelBuilder.Entity("InventoryAPI.Models.InventoryLot", b =>
+            {
+                b.HasOne("InventoryAPI.Models.Company", null).WithMany().HasForeignKey("CompanyId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.Warehouse", null).WithMany().HasForeignKey("WarehouseId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.Article", null).WithMany().HasForeignKey("ArticleId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            });
+            modelBuilder.Entity("InventoryAPI.Models.WarehouseTransfer", b =>
+            {
+                b.HasOne("InventoryAPI.Models.Company", null).WithMany().HasForeignKey("CompanyId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.Inventory", null).WithMany().HasForeignKey("InventoryId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.User", null).WithMany().HasForeignKey("CreatedByUserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.Warehouse", null).WithMany().HasForeignKey("SourceWarehouseId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.Warehouse", null).WithMany().HasForeignKey("DestinationWarehouseId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            });
+            modelBuilder.Entity("InventoryAPI.Models.WarehouseTransferLine", b =>
+            {
+                b.HasOne("InventoryAPI.Models.WarehouseTransfer", null).WithMany().HasForeignKey("TransferId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.Article", null).WithMany().HasForeignKey("ArticleId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.InventoryLot", null).WithMany().HasForeignKey("InventoryLotId").OnDelete(DeleteBehavior.Restrict);
+            });
+
 #pragma warning restore 612, 618
         }
     }

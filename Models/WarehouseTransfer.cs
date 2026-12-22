@@ -1,0 +1,3 @@
+using System.ComponentModel.DataAnnotations;
+namespace InventoryAPI.Models;
+public sealed class WarehouseTransfer { public int Id { get; set; } public int CompanyId { get; set; } public int InventoryId { get; set; } public int SourceWarehouseId { get; set; } public int DestinationWarehouseId { get; set; } public int CreatedByUserId { get; set; } public Guid IdempotencyKey { get; set; } [Required, StringLength(24)] public string Status { get; set; } = "Draft"; [StringLength(1000)] public string? Notes { get; set; } public DateTime CreatedAtUtc { get; set; } public DateTime? CompletedAtUtc { get; set; } }
