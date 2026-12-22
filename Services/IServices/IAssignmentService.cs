@@ -7,7 +7,8 @@ public sealed record AssignRequest(
     int? RecipientUserId,
     string? Observation,
     Guid OperationKey,
-    List<int>? DetailIds);
+    List<int>? DetailIds,
+    int? WarehouseId = null);
 
 public sealed record ReturnRequest(
     decimal Quantity,
