@@ -382,6 +382,7 @@ namespace InventoryAPI.Data
                 e.HasIndex(x => new { x.CompanyId, x.ArticleId, x.Status, x.ExpiresAtUtc })
                     .HasDatabaseName("IX_InventoryReservations_Company_Article_Status_Expires");
                 e.HasIndex(x => new { x.PaymentOrderId, x.Status });
+                e.HasIndex(x => new { x.WarehouseId, x.Status });
                 e.HasIndex(x => x.ArticleDetailId).IsUnique()
                     .HasFilter("\"Status\" = 'Active' AND \"ArticleDetailId\" IS NOT NULL")
                     .HasDatabaseName("IX_InventoryReservations_Active_ArticleDetail");
@@ -389,6 +390,8 @@ namespace InventoryAPI.Data
                     .HasForeignKey(x => x.PaymentOrderId).OnDelete(DeleteBehavior.Restrict);
                 e.HasOne<Article>().WithMany()
                     .HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Warehouse>().WithMany()
+                    .HasForeignKey(x => x.WarehouseId).OnDelete(DeleteBehavior.Restrict);
                 e.HasOne<ArticleDetails>().WithMany()
                     .HasForeignKey(x => x.ArticleDetailId).OnDelete(DeleteBehavior.Restrict);
                 e.HasOne<Company>().WithMany()

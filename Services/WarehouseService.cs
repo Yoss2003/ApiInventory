@@ -48,7 +48,9 @@ public sealed class WarehouseService(AppDbContext db, IInventoryScopeService inv
    var hasStock = await db.WarehouseStocks.AnyAsync(x => x.WarehouseId == warehouseId && x.Quantity > 0, ct);
    var hasLots = await db.InventoryLots.AnyAsync(x => x.WarehouseId == warehouseId && x.AvailableQuantity > 0, ct);
    var hasOpenTransfers = await db.WarehouseTransfers.AnyAsync(x => (x.SourceWarehouseId == warehouseId || x.DestinationWarehouseId == warehouseId) && x.Status != "Completed" && x.Status != "Cancelled", ct);
-   if (hasStock || hasLots || hasOpenTransfers) return ServiceResult.Conflict("No se puede desactivar un almacén con existencias o transferencias pendientes.");
+   var hasActiveReservations = await db.InventoryReservations.AnyAsync(x => x.CompanyId == companyId && x.WarehouseId == warehouseId && x.Status == InventoryReservationStatus.Active, ct);
+   if (hasStock || hasLots || hasOpenTransfers || hasActiveReservations)
+    return ServiceResult.Conflict("No se puede desactivar un almacén con existencias, reservas de pago o transferencias pendientes.");
   }
   var code = request.Code.Trim().ToUpperInvariant();
   if (await db.Warehouses.AnyAsync(x => x.CompanyId == companyId && x.InventoryId == warehouse.InventoryId && x.Id != warehouseId && x.Code == code, ct))

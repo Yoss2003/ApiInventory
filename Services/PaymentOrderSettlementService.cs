@@ -213,6 +213,12 @@ public sealed class PaymentOrderSettlementService(
         }
 
         var item = items[0];
+        var reservationWarehouseIds = reservations.Select(x => x.WarehouseId).Distinct().ToArray();
+        if (reservationWarehouseIds.Length != 1)
+            return await MarkReviewAsync(transaction, order, attempt,
+                "Las reservas no apuntan a un único almacén. El pago requiere conciliación y no se registró la venta.",
+                approval, storeExternalIdentifiers: true, cancellationToken);
+        var reservedWarehouseId = reservationWarehouseIds[0];
         var article = await locks.LockArticleAsync(item.ArticleId, companyId);
         if (article is null ||
             !article.IsActive ||
@@ -288,7 +294,7 @@ public sealed class PaymentOrderSettlementService(
             }).ToList()
         };
 
-        var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(db, article, -item.Quantity);
+        var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(db, article, -item.Quantity, reservedWarehouseId, cancellationToken);
         if (!stockResult.Success)
         {
             return await MarkReviewAsync(
