@@ -26,6 +26,8 @@ namespace InventoryAPI.Models
         public string? CustomerEmail { get; set; }
         public int CompanyId { get; set; }
 
+        public int? WarehouseId { get; set; }
+
         public string? PhotoPath { get; set; }
     }
 }
