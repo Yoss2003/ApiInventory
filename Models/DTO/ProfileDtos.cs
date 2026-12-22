@@ -1,0 +1,26 @@
+﻿namespace InventoryAPI.Models.DTO;
+
+public sealed record ProfileReadDto(
+    int Id,
+    int CompanyId,
+    string? Username,
+    int? LanguageId,
+    int? ThemeId,
+    int? NotificationId,
+    bool ApplyLateFee,
+    float? LateFeePercentage,
+    int? GraceDays,
+    string? QrBilletera);
+
+public sealed class ProfileWriteDto
+{
+    public int Id { get; set; }
+    public string? Username { get; set; }
+    public int? LanguageId { get; set; }
+    public int? ThemeId { get; set; }
+    public int? NotificationId { get; set; }
+    public bool ApplyLateFee { get; set; }
+    public float? LateFeePercentage { get; set; }
+    public int? GraceDays { get; set; }
+    public string? QrBilletera { get; set; }
+}
