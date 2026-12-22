@@ -46,7 +46,7 @@ public sealed class WarehouseStockLegacyBridge : Migration
                 AND w."InventoryId" = i."Id"
                 AND w."IsDefault" = TRUE
           )
-        ON CONFLICT ("InventoryId", "Code") DO NOTHING;
+        ON CONFLICT ("InventoryId", "Code") DO UPDATE SET "IsDefault" = TRUE, "IsActive" = TRUE, "UpdatedAtUtc" = NOW();
 
         INSERT INTO "WarehouseStocks"
             ("CompanyId", "WarehouseId", "ArticleId", "Quantity", "UpdatedAtUtc")
@@ -66,11 +66,12 @@ public sealed class WarehouseStockLegacyBridge : Migration
             target_warehouse_id integer;
             inventory_is_master boolean;
         BEGIN
-            IF TG_OP = 'UPDATE'
-               AND NEW."Stock" IS NOT DISTINCT FROM OLD."Stock"
-               AND NEW."InventoryId" IS NOT DISTINCT FROM OLD."InventoryId"
-               AND NEW."CompanyId" IS NOT DISTINCT FROM OLD."CompanyId" THEN
-                RETURN NEW;
+            IF TG_OP = 'UPDATE' THEN
+                IF NEW."Stock" IS NOT DISTINCT FROM OLD."Stock"
+                   AND NEW."InventoryId" IS NOT DISTINCT FROM OLD."InventoryId"
+                   AND NEW."CompanyId" IS NOT DISTINCT FROM OLD."CompanyId" THEN
+                    RETURN NEW;
+                END IF;
             END IF;
 
             IF TG_OP = 'UPDATE'
@@ -117,7 +118,7 @@ public sealed class WarehouseStockLegacyBridge : Migration
                     ("CompanyId", "InventoryId", "Code", "Name", "Address", "IsDefault", "IsActive", "CreatedAtUtc", "UpdatedAtUtc")
                 VALUES
                     (NEW."CompanyId", NEW."InventoryId", 'MAIN', 'Almacén principal', NULL, TRUE, TRUE, NOW(), NOW())
-                ON CONFLICT ("InventoryId", "Code") DO NOTHING;
+                ON CONFLICT ("InventoryId", "Code") DO UPDATE SET "IsDefault" = TRUE, "IsActive" = TRUE, "UpdatedAtUtc" = NOW();
 
                 SELECT "Id" INTO target_warehouse_id
                 FROM "Warehouses"
