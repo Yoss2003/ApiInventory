@@ -236,6 +236,26 @@ public sealed class PaymentOrderSettlementServiceTests
             ActionId = 1,
             IsActive = true
         });
+        db.Warehouses.Add(new Warehouse
+        {
+            Id = 800,
+            CompanyId = CompanyId,
+            InventoryId = 20,
+            Code = "MAIN",
+            Name = "Almacén principal",
+            IsDefault = true,
+            IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow,
+            UpdatedAtUtc = DateTime.UtcNow
+        });
+        db.WarehouseStocks.Add(new WarehouseStock
+        {
+            CompanyId = CompanyId,
+            WarehouseId = 800,
+            ArticleId = ArticleId,
+            Quantity = serialized ? 1m : 5m,
+            UpdatedAtUtc = DateTime.UtcNow
+        });
         db.CompanyPaymentAccounts.Add(new CompanyPaymentAccount
         {
             Id = AccountId,
@@ -320,6 +340,7 @@ public sealed class PaymentOrderSettlementServiceTests
             CompanyId = CompanyId,
             ArticleId = ArticleId,
             ArticleDetailId = serialized ? 700 : null,
+            WarehouseId = 800,
             Quantity = quantity,
             Status = InventoryReservationStatus.Active,
             CreatedAtUtc = DateTime.UtcNow,
