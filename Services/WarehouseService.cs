@@ -1,5 +1,6 @@
 using InventoryAPI.Data;
 using InventoryAPI.Models;
+using InventoryAPI.Models.Payments;
 using InventoryAPI.Services.IServices;
 using Microsoft.EntityFrameworkCore;
 namespace InventoryAPI.Services;
