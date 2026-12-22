@@ -35,7 +35,7 @@ public partial class ReservationsBoundToWarehouses : Migration
      GROUP BY reservation."WarehouseId", reservation."ArticleId", reservation."CompanyId", warehouse_stock."Quantity"
      HAVING SUM(reservation."Quantity") > COALESCE(warehouse_stock."Quantity", 0)
     ) THEN RAISE EXCEPTION 'Active payment reservations exceed the stock available in their assigned default warehouse; reconcile before migrating.'; END IF;
-   END $;
+   END $$;
    """);
   migrationBuilder.CreateIndex(name:"IX_InventoryReservations_WarehouseId_Status",table:"InventoryReservations",columns:new[] {"WarehouseId","Status"});
   migrationBuilder.AddForeignKey(name:"FK_InventoryReservations_Warehouses_WarehouseId",table:"InventoryReservations",column:"WarehouseId",principalTable:"Warehouses",principalColumn:"Id",onDelete:ReferentialAction.Restrict);
