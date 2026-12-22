@@ -220,7 +220,14 @@ public sealed class PaymentOrderSettlementService(
                 approval, storeExternalIdentifiers: true, cancellationToken);
         var reservedWarehouseId = reservationWarehouseIds[0];
         var article = await locks.LockArticleAsync(item.ArticleId, companyId);
+        var isMasterInventory = article is null ? null : await db.Inventories.AsNoTracking()
+            .Where(x => x.Id == article.InventoryId && x.CompanyId == companyId)
+            .Select(x => (bool?)x.IsMaster)
+            .SingleOrDefaultAsync(cancellationToken);
         if (article is null ||
+            !isMasterInventory.HasValue ||
+            (!isMasterInventory.Value && !reservedWarehouseId.HasValue) ||
+            (isMasterInventory.Value && reservedWarehouseId.HasValue) ||
             !article.IsActive ||
             !string.Equals(article.Tracking.ToString(), item.TrackingModeSnapshot, StringComparison.OrdinalIgnoreCase) ||
             article.Stock < item.Quantity)
