@@ -3606,6 +3606,7 @@ namespace InventoryAPI.Migrations
                 b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
                 b.Property<DateTime>("UpdatedAtUtc").HasColumnType("timestamp with time zone");
                 b.HasKey("Id");
+                b.HasIndex("CompanyId");
                 b.HasIndex("InventoryId", "Code").IsUnique();
                 b.HasIndex("InventoryId", "IsDefault").IsUnique().HasFilter("\"IsDefault\" = true");
                 b.ToTable("Warehouses");
@@ -3620,6 +3621,8 @@ namespace InventoryAPI.Migrations
                 b.Property<decimal>("Quantity").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
                 b.Property<DateTime>("UpdatedAtUtc").HasColumnType("timestamp with time zone");
                 b.HasKey("Id");
+                b.HasIndex("CompanyId");
+                b.HasIndex("ArticleId");
                 b.HasIndex("WarehouseId", "ArticleId").IsUnique();
                 b.ToTable("WarehouseStocks");
             });
@@ -3637,6 +3640,7 @@ namespace InventoryAPI.Migrations
                 b.Property<decimal>("AvailableQuantity").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
                 b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
                 b.HasKey("Id");
+                b.HasIndex("CompanyId");
                 b.HasIndex("WarehouseId", "ArticleId", "LotCode").IsUnique();
                 b.HasIndex("CompanyId", "ExpiresOn");
                 b.ToTable("InventoryLots");
@@ -3656,6 +3660,10 @@ namespace InventoryAPI.Migrations
                 b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
                 b.Property<DateTime?>("CompletedAtUtc").HasColumnType("timestamp with time zone");
                 b.HasKey("Id");
+                b.HasIndex("InventoryId");
+                b.HasIndex("SourceWarehouseId");
+                b.HasIndex("DestinationWarehouseId");
+                b.HasIndex("CreatedByUserId");
                 b.HasIndex("CompanyId", "IdempotencyKey").IsUnique();
                 b.HasIndex("CompanyId", "CreatedAtUtc");
                 b.ToTable("WarehouseTransfers");
@@ -3669,6 +3677,8 @@ namespace InventoryAPI.Migrations
                 b.Property<int?>("InventoryLotId").HasColumnType("integer");
                 b.Property<decimal>("Quantity").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
                 b.HasKey("Id");
+                b.HasIndex("ArticleId");
+                b.HasIndex("InventoryLotId");
                 b.HasIndex("TransferId", "ArticleId", "InventoryLotId").IsUnique();
                 b.ToTable("WarehouseTransferLines");
             });
