@@ -85,6 +85,7 @@ public sealed class InventoryReservationService(
             companyId, userId, isDeveloper, requireWrite: true, excludeMaster: false);
 
         // Todos los escritores deben adquirir los bloqueos de artículos en el mismo orden.
+        var warehouseByArticle = new Dictionary<int, int?>();
         foreach (var articleId in plans.Select(x => x.ArticleId).Distinct().OrderBy(x => x))
         {
             var articlePlans = plans.Where(x => x.ArticleId == articleId).ToList();
@@ -133,6 +134,8 @@ public sealed class InventoryReservationService(
                     return ServiceResult.Conflict($"Stock disponible insuficiente en el almacén predeterminado para el artículo «{article.Name}».");
             }
 
+            warehouseByArticle[articleId] = warehouseId;
+
             if (article.Tracking == TrackingMode.Serialized)
             {
                 var detailIds = articlePlans.Where(x => x.ArticleDetailId.HasValue)
@@ -161,17 +164,6 @@ public sealed class InventoryReservationService(
         }
 
         var createdAt = DateTime.UtcNow;
-        var warehouseByArticle = new Dictionary<int, int?>();
-        foreach (var articleId in plans.Select(x => x.ArticleId).Distinct())
-        {
-            var article = await db.Articles.AsNoTracking().SingleAsync(x => x.Id == articleId && x.CompanyId == companyId, cancellationToken);
-            var isMaster = await db.Inventories.AsNoTracking().Where(x => x.Id == article.InventoryId && x.CompanyId == companyId).Select(x => (bool?)x.IsMaster).SingleOrDefaultAsync(cancellationToken);
-            warehouseByArticle[articleId] = isMaster == true ? null : await db.Warehouses.AsNoTracking()
-                .Where(x => x.CompanyId == companyId && x.InventoryId == article.InventoryId && x.IsDefault && x.IsActive)
-                .Select(x => (int?)x.Id).SingleOrDefaultAsync(cancellationToken);
-            if (isMaster != true && !warehouseByArticle[articleId].HasValue)
-                return ServiceResult.Conflict($"El artículo «{article.Name}» ya no tiene un almacén predeterminado activo.");
-        }
         foreach (var plan in plans)
         {
             db.InventoryReservations.Add(new InventoryReservation
