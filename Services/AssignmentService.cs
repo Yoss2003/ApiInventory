@@ -120,6 +120,12 @@ public sealed class AssignmentService(
             return ServiceResult.BadRequest("Este artículo no usa series.");
         }
 
+        var warehouseId = await ResolveWarehouseIdAsync(article, request.WarehouseId);
+        if (!warehouseId.HasValue)
+            return ServiceResult.BadRequest("El almacén indicado no existe, está inactivo o no pertenece al inventario del artículo.");
+        if (!await ApplyWarehouseDeltaAsync(article, warehouseId.Value, -request.Quantity))
+            return ServiceResult.Conflict("Stock insuficiente en el almacén seleccionado.");
+
         article.Stock -= request.Quantity;
         article.ModificationDate = DateTime.UtcNow;
 
@@ -152,7 +158,8 @@ public sealed class AssignmentService(
             Amount = request.Quantity,
             Recipient = assignment.RecipientName,
             Observation = $"Entrega de custodia. {request.Observation}".Trim(),
-            SalePrice = 0m
+            SalePrice = 0m,
+            WarehouseId = warehouseId.Value
         };
 
         db.ArticleAssignments.Add(assignment);
@@ -320,6 +327,21 @@ public sealed class AssignmentService(
             return ServiceResult.BadRequest("Artículo sin series.");
         }
 
+        var deliveryMovementId = await db.ArticleAssignmentEvents.AsNoTracking()
+            .Where(e => e.AssignmentId == assignment.Id && e.CompanyId == companyId && e.Kind == "Entrega")
+            .OrderBy(e => e.OccurredAt)
+            .Select(e => (int?)e.MovementId)
+            .FirstOrDefaultAsync();
+        var deliveryWarehouseId = deliveryMovementId.HasValue
+            ? await db.Movements.Where(m => m.Id == deliveryMovementId.Value && m.CompanyId == companyId)
+                .Select(m => m.WarehouseId).FirstOrDefaultAsync()
+            : null;
+        var warehouseId = await ResolveWarehouseIdAsync(article, deliveryWarehouseId);
+        if (!warehouseId.HasValue)
+            return ServiceResult.Conflict("No existe un almacén activo válido para registrar la devolución.");
+        if (!await ApplyWarehouseDeltaAsync(article, warehouseId.Value, request.Quantity))
+            return ServiceResult.Conflict("No se pudo acreditar el stock devuelto en el almacén original.");
+
         article.Stock += request.Quantity;
         article.ModificationDate = DateTime.UtcNow;
         assignment.ReturnedQuantity += request.Quantity;
@@ -338,6 +360,7 @@ public sealed class AssignmentService(
             MovementDate = DateTime.UtcNow,
             Amount = request.Quantity,
             Recipient = assignment.RecipientName,
+            WarehouseId = warehouseId.Value,
             Observation = $"Devolución de custodia #{id}. {request.Observation}".Trim()
         };
 
@@ -366,6 +389,43 @@ public sealed class AssignmentService(
             assignment.ReturnedQuantity,
             remainingQuantity = assignment.Quantity - assignment.ReturnedQuantity
         });
+    }
+
+    private async Task<int?> ResolveWarehouseIdAsync(Article article, int? requestedWarehouseId)
+    {
+        var query = db.Warehouses.Where(w => w.CompanyId == article.CompanyId &&
+            w.InventoryId == article.InventoryId && w.IsActive);
+        query = requestedWarehouseId.HasValue
+            ? query.Where(w => w.Id == requestedWarehouseId.Value)
+            : query.Where(w => w.IsDefault);
+        return await query.Select(w => (int?)w.Id).FirstOrDefaultAsync();
+    }
+
+    private async Task<bool> ApplyWarehouseDeltaAsync(Article article, int warehouseId, decimal delta)
+    {
+        // Prevent the legacy Article.Stock trigger from applying this same delta to the default warehouse.
+        await db.Database.ExecuteSqlRawAsync("SELECT set_config('omnistock.warehouse_stock_managed', 'on', TRUE);");
+        if (delta < 0)
+        {
+            var affected = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "WarehouseStocks"
+                SET "Quantity" = "Quantity" + {delta}, "UpdatedAtUtc" = NOW()
+                WHERE "CompanyId" = {article.CompanyId}
+                  AND "WarehouseId" = {warehouseId}
+                  AND "ArticleId" = {article.Id}
+                  AND "Quantity" >= {-delta};
+                """);
+            return affected == 1;
+        }
+
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "WarehouseStocks" ("CompanyId", "WarehouseId", "ArticleId", "Quantity", "UpdatedAtUtc")
+            VALUES ({article.CompanyId}, {warehouseId}, {article.Id}, {delta}, NOW())
+            ON CONFLICT ("WarehouseId", "ArticleId")
+            DO UPDATE SET "Quantity" = "WarehouseStocks"."Quantity" + EXCLUDED."Quantity",
+                          "UpdatedAtUtc" = NOW();
+            """);
+        return true;
     }
 
     private static async Task<bool> IsValidEvidenceAsync(IFormFile file, string ext, CancellationToken ct)
