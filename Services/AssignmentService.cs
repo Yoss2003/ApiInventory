@@ -337,6 +337,14 @@ public sealed class AssignmentService(
                 .Select(m => m.WarehouseId).FirstOrDefaultAsync()
             : null;
         var warehouseId = await ResolveWarehouseIdAsync(article, deliveryWarehouseId);
+        if (article.Tracking.ToString() == "Serialized")
+        {
+            foreach (var unit in units)
+            {
+                var detail = await db.Set<ArticleDetails>().FirstAsync(d => d.Id == unit.ArticleDetailId && d.ArticleId == article.Id);
+                detail.WarehouseId = warehouseId;
+            }
+        }
         if (!warehouseId.HasValue)
             return ServiceResult.Conflict("No existe un almacén activo válido para registrar la devolución.");
         if (!await ApplyWarehouseDeltaAsync(article, warehouseId.Value, request.Quantity))
