@@ -177,6 +177,10 @@ public class MovementService(
         if (article.Stock + delta < 0)
             throw new InvalidOperationException("Stock insuficiente para completar la operación.");
 
+        var warehouseId = await ResolveWarehouseIdAsync(article, movement.WarehouseId);
+        if (!warehouseId.HasValue) throw new InvalidOperationException("No existe un almacén activo válido para este artículo.");
+        await ApplyWarehouseDeltaAsync(article, warehouseId.Value, delta);
+        movement.WarehouseId = warehouseId.Value;
         article.Stock += delta;
         article.ModificationDate = DateTime.UtcNow;
         movement.Id = 0;
@@ -218,12 +222,16 @@ public class MovementService(
         if (article.Stock + delta < 0)
             return (false, "No se puede anular porque consumiría stock ya utilizado.");
 
+        var warehouseId = await ResolveWarehouseIdAsync(article, movement.WarehouseId);
+        if (!warehouseId.HasValue) return (false, "No existe un almacén activo válido para revertir este movimiento.");
+        await ApplyWarehouseDeltaAsync(article, warehouseId.Value, delta);
         article.Stock += delta;
         article.ModificationDate = DateTime.UtcNow;
         var reversed = new Movement
         {
             ArticleId = movement.ArticleId,
             CompanyId = companyId,
+            WarehouseId = warehouseId.Value,
             ActionId = movement.ActionId == 1 ? 2 : 1,
             Amount = Math.Abs(delta),
             MovementDate = DateTime.UtcNow,
@@ -246,4 +254,32 @@ public class MovementService(
         await transaction.CommitAsync();
         return (true, string.Empty);
     }
+    private async Task<int?> ResolveWarehouseIdAsync(Article article, int? requestedWarehouseId)
+    {
+        var query = db.Warehouses.Where(w => w.CompanyId == article.CompanyId && w.InventoryId == article.InventoryId && w.IsActive);
+        query = requestedWarehouseId.HasValue ? query.Where(w => w.Id == requestedWarehouseId.Value) : query.Where(w => w.IsDefault);
+        return await query.Select(w => (int?)w.Id).FirstOrDefaultAsync();
+    }
+
+    private async Task ApplyWarehouseDeltaAsync(Article article, int warehouseId, decimal delta)
+    {
+        await db.Database.ExecuteSqlRawAsync("SELECT set_config('omnistock.warehouse_stock_managed', 'on', TRUE);");
+        if (delta < 0)
+        {
+            var affected = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "WarehouseStocks" SET "Quantity" = "Quantity" + {delta}, "UpdatedAtUtc" = NOW()
+                WHERE "CompanyId" = {article.CompanyId} AND "WarehouseId" = {warehouseId}
+                  AND "ArticleId" = {article.Id} AND "Quantity" >= {-delta};
+                """);
+            if (affected != 1) throw new InvalidOperationException("Stock insuficiente en el almacén seleccionado.");
+            return;
+        }
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "WarehouseStocks" ("CompanyId", "WarehouseId", "ArticleId", "Quantity", "UpdatedAtUtc")
+            VALUES ({article.CompanyId}, {warehouseId}, {article.Id}, {delta}, NOW())
+            ON CONFLICT ("WarehouseId", "ArticleId")
+            DO UPDATE SET "Quantity" = "WarehouseStocks"."Quantity" + EXCLUDED."Quantity", "UpdatedAtUtc" = NOW();
+            """);
+    }
+
 }

@@ -1454,6 +1454,8 @@ namespace InventoryAPI.Migrations
                     b.Property<int?>("EmployeeId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("WarehouseId").HasColumnType("integer");
+
                     b.Property<DateTime>("MovementDate")
                         .HasColumnType("timestamp with time zone");
 
