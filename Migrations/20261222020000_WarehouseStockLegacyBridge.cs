@@ -14,7 +14,7 @@ namespace InventoryAPI.Migrations;
 /// </summary>
 [DbContext(typeof(AppDbContext))]
 [Migration("20261222020000_WarehouseStockLegacyBridge")]
-public sealed class WarehouseStockLegacyBridge : Migration
+public partial class WarehouseStockLegacyBridge : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
