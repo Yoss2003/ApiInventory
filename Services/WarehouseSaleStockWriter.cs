@@ -1,0 +1,94 @@
+using InventoryAPI.Data;
+using InventoryAPI.Models;
+using Microsoft.EntityFrameworkCore;
+
+namespace InventoryAPI.Services;
+
+/// <summary>
+/// Applies a sale delta to the default warehouse and aggregate Article.Stock atomically.
+/// The PostgreSQL bridge trigger is bypassed only for this managed write.
+/// </summary>
+internal static class WarehouseSaleStockWriter
+{
+    internal sealed record StockDeltaResult(bool Success, int? WarehouseId, string? Error);
+
+    public static async Task<StockDeltaResult> ApplyDeltaAsync(
+        AppDbContext db,
+        Article article,
+        decimal delta,
+        int? preferredWarehouseId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (delta == 0m)
+            return new StockDeltaResult(true, preferredWarehouseId, null);
+
+        if (!string.Equals(db.Database.ProviderName, "Npgsql.EntityFrameworkCore.PostgreSQL", StringComparison.Ordinal))
+        {
+            article.Stock += delta;
+            article.ModificationDate = DateTime.UtcNow;
+            return new StockDeltaResult(true, null, null);
+        }
+
+        var isMaster = await db.Inventories.AsNoTracking()
+            .Where(x => x.Id == article.InventoryId && x.CompanyId == article.CompanyId)
+            .Select(x => (bool?)x.IsMaster)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (!isMaster.HasValue)
+            return new StockDeltaResult(false, null, "No se pudo validar el inventario del artículo.");
+
+        if (isMaster.Value)
+        {
+            article.Stock += delta;
+            article.ModificationDate = DateTime.UtcNow;
+            return new StockDeltaResult(true, null, null);
+        }
+
+        var warehouses = db.Warehouses.AsNoTracking()
+            .Where(x => x.CompanyId == article.CompanyId && x.InventoryId == article.InventoryId);
+        var warehouseId = preferredWarehouseId.HasValue
+            ? await warehouses.Where(x => x.Id == preferredWarehouseId.Value)
+                .Select(x => (int?)x.Id).SingleOrDefaultAsync(cancellationToken)
+            : await warehouses.Where(x => x.IsDefault && x.IsActive)
+                .Select(x => (int?)x.Id).SingleOrDefaultAsync(cancellationToken);
+
+        if (!warehouseId.HasValue)
+            return new StockDeltaResult(false, null,
+                "El artículo no tiene un almacén válido. Configura un almacén predeterminado antes de registrar la venta.");
+
+        await db.Database.ExecuteSqlRawAsync(
+            "SET LOCAL omnistock.warehouse_stock_managed = 'on';", cancellationToken);
+
+        var now = DateTime.UtcNow;
+        if (delta < 0m)
+        {
+            var affected = await db.Database.ExecuteSqlInterpolatedAsync($$"""
+                UPDATE "WarehouseStocks"
+                SET "Quantity" = "Quantity" + {{delta}}, "UpdatedAtUtc" = {{now}}
+                WHERE "CompanyId" = {{article.CompanyId}}
+                  AND "WarehouseId" = {{warehouseId.Value}}
+                  AND "ArticleId" = {{article.Id}}
+                  AND "Quantity" >= {{-delta}};
+                """, cancellationToken);
+            if (affected != 1)
+                return new StockDeltaResult(false, warehouseId,
+                    $"El almacén no dispone de stock suficiente de «{article.Name}» para completar la venta.");
+        }
+        else
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($$"""
+                INSERT INTO "WarehouseStocks"
+                    ("CompanyId", "WarehouseId", "ArticleId", "Quantity", "UpdatedAtUtc")
+                VALUES
+                    ({{article.CompanyId}}, {{warehouseId.Value}}, {{article.Id}}, {{delta}}, {{now}})
+                ON CONFLICT ("WarehouseId", "ArticleId")
+                DO UPDATE SET
+                    "Quantity" = "WarehouseStocks"."Quantity" + EXCLUDED."Quantity",
+                    "UpdatedAtUtc" = EXCLUDED."UpdatedAtUtc";
+                """, cancellationToken);
+        }
+
+        article.Stock += delta;
+        article.ModificationDate = now;
+        return new StockDeltaResult(true, warehouseId, null);
+    }
+}

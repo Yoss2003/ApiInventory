@@ -288,6 +288,15 @@ public sealed class PaymentOrderSettlementService(
             }).ToList()
         };
 
+        var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(db, article, -item.Quantity);
+        if (!stockResult.Success)
+        {
+            return await MarkReviewAsync(
+                transaction, order, attempt,
+                stockResult.Error ?? "El almacén no dispone del saldo reservado para completar la venta.",
+                approval, storeExternalIdentifiers: true, cancellationToken);
+        }
+
         attempt.Status = PaymentAttemptStatus.Approved;
         attempt.ExternalReference = approval.ExternalReference;
         attempt.ExternalTransactionId = approval.ExternalTransactionId;
@@ -295,8 +304,6 @@ public sealed class PaymentOrderSettlementService(
         attempt.CompletedAtUtc = paidAt;
 
         db.Sales.Add(sale);
-        article.Stock -= item.Quantity;
-        article.ModificationDate = paidAt;
 
         try
         {
@@ -314,6 +321,7 @@ public sealed class PaymentOrderSettlementService(
                 {
                     ArticleId = detail.ArticleId,
                     CompanyId = companyId,
+                    WarehouseId = stockResult.WarehouseId,
                     EmployeeId = employeeId,
                     ActionId = 2,
                     MovementDate = paidAt,
