@@ -260,6 +260,17 @@ public sealed class PaymentOrderCheckoutTests
                 : CompanyPaymentAccountStatus.PendingSetup
         });
 
+        db.Warehouses.Add(new Warehouse
+        {
+            Id = 800, CompanyId = 1, InventoryId = 20, Code = "MAIN",
+            Name = "Almacén principal", IsDefault = true, IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        db.WarehouseStocks.Add(new WarehouseStock
+        {
+            CompanyId = 1, WarehouseId = 800, ArticleId = 100,
+            Quantity = stock, UpdatedAtUtc = DateTime.UtcNow
+        });
         await db.SaveChangesAsync();
         return db;
     }

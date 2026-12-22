@@ -158,6 +158,7 @@ public sealed class PostgreSqlPaymentOrderExpirationTests
                     "CompanyId" integer NOT NULL,
                     "ArticleId" integer NOT NULL,
                     "ArticleDetailId" integer NULL,
+                    "WarehouseId" integer NULL,
                     "Quantity" numeric(18,2) NOT NULL,
                     "Status" character varying(16) NOT NULL,
                     "CreatedAtUtc" timestamp with time zone NOT NULL,
