@@ -65,6 +65,7 @@ public sealed class WarehouseTransferService(
             x.InventoryId == request.InventoryId && x.IsActive, ct);
         if (validArticles != articleIds.Length) return ServiceResult.BadRequest("Uno o más artículos no pertenecen al inventario o están inactivos.");
 
+        await using var createTx = await db.Database.BeginTransactionAsync(ct);
         var transfer = new WarehouseTransfer
         {
             CompanyId = companyId, InventoryId = request.InventoryId,
@@ -74,11 +75,13 @@ public sealed class WarehouseTransferService(
             CreatedAtUtc = DateTime.UtcNow
         };
         db.WarehouseTransfers.Add(transfer);
-        foreach (var line in request.Lines)
-            db.WarehouseTransferLines.Add(new WarehouseTransferLine { Transfer = transfer, ArticleId = line.ArticleId, Quantity = line.Quantity });
         try
         {
             await db.SaveChangesAsync(ct);
+            foreach (var line in request.Lines)
+                db.WarehouseTransferLines.Add(new WarehouseTransferLine { TransferId = transfer.Id, ArticleId = line.ArticleId, Quantity = line.Quantity });
+            await db.SaveChangesAsync(ct);
+            await createTx.CommitAsync(ct);
             return ServiceResult.Created(new { transfer.Id, transfer.Status, transfer.CreatedAtUtc });
         }
         catch (DbUpdateException)
@@ -100,14 +103,17 @@ public sealed class WarehouseTransferService(
             return ServiceResult.Forbid();
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var transfer = await db.WarehouseTransfers.Include(x => x.Lines)
-            .FirstOrDefaultAsync(x => x.Id == transferId && x.CompanyId == companyId, ct);
+        var transfer = await db.WarehouseTransfers
+            .FromSqlInterpolated($"SELECT * FROM \"WarehouseTransfers\" WHERE \"Id\" = {transferId} AND \"CompanyId\" = {companyId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
         if (transfer is null) return ServiceResult.NotFound("Transferencia no encontrada.");
         if (transfer.Status == "Completed") return ServiceResult.Ok(new { transfer.Id, transfer.Status, alreadyCompleted = true });
         if (transfer.Status != "Draft") return ServiceResult.Conflict("Solo se pueden completar transferencias en borrador.");
-        if (transfer.Lines.Count == 0) return ServiceResult.Conflict("La transferencia no contiene líneas.");
+        var lines = await db.WarehouseTransferLines.Where(x => x.TransferId == transfer.Id)
+            .OrderBy(x => x.ArticleId).ToListAsync(ct);
+        if (lines.Count == 0) return ServiceResult.Conflict("La transferencia no contiene líneas.");
 
-        foreach (var line in transfer.Lines.OrderBy(x => x.ArticleId))
+        foreach (var line in lines)
         {
             var available = await reservations.GetAvailableQuantityAsync(line.ArticleId, companyId);
             if (!available.HasValue || line.Quantity > available.Value)
