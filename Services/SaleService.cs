@@ -934,8 +934,10 @@ public class SaleService(
         };
 
         db.Sales.Add(sale);
-        article.Stock -= request.Quantity;
-        article.ModificationDate = DateTime.UtcNow;
+        var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(db, article, -request.Quantity);
+        if (!stockResult.Success)
+            return ServiceResult.Conflict(stockResult.Error ?? "No se pudo descontar el stock del almacén.");
+
         await db.SaveChangesAsync();
 
         await QueueSunatDocumentAsync(sale, schedule);
@@ -977,6 +979,7 @@ public class SaleService(
         {
             ArticleId = article.Id,
             CompanyId = companyId,
+            WarehouseId = stockResult.WarehouseId,
             EmployeeId = employeeId,
             ActionId = 2,
             MovementDate = DateTime.UtcNow,
@@ -1081,12 +1084,22 @@ public class SaleService(
                 return ServiceResult.NotFound("Falta uno de los artículos de la venta.");
 
             var quantity = sale.SaleDetails.Where(d => d.ArticleId == articleId).Sum(d => d.Quantity);
-            article.Stock += quantity;
-            article.ModificationDate = DateTime.UtcNow;
+            var originalWarehouseId = await db.Movements.AsNoTracking()
+                .Where(m => m.CompanyId == companyId && m.ArticleId == articleId &&
+                    m.ActionId == 2 && m.DocumentNumber == $"VENTA-{id}")
+                .OrderBy(m => m.Id)
+                .Select(m => m.WarehouseId)
+                .FirstOrDefaultAsync();
+            var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(
+                db, article, quantity, originalWarehouseId);
+            if (!stockResult.Success)
+                return ServiceResult.Conflict(stockResult.Error ?? "No se pudo reponer el stock del almacén original.");
+
             db.Movements.Add(new Movement
             {
                 ArticleId = article.Id,
                 CompanyId = companyId,
+                WarehouseId = stockResult.WarehouseId,
                 ActionId = 1,
                 MovementDate = DateTime.UtcNow,
                 Amount = quantity,
@@ -1177,6 +1190,7 @@ public class SaleService(
             var summary = sale.SaleDetails.GroupBy(d => d.ArticleId).OrderBy(g => g.Key)
                 .Select(g => new { ArticleId = g.Key, Quantity = g.Sum(d => d.Quantity) }).ToArray();
             var locked = new Dictionary<int, Article>();
+            var warehouseIds = new Dictionary<int, int?>();
             foreach (var item in summary)
             {
                 var article = await locks.LockArticleAsync(item.ArticleId, sale.CompanyId);
@@ -1190,6 +1204,15 @@ public class SaleService(
                 locked[article.Id] = article;
             }
 
+            foreach (var item in summary)
+            {
+                var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(
+                    db, locked[item.ArticleId], -item.Quantity);
+                if (!stockResult.Success)
+                    return (false, stockResult.Error ?? $"No se pudo descontar el stock de {locked[item.ArticleId].Name}.");
+                warehouseIds[item.ArticleId] = stockResult.WarehouseId;
+            }
+
             sale.Id = 0;
             sale.SaleDate = DateTime.UtcNow;
             sale.TotalAmount = total;
@@ -1200,11 +1223,6 @@ public class SaleService(
                 detail.CompanyId = sale.CompanyId;
             }
             db.Sales.Add(sale);
-            foreach (var item in summary)
-            {
-                locked[item.ArticleId].Stock -= item.Quantity;
-                locked[item.ArticleId].ModificationDate = DateTime.UtcNow;
-            }
             await db.SaveChangesAsync();
             await QueueSunatDocumentAsync(sale, schedule);
 
@@ -1221,6 +1239,7 @@ public class SaleService(
                 {
                     ArticleId = detail.ArticleId,
                     CompanyId = sale.CompanyId,
+                    WarehouseId = warehouseIds[detail.ArticleId],
                     ActionId = 2,
                     MovementDate = DateTime.UtcNow,
                     Amount = detail.Quantity,
