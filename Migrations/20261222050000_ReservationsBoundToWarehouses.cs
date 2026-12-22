@@ -22,7 +22,20 @@ public partial class ReservationsBoundToWarehouses : Migration
      INNER JOIN "Inventories" inventory ON inventory."Id"=article."InventoryId" AND inventory."CompanyId"=article."CompanyId"
      WHERE reservation."Status"='Active' AND inventory."IsMaster"=FALSE AND reservation."WarehouseId" IS NULL
     ) THEN RAISE EXCEPTION 'Active payment reservations could not be assigned to an active default warehouse.'; END IF;
-   END $$;
+
+    IF EXISTS (
+     SELECT 1
+     FROM "InventoryReservations" reservation
+     LEFT JOIN "WarehouseStocks" warehouse_stock
+       ON warehouse_stock."WarehouseId" = reservation."WarehouseId"
+      AND warehouse_stock."ArticleId" = reservation."ArticleId"
+      AND warehouse_stock."CompanyId" = reservation."CompanyId"
+     WHERE reservation."Status" = 'Active'
+       AND reservation."WarehouseId" IS NOT NULL
+     GROUP BY reservation."WarehouseId", reservation."ArticleId", reservation."CompanyId", warehouse_stock."Quantity"
+     HAVING SUM(reservation."Quantity") > COALESCE(warehouse_stock."Quantity", 0)
+    ) THEN RAISE EXCEPTION 'Active payment reservations exceed the stock available in their assigned default warehouse; reconcile before migrating.'; END IF;
+   END $;
    """);
   migrationBuilder.CreateIndex(name:"IX_InventoryReservations_WarehouseId_Status",table:"InventoryReservations",columns:new[] {"WarehouseId","Status"});
   migrationBuilder.AddForeignKey(name:"FK_InventoryReservations_Warehouses_WarehouseId",table:"InventoryReservations",column:"WarehouseId",principalTable:"Warehouses",principalColumn:"Id",onDelete:ReferentialAction.Restrict);
