@@ -93,6 +93,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IInventoryScopeService, InventoryScopeService>();
         services.AddScoped<IInventoryReservationService, InventoryReservationService>();
         services.AddScoped<IWarehouseService, WarehouseService>();
+        services.AddScoped<IWarehouseTransferService, WarehouseTransferService>();
         services.AddScoped<PaymentOrderExpirationProcessor>();
         services.AddScoped<ISunatBillingService, SunatBillingService>();
         services.AddScoped<IDocumentPrintTemplateService, DocumentPrintTemplateService>();

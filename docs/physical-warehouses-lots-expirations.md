@@ -2,71 +2,37 @@
 
 ## Status
 
-Implementation is staged. The initial schema foundation is merged. The legacy-stock bridge below is the compatibility stage; it does not yet claim that multi-warehouse operations, transfers, or lot-controlled issuing are complete.
+Implementation is staged. The schema foundation and legacy-stock bridge are merged. Warehouse transfer execution is introduced as a controlled first operational workflow; lot allocation and migration of all legacy stock writers remain separate work.
 
 ## Stage A — legacy stock bridge
 
-Migration `20261222020000_WarehouseStockLegacyBridge` performs a one-time backfill:
+Migrations `20261222020000_WarehouseStockLegacyBridge` and `20261222030000_WarehouseStockDeltaUpsertFix` create a default warehouse for each non-master inventory, backfill legacy article quantities once, and synchronize subsequent legacy `Articles.Stock` changes to the default warehouse. The bridge excludes master inventories and protects non-negative warehouse balances.
 
-- Creates one default `MAIN` warehouse for each non-master inventory.
-- Copies each existing article's `Article.Stock` into that warehouse's `WarehouseStock` exactly once.
-- Aborts if a non-master article has a negative legacy stock value instead of silently normalizing it.
-- Installs a PostgreSQL trigger that mirrors subsequent inserts and stock changes from legacy `Articles` rows into the default warehouse balance.
-- Uses an inventory-scoped transaction advisory lock when resolving/creating the default warehouse.
+## Stage B — transfer execution
 
-This bridge is intentionally transitional. Existing write paths continue to use `Article.Stock`; the trigger keeps the default warehouse balance aligned while those paths are migrated. It does not support splitting stock among multiple warehouses, lot allocation, or warehouse transfer execution. Those capabilities must not be exposed as operational until a single warehouse-aware stock application service owns the mutations.
+The API exposes `/api/WarehouseTransfers`:
+- `GET` lists transfers in inventories the caller can access.
+- `POST` creates an idempotent draft with a bounded set of article lines.
+- `POST {id}/complete` atomically subtracts from the source warehouse and adds to the destination warehouse in one database transaction.
+- `POST {id}/cancel` cancels drafts only. Completed transfers are immutable and require a compensating movement rather than destructive edits.
+- Source and destination must be active warehouses in the same operational inventory and company; articles must belong to that inventory.
+- The completion operation rejects insufficient source stock and checks the inventory's currently available quantity so reserved quantities are not transferred.
+- Repeating completion or cancellation is idempotent for an already completed/cancelled transfer.
 
-The master inventory is excluded because it is a catalog/rules scope, not a physical stock owner.
-
-## Scope
-
-- Introduce physical warehouses scoped to the owning company and its operational inventory context. The master inventory remains a catalog/rules scope and must not own physical quantities.
-- Represent article quantities per warehouse, with database constraints preventing duplicate balances for the same article/warehouse.
-- Support auditable stock transfers between warehouses, including explicit lifecycle/state transitions and atomic quantity changes.
-- Track lots with identifying code, optional manufacture/expiration dates, supplier/receipt references, and quantities by warehouse.
-- Provide expiration-aware stock queries and prevent issuing quantities from expired lots.
-- Preserve tenant isolation and the existing developer/company-administrator authorization model.
-
-## Non-negotiable compatibility requirements
-
-1. `Article.Stock` remains the legacy aggregate until every stock-affecting path is migrated.
-2. `Inventory.IsMaster` describes catalog/rules scope; it is not a physical warehouse.
-3. `Article.LocationId` is not a physical warehouse identifier and must not be repurposed.
-4. Existing production quantities must be migrated exactly once. The bridge backfill is idempotent through unique keys and `ON CONFLICT DO NOTHING`.
-5. Existing sales and `InventoryReservation` behavior must remain correct under concurrent requests.
-6. Transfers must be transactional, idempotent where requests can be retried, and auditable. A transfer must never create or destroy stock.
-7. Lot-controlled products must enforce lot availability and expiration rules; non-lot products must retain their current behavior during rollout.
+This first transfer slice deliberately rejects lot-specific lines. Lot traceability, FEFO/FIFO, dispatch/receipt separation, and all legacy sales/reservation/assignment stock writers are not claimed complete. The compatibility aggregate `Article.Stock` remains unchanged by a transfer because a transfer only changes the physical location of stock, not total inventory.
 
 ## Remaining implementation sequence
 
-### B. Warehouse-aware stock application service
-
-- Replace the transitional trigger with explicit, transactional stock mutations.
-- Integrate receipts/issues and reversals, sales and sale cancellations, assignments and returns, reservation availability/consumption, serial-unit operations, and article creation/import.
-- Preserve a single consistent available-quantity calculation under concurrency.
+### C — warehouse-aware stock application and legacy writer migration
+- Move receipts/issues and reversals, sales/cancellations, assignments/returns, reservation availability/consumption, serial-unit operations, and article creation/import onto one transactional stock application service.
 - Keep `Article.Stock` synchronized as a compatibility aggregate until all readers have moved to warehouse balances.
+- Remove the transitional trigger only after every stock-affecting writer has been migrated.
 
-### C. Transfers and lots
+### D — lots and expirations
+- Implement lot receipt, allocation, transfer, expiry-aware stock queries, and FEFO/FIFO policy.
+- Prevent expired-lot issues and reconcile lot totals against warehouse balances.
 
-- Implement draft/dispatch/receive/cancel transitions with tenant/inventory validation, row locking, idempotency, and atomic balance updates.
-- Add lot-level quantity allocation and FEFO/FIFO selection where configured.
-- Prevent expired lots from being issued and reconcile lot totals against warehouse balances.
-
-### D. API and authorization
-
-- Add balance, transfer, and lot endpoints using the established API/controller/service conventions.
-- Enforce company/inventory scope on every read and write.
-- Keep master catalog access separate from company-owned physical stock.
-- Return stable DTOs and validation errors; do not expose persistence entities directly.
-
-### E. Verification
-
-- Build the API and test project.
-- Add PostgreSQL-backed tests for backfill, trigger synchronization, tenant isolation, duplicate warehouse balances, insufficient stock, concurrent reservations, transfer atomicity/idempotency, lot traceability, and expired-lot rejection.
-- Verify the migration against an empty database and a representative database containing legacy article stock.
-- Confirm no pending EF model changes remain.
-- Review CI results and the final diff before marking the stage ready for review.
-
-## Out of scope
-
-Frontend screens and the later finance, cash-flow, profitability, and Gemini forecasting phases belong to their separately planned PRs.
+### E — verification and frontend
+- Add PostgreSQL-backed concurrency, atomicity, idempotency, tenant-isolation, and lot traceability tests.
+- Build the warehouse, transfer, lot, and expiration screens after the backend contracts stabilize.
+- Finance, cash flow, profitability, and Gemini forecasting remain separate planned phases.
