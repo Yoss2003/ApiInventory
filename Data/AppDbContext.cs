@@ -234,6 +234,12 @@ namespace InventoryAPI.Data
                 e.HasIndex(x => x.OriginalMovementId).IsUnique();
                 e.HasIndex(x => x.ReversalMovementId).IsUnique();
             });
+            modelBuilder.Entity<ArticleDetails>(e =>
+            {
+                e.HasIndex(x => x.WarehouseId);
+                e.HasOne<Warehouse>().WithMany()
+                    .HasForeignKey(x => x.WarehouseId).OnDelete(DeleteBehavior.Restrict);
+            });
             modelBuilder.Entity<ArticleAssignmentEvent>(e =>
             {
                 e.HasIndex(x => x.OperationKey).IsUnique();

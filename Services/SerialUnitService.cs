@@ -128,6 +128,7 @@ public sealed class SerialUnitService(
         var detail = new ArticleDetails
         {
             ArticleId = articleId,
+            WarehouseId = warehouseId,
             SerialNumber = serial,
             Attr1 = input.Attr1?.Trim(),
             Attr2 = input.Attr2?.Trim(),
@@ -251,6 +252,7 @@ public sealed class SerialUnitService(
         var details = normalized.Select(x => new ArticleDetails
         {
             ArticleId = articleId,
+            WarehouseId = warehouseId,
             SerialNumber = x.SerialNumber,
             Attr1 = x.Attr1,
             Attr2 = x.Attr2,
@@ -327,6 +329,7 @@ public sealed class SerialUnitService(
             d.Id == input.DetailId && d.ArticleId == articleId);
         if (detail is null) return ServiceResult.NotFound("La unidad no pertenece a este artículo.");
         if (!detail.IsActive) return ServiceResult.Conflict("La unidad ya fue retirada.");
+        if (detail.WarehouseId != warehouseId) return ServiceResult.Conflict("La unidad no se encuentra en el almacén principal. No se puede retirar stock de otro almacén.");
 
         if (await db.ArticleUnitOperations.AnyAsync(op =>
             op.ArticleDetailId == detail.Id && op.CompanyId == companyId && !op.IsReversed))
@@ -340,6 +343,7 @@ public sealed class SerialUnitService(
 
         var now = DateTime.UtcNow;
         detail.IsActive = false;
+        detail.WarehouseId = null;
         article.Stock -= 1;
         article.ModificationDate = now;
 

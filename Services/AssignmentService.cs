@@ -123,6 +123,11 @@ public sealed class AssignmentService(
         var warehouseId = await ResolveWarehouseIdAsync(article, request.WarehouseId);
         if (!warehouseId.HasValue)
             return ServiceResult.BadRequest("El almacén indicado no existe, está inactivo o no pertenece al inventario del artículo.");
+        if (article.Tracking.ToString() == "Serialized" &&
+            await db.Set<ArticleDetails>().CountAsync(d => d.ArticleId == article.Id &&
+                detailIds.Contains(d.Id) && d.WarehouseId == warehouseId.Value) != detailIds.Count)
+            return ServiceResult.Conflict("Una de las series no se encuentra en el almacén seleccionado.");
+
         if (!await ApplyWarehouseDeltaAsync(article, warehouseId.Value, -request.Quantity))
             return ServiceResult.Conflict("Stock insuficiente en el almacén seleccionado.");
 
@@ -176,6 +181,8 @@ public sealed class AssignmentService(
                 AssignmentId = assignment.Id,
                 CreatedAt = DateTime.UtcNow
             });
+            var detail = await db.Set<ArticleDetails>().FirstAsync(d => d.Id == detailId && d.ArticleId == article.Id);
+            detail.WarehouseId = null;
         }
 
         db.ArticleAssignmentEvents.Add(new ArticleAssignmentEvent
@@ -305,18 +312,19 @@ public sealed class AssignmentService(
             return ServiceResult.NotFound("Artículo original no encontrado.");
 
         var returningIds = request.DetailIds ?? [];
+        var returnedUnits = new List<ArticleUnitOperation>();
         if (article.Tracking.ToString() == "Serialized")
         {
             if (returningIds.Count != (int)request.Quantity || returningIds.Distinct().Count() != returningIds.Count)
                 return ServiceResult.BadRequest("Selecciona una serie por cada unidad devuelta.");
 
-            var units = await db.ArticleUnitOperations
+            returnedUnits = await db.ArticleUnitOperations
                 .Where(u => u.AssignmentId == id && !u.IsReversed && returningIds.Contains(u.ArticleDetailId))
                 .ToListAsync();
-            if (units.Count != returningIds.Count)
+            if (returnedUnits.Count != returningIds.Count)
                 return ServiceResult.Conflict("Una serie no pertenece a esta custodia o ya fue devuelta.");
 
-            foreach (var unit in units)
+            foreach (var unit in returnedUnits)
             {
                 unit.IsReversed = true;
                 unit.ReversedAt = DateTime.UtcNow;
@@ -337,6 +345,14 @@ public sealed class AssignmentService(
                 .Select(m => m.WarehouseId).FirstOrDefaultAsync()
             : null;
         var warehouseId = await ResolveWarehouseIdAsync(article, deliveryWarehouseId);
+        if (article.Tracking.ToString() == "Serialized")
+        {
+            foreach (var unit in returnedUnits)
+            {
+                var detail = await db.Set<ArticleDetails>().FirstAsync(d => d.Id == unit.ArticleDetailId && d.ArticleId == article.Id);
+                detail.WarehouseId = warehouseId;
+            }
+        }
         if (!warehouseId.HasValue)
             return ServiceResult.Conflict("No existe un almacén activo válido para registrar la devolución.");
         if (!await ApplyWarehouseDeltaAsync(article, warehouseId.Value, request.Quantity))

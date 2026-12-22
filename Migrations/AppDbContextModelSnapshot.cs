@@ -364,6 +364,9 @@ namespace InventoryAPI.Migrations
                     b.Property<int>("ArticleId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("WarehouseId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Attr1")
                         .HasColumnType("text");
 
@@ -400,7 +403,17 @@ namespace InventoryAPI.Migrations
 
                     b.HasIndex("ArticleId");
 
+                    b.HasIndex("WarehouseId");
+
                     b.ToTable("ArticleDetails");
+                });
+
+            modelBuilder.Entity("InventoryAPI.Models.ArticleDetails", b =>
+                {
+                    b.HasOne("InventoryAPI.Models.Warehouse", null)
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("InventoryAPI.Models.ArticleUnitOperation", b =>
