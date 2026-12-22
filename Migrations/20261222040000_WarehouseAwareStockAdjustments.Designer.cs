@@ -12,8 +12,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace InventoryAPI.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261222030000_WarehouseAwareStockAdjustments")]
-    partial class WarehouseStockDeltaUpsertFix : Migration
+    [Migration("20261222040000_WarehouseAwareStockAdjustments")]
+    partial class WarehouseAwareStockAdjustments : Migration
     {
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
         {
