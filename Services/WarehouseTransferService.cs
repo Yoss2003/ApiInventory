@@ -1,5 +1,6 @@
 using InventoryAPI.Data;
 using InventoryAPI.Models;
+using InventoryAPI.Repositories.IRepositories;
 using InventoryAPI.Services.IServices;
 using Microsoft.EntityFrameworkCore;
 
@@ -7,6 +8,7 @@ namespace InventoryAPI.Services;
 
 public sealed class WarehouseTransferService(
     AppDbContext db,
+    IPessimisticLockRepository locks,
     IInventoryScopeService inventoryScope,
     IInventoryReservationService reservations) : IWarehouseTransferService
 {
