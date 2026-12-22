@@ -46,6 +46,53 @@ public sealed class InventoryReservationServiceTests
     }
 
     [Fact]
+    public async Task ReserveAsync_uses_the_default_warehouse_and_keeps_the_reservation_when_default_changes()
+    {
+        await using var db = CreateDatabase();
+        var service = CreateService(db);
+        var result = await service.ReserveAsync(300, 1, 10, false, DateTime.UtcNow.AddMinutes(10));
+        var reservation = await db.InventoryReservations.SingleAsync();
+        Assert.Equal(ServiceStatus.Created, result.Status);
+        Assert.Equal(800, reservation.WarehouseId);
+        var firstWarehouse = await db.Warehouses.SingleAsync(x => x.Id == 800);
+        firstWarehouse.IsDefault = false;
+        db.Warehouses.Add(new Warehouse { Id = 801, CompanyId = 1, InventoryId = 20, Code = "SECOND", Name = "Segundo almacén", IsDefault = true, IsActive = true, CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow });
+        db.WarehouseStocks.Add(new WarehouseStock { CompanyId = 1, WarehouseId = 801, ArticleId = 100, Quantity = 20m, UpdatedAtUtc = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+        Assert.Equal(800, (await db.InventoryReservations.SingleAsync()).WarehouseId);
+    }
+
+    [Fact]
+    public async Task ReserveAsync_rejects_when_default_warehouse_stock_is_insufficient_even_if_aggregate_stock_is_higher()
+    {
+        await using var db = CreateDatabase();
+        var service = CreateService(db);
+        var warehouseStock = await db.WarehouseStocks.SingleAsync();
+        warehouseStock.Quantity = 2m;
+        await db.SaveChangesAsync();
+        var result = await service.ReserveAsync(300, 1, 10, false, DateTime.UtcNow.AddMinutes(10));
+        Assert.Equal(ServiceStatus.Conflict, result.Status);
+        Assert.Empty(await db.InventoryReservations.ToListAsync());
+        Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
+    }
+
+    [Fact]
+    public async Task ReserveAsync_never_reserves_more_than_aggregate_stock_when_warehouse_balance_is_higher()
+    {
+        await using var db = CreateDatabase();
+        var service = CreateService(db, stock: 2m);
+        var warehouseStock = await db.WarehouseStocks.SingleAsync();
+        warehouseStock.Quantity = 5m;
+        await db.SaveChangesAsync();
+
+        var result = await service.ReserveAsync(
+            300, 1, 10, false, DateTime.UtcNow.AddMinutes(10));
+
+        Assert.Equal(ServiceStatus.Conflict, result.Status);
+        Assert.Empty(await db.InventoryReservations.ToListAsync());
+    }
+
+    [Fact]
     public async Task ReserveAsync_rejects_a_quantity_greater_than_unreserved_stock()
     {
         await using var db = CreateDatabase();
@@ -524,6 +571,13 @@ public sealed class InventoryReservationServiceTests
             db.SaveChanges();
         }
 
+        if (!db.Warehouses.Any())
+        {
+            db.Warehouses.Add(new Warehouse { Id = 800, CompanyId = 1, InventoryId = 20, Code = "MAIN", Name = "Almacén principal", IsDefault = true, IsActive = true, CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow });
+            db.SaveChanges();
+            db.WarehouseStocks.Add(new WarehouseStock { CompanyId = 1, WarehouseId = 800, ArticleId = 100, Quantity = stock, UpdatedAtUtc = DateTime.UtcNow });
+            db.SaveChanges();
+        }
         var scope = new TestInventoryScope(db);
         return new InventoryReservationService(db, new TestPessimisticLocks(db), scope);
     }

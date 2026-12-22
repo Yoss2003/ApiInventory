@@ -85,6 +85,7 @@ public sealed class InventoryReservationService(
             companyId, userId, isDeveloper, requireWrite: true, excludeMaster: false);
 
         // Todos los escritores deben adquirir los bloqueos de artículos en el mismo orden.
+        var warehouseByArticle = new Dictionary<int, int?>();
         foreach (var articleId in plans.Select(x => x.ArticleId).Distinct().OrderBy(x => x))
         {
             var articlePlans = plans.Where(x => x.ArticleId == articleId).ToList();
@@ -104,8 +105,36 @@ public sealed class InventoryReservationService(
                 return ServiceResult.Conflict($"El tipo de seguimiento del artículo {articleId} cambió desde que se creó la orden.");
 
             var requestedQuantity = articlePlans.Sum(x => x.Quantity);
-            if (article.Stock - await GetReservedQuantityAsync(articleId, companyId, cancellationToken) < requestedQuantity)
+            var isMasterInventory = await db.Inventories.AsNoTracking().Where(x => x.Id == article.InventoryId && x.CompanyId == companyId)
+                .Select(x => (bool?)x.IsMaster).SingleOrDefaultAsync(cancellationToken);
+            if (!isMasterInventory.HasValue)
+                return ServiceResult.Conflict($"No se pudo validar el inventario del artículo «{article.Name}».");
+
+            int? warehouseId = null;
+            var aggregateAvailable = article.Stock -
+                await GetReservedQuantityAsync(articleId, companyId, cancellationToken);
+            if (aggregateAvailable < requestedQuantity)
                 return ServiceResult.Conflict($"Stock disponible insuficiente para el artículo «{article.Name}».");
+
+            if (!isMasterInventory.Value)
+            {
+                warehouseId = await db.Warehouses.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && x.InventoryId == article.InventoryId && x.IsDefault && x.IsActive)
+                    .Select(x => (int?)x.Id).SingleOrDefaultAsync(cancellationToken);
+                if (!warehouseId.HasValue)
+                    return ServiceResult.Conflict($"El inventario de «{article.Name}» no tiene un almacén predeterminado activo.");
+
+                var warehouseStock = await db.WarehouseStocks.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && x.WarehouseId == warehouseId.Value && x.ArticleId == articleId)
+                    .Select(x => (decimal?)x.Quantity).SingleOrDefaultAsync(cancellationToken) ?? 0m;
+                var reservedInWarehouse = await db.InventoryReservations.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && x.ArticleId == articleId && x.WarehouseId == warehouseId.Value && x.Status == InventoryReservationStatus.Active)
+                    .SumAsync(x => (decimal?)x.Quantity, cancellationToken) ?? 0m;
+                if (warehouseStock - reservedInWarehouse < requestedQuantity)
+                    return ServiceResult.Conflict($"Stock disponible insuficiente en el almacén predeterminado para el artículo «{article.Name}».");
+            }
+
+            warehouseByArticle[articleId] = warehouseId;
 
             if (article.Tracking == TrackingMode.Serialized)
             {
@@ -143,6 +172,7 @@ public sealed class InventoryReservationService(
                 CompanyId = companyId,
                 ArticleId = plan.ArticleId,
                 ArticleDetailId = plan.ArticleDetailId,
+                WarehouseId = warehouseByArticle[plan.ArticleId],
                 Quantity = plan.Quantity,
                 Status = InventoryReservationStatus.Active,
                 CreatedAtUtc = createdAt,

@@ -213,8 +213,21 @@ public sealed class PaymentOrderSettlementService(
         }
 
         var item = items[0];
+        var reservationWarehouseIds = reservations.Select(x => x.WarehouseId).Distinct().ToArray();
+        if (reservationWarehouseIds.Length != 1)
+            return await MarkReviewAsync(transaction, order, attempt,
+                "Las reservas no apuntan a un único almacén. El pago requiere conciliación y no se registró la venta.",
+                approval, storeExternalIdentifiers: true, cancellationToken);
+        var reservedWarehouseId = reservationWarehouseIds[0];
         var article = await locks.LockArticleAsync(item.ArticleId, companyId);
+        var isMasterInventory = article is null ? null : await db.Inventories.AsNoTracking()
+            .Where(x => x.Id == article.InventoryId && x.CompanyId == companyId)
+            .Select(x => (bool?)x.IsMaster)
+            .SingleOrDefaultAsync(cancellationToken);
         if (article is null ||
+            !isMasterInventory.HasValue ||
+            (!isMasterInventory.Value && !reservedWarehouseId.HasValue) ||
+            (isMasterInventory.Value && reservedWarehouseId.HasValue) ||
             !article.IsActive ||
             !string.Equals(article.Tracking.ToString(), item.TrackingModeSnapshot, StringComparison.OrdinalIgnoreCase) ||
             article.Stock < item.Quantity)
@@ -288,7 +301,7 @@ public sealed class PaymentOrderSettlementService(
             }).ToList()
         };
 
-        var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(db, article, -item.Quantity);
+        var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(db, article, -item.Quantity, reservedWarehouseId, cancellationToken);
         if (!stockResult.Success)
         {
             return await MarkReviewAsync(

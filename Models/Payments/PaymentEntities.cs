@@ -162,6 +162,8 @@ public sealed class InventoryReservation
     public int CompanyId { get; set; }
     public int ArticleId { get; set; }
     public int? ArticleDetailId { get; set; }
+    /// <summary>Almacén que respalda físicamente esta reserva; null para inventarios maestros o reservas históricas no asignadas.</summary>
+    public int? WarehouseId { get; set; }
 
     [Column(TypeName = "numeric(18,2)")]
     public decimal Quantity { get; set; }

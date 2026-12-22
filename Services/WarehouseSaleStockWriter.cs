@@ -46,7 +46,7 @@ internal static class WarehouseSaleStockWriter
         var warehouses = db.Warehouses.AsNoTracking()
             .Where(x => x.CompanyId == article.CompanyId && x.InventoryId == article.InventoryId);
         var warehouseId = preferredWarehouseId.HasValue
-            ? await warehouses.Where(x => x.Id == preferredWarehouseId.Value)
+            ? await warehouses.Where(x => x.Id == preferredWarehouseId.Value && x.IsActive)
                 .Select(x => (int?)x.Id).SingleOrDefaultAsync(cancellationToken)
             : await warehouses.Where(x => x.IsDefault && x.IsActive)
                 .Select(x => (int?)x.Id).SingleOrDefaultAsync(cancellationToken);

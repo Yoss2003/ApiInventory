@@ -1703,6 +1703,9 @@ namespace InventoryAPI.Migrations
                     b.Property<int>("PaymentOrderId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("WarehouseId")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("Quantity")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
@@ -1725,6 +1728,8 @@ namespace InventoryAPI.Migrations
                     b.HasIndex("ArticleId");
 
                     b.HasIndex("PaymentOrderId", "Status");
+
+                    b.HasIndex("WarehouseId", "Status");
 
                     b.HasIndex("CompanyId", "ArticleId", "Status", "ExpiresAtUtc")
                         .HasDatabaseName("IX_InventoryReservations_Company_Article_Status_Expires");
@@ -3180,6 +3185,11 @@ namespace InventoryAPI.Migrations
                         .HasForeignKey("PaymentOrderId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("InventoryAPI.Models.Warehouse", null)
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("InventoryAPI.Models.Payments.PaymentAttempt", b =>
