@@ -305,18 +305,19 @@ public sealed class AssignmentService(
             return ServiceResult.NotFound("Artículo original no encontrado.");
 
         var returningIds = request.DetailIds ?? [];
+        var returnedUnits = new List<ArticleUnitOperation>();
         if (article.Tracking.ToString() == "Serialized")
         {
             if (returningIds.Count != (int)request.Quantity || returningIds.Distinct().Count() != returningIds.Count)
                 return ServiceResult.BadRequest("Selecciona una serie por cada unidad devuelta.");
 
-            var units = await db.ArticleUnitOperations
+            returnedUnits = await db.ArticleUnitOperations
                 .Where(u => u.AssignmentId == id && !u.IsReversed && returningIds.Contains(u.ArticleDetailId))
                 .ToListAsync();
-            if (units.Count != returningIds.Count)
+            if (returnedUnits.Count != returningIds.Count)
                 return ServiceResult.Conflict("Una serie no pertenece a esta custodia o ya fue devuelta.");
 
-            foreach (var unit in units)
+            foreach (var unit in returnedUnits)
             {
                 unit.IsReversed = true;
                 unit.ReversedAt = DateTime.UtcNow;
@@ -339,7 +340,7 @@ public sealed class AssignmentService(
         var warehouseId = await ResolveWarehouseIdAsync(article, deliveryWarehouseId);
         if (article.Tracking.ToString() == "Serialized")
         {
-            foreach (var unit in units)
+            foreach (var unit in returnedUnits)
             {
                 var detail = await db.Set<ArticleDetails>().FirstAsync(d => d.Id == unit.ArticleDetailId && d.ArticleId == article.Id);
                 detail.WarehouseId = warehouseId;
