@@ -151,6 +151,9 @@ namespace InventoryAPI.Services
             }
 
             var stockDelta = update.Stock - current.Stock;
+            var movementWarehouseId = stockDelta == 0 ? (int?)null : await ResolveMovementWarehouseIdAsync(current);
+            if (stockDelta != 0 && movementWarehouseId == -1)
+                return ServiceResult.Conflict("El inventario no tiene un almacén principal activo para registrar el ajuste.");
             if (stockDelta < 0)
             {
                 var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(id, companyId);
@@ -204,6 +207,7 @@ namespace InventoryAPI.Services
                 {
                     ArticleId = id,
                     CompanyId = companyId,
+                    WarehouseId = movementWarehouseId,
                     MovementDate = DateTime.UtcNow,
                     ActionId = stockDelta > 0 ? 1 : 2,
                     Amount = Math.Abs(stockDelta),
@@ -234,6 +238,22 @@ namespace InventoryAPI.Services
             article.ModificationDate = DateTime.UtcNow;
             await db.SaveChangesAsync();
             return ServiceResult.NoContent();
+        }
+
+        private async Task<int?> ResolveMovementWarehouseIdAsync(Article article)
+        {
+            var inventory = await db.Inventories.AsNoTracking()
+                .Where(x => x.Id == article.InventoryId && x.CompanyId == article.CompanyId)
+                .Select(x => new { x.Id, x.IsMaster })
+                .FirstOrDefaultAsync();
+            if (inventory is null) return -1;
+            if (inventory.IsMaster) return null;
+
+            var warehouseId = await db.Warehouses.AsNoTracking()
+                .Where(x => x.CompanyId == article.CompanyId && x.InventoryId == article.InventoryId && x.IsDefault && x.IsActive)
+                .Select(x => (int?)x.Id)
+                .FirstOrDefaultAsync();
+            return warehouseId ?? -1;
         }
 
         public async Task<ServiceResult> GetInventoryStockCountAsync(int inventoryId, int companyId, int userId, bool isDeveloper)
@@ -300,6 +320,10 @@ namespace InventoryAPI.Services
 
         public override async Task<bool> CreateAsync(Article article)
         {
+            var movementWarehouseId = await ResolveMovementWarehouseIdAsync(article);
+            if (movementWarehouseId == -1)
+                throw new InvalidOperationException("El inventario no tiene un almacén principal activo para registrar el stock inicial.");
+
             await _workFlow.BeginTransactionAsync();
 
             try
@@ -311,6 +335,7 @@ namespace InventoryAPI.Services
                 {
                     ArticleId = article.Id,
                     EmployeeId = article.LoggedUserId,
+                    WarehouseId = movementWarehouseId,
                     ActionId = 1,
                     MovementDate = DateTime.UtcNow,
                     Observation = "Registro inicial del producto en almacén",

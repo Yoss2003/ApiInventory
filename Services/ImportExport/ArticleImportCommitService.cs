@@ -71,6 +71,16 @@ public sealed class ArticleImportCommitService(
                     "inventory_unavailable",
                     "El inventario de destino ya no está activo o no pertenece a esta empresa.");
 
+            var defaultWarehouseId = await db.Warehouses
+                .Where(warehouse => warehouse.CompanyId == companyId && warehouse.InventoryId == batch.InventoryId &&
+                    warehouse.IsDefault && warehouse.IsActive)
+                .Select(warehouse => (int?)warehouse.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (!defaultWarehouseId.HasValue)
+                throw new ArticleImportValidationException(
+                    "default_warehouse_unavailable",
+                    "El inventario no tiene un almacén principal activo. Configura uno antes de importar existencias.");
+
             var masterInventoryId = await inventoryScope.GetActiveMasterInventoryIdAsync(
                 companyId, cancellationToken) ?? 0;
 
@@ -445,6 +455,7 @@ public sealed class ArticleImportCommitService(
                     ArticleId = article.Id,
                     EmployeeId = employeeId,
                     CompanyId = companyId,
+                    WarehouseId = defaultWarehouseId.Value,
                     ActionId = 1,
                     MovementDate = now,
                     Observation = "Registro inicial del producto en almacén",
