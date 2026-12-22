@@ -3638,7 +3638,7 @@ namespace InventoryAPI.Migrations
                 b.Property<decimal>("AvailableQuantity").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
                 b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
                 b.HasKey("Id");
-                b.HasIndex("CompanyId");
+                b.HasIndex("ArticleId");
                 b.HasIndex("WarehouseId", "ArticleId", "LotCode").IsUnique();
                 b.HasIndex("CompanyId", "ExpiresOn");
                 b.ToTable("InventoryLots");
