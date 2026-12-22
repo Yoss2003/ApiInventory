@@ -129,7 +129,10 @@ public sealed class WarehouseTransferService(
 
         foreach (var line in lines)
         {
-            var available = await reservations.GetAvailableQuantityAsync(line.ArticleId, companyId);
+            var article = await locks.LockArticleAsync(line.ArticleId, companyId);
+            if (article is null || !article.IsActive || article.InventoryId != transfer.InventoryId)
+                return ServiceResult.Conflict($"El artículo {line.ArticleId} ya no pertenece al inventario o está inactivo.");
+            var available = await reservations.GetAvailableQuantityAsync(line.ArticleId, companyId, ct);
             if (!available.HasValue || line.Quantity > available.Value)
                 return ServiceResult.Conflict($"Stock reservado o insuficiente para el artículo {line.ArticleId}.");
             var affected = await db.Database.ExecuteSqlInterpolatedAsync($"""
