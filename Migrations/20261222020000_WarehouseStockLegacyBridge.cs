@@ -1,6 +1,5 @@
 using InventoryAPI.Data;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -12,8 +11,6 @@ namespace InventoryAPI.Migrations;
 /// Existing quantities are migrated once; legacy write paths remain compatible
 /// until they are replaced by the warehouse-aware stock application service.
 /// </summary>
-[DbContext(typeof(AppDbContext))]
-[Migration("20261222020000_WarehouseStockLegacyBridge")]
 public partial class WarehouseStockLegacyBridge : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
