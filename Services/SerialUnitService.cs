@@ -70,6 +70,10 @@ public sealed class SerialUnitService(
         if (article.Tracking.ToString() != "Serialized")
             return ServiceResult.BadRequest("Solo artículos serializados.");
 
+        var (warehouseValid, warehouseId) = await ResolveMovementWarehouseAsync(article);
+        if (!warehouseValid)
+            return ServiceResult.Conflict("El inventario no tiene un almacén principal activo para registrar la unidad.");
+
         var serial = input.SerialNumber.Trim();
         if (await db.Set<ArticleDetails>().AnyAsync(d => d.ArticleId == articleId &&
             d.SerialNumber.ToUpper() == serial.ToUpper()))
@@ -143,6 +147,7 @@ public sealed class SerialUnitService(
         {
             ArticleId = articleId,
             CompanyId = companyId,
+            WarehouseId = warehouseId,
             ActionId = 1,
             Amount = 1,
             MovementDate = now,
@@ -192,6 +197,10 @@ public sealed class SerialUnitService(
 
         if (article.Tracking.ToString() != "Serialized")
             return ServiceResult.BadRequest("Solo se permiten lotes para artículos serializados.");
+
+        var (warehouseValid, warehouseId) = await ResolveMovementWarehouseAsync(article);
+        if (!warehouseValid)
+            return ServiceResult.Conflict("El inventario no tiene un almacén principal activo para registrar las unidades.");
 
         var category = await db.Categories.AsNoTracking()
             .FirstOrDefaultAsync(c => c.Id == article.CategoryId && c.CompanyId == companyId && c.IsActive);
@@ -263,6 +272,7 @@ public sealed class SerialUnitService(
             ArticleId = articleId,
             EmployeeId = employeeId,
             CompanyId = companyId,
+            WarehouseId = warehouseId,
             ActionId = 1,
             Amount = details.Count,
             MovementDate = now,
@@ -309,6 +319,10 @@ public sealed class SerialUnitService(
         if (!article.IsActive || article.Tracking.ToString() != "Serialized")
             return ServiceResult.Conflict("El artículo debe estar activo y ser serializado.");
 
+        var (warehouseValid, warehouseId) = await ResolveMovementWarehouseAsync(article);
+        if (!warehouseValid)
+            return ServiceResult.Conflict("El inventario no tiene un almacén principal activo para registrar la baja.");
+
         var detail = await db.Set<ArticleDetails>().FirstOrDefaultAsync(d =>
             d.Id == input.DetailId && d.ArticleId == articleId);
         if (detail is null) return ServiceResult.NotFound("La unidad no pertenece a este artículo.");
@@ -334,6 +348,7 @@ public sealed class SerialUnitService(
             ArticleId = articleId,
             EmployeeId = employeeId,
             CompanyId = companyId,
+            WarehouseId = warehouseId,
             ActionId = 2,
             Amount = 1,
             MovementDate = now,
@@ -355,5 +370,25 @@ public sealed class SerialUnitService(
         await db.SaveChangesAsync();
         await tx.CommitAsync();
         return ServiceResult.Ok(new { detail.Id, detail.SerialNumber, detail.IsActive, stock = article.Stock });
+    }
+
+    private async Task<(bool IsValid, int? WarehouseId)> ResolveMovementWarehouseAsync(Article article)
+    {
+        var inventory = await db.Inventories.AsNoTracking()
+            .Where(x => x.Id == article.InventoryId && x.CompanyId == article.CompanyId)
+            .Select(x => new { x.Id, x.IsMaster })
+            .FirstOrDefaultAsync();
+
+        if (inventory is null)
+            return (false, null);
+        if (inventory.IsMaster)
+            return (true, null);
+
+        var warehouseId = await db.Warehouses.AsNoTracking()
+            .Where(x => x.CompanyId == article.CompanyId && x.InventoryId == article.InventoryId && x.IsDefault && x.IsActive)
+            .Select(x => (int?)x.Id)
+            .FirstOrDefaultAsync();
+
+        return (warehouseId.HasValue, warehouseId);
     }
 }
