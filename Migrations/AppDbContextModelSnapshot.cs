@@ -291,8 +291,6 @@ namespace InventoryAPI.Migrations
 
                     b.HasIndex("ArticleId");
 
-                    b.HasIndex("WarehouseId");
-
                     b.HasIndex("InventoryId");
 
                     b.HasIndex("OperationKey")
@@ -366,6 +364,9 @@ namespace InventoryAPI.Migrations
                     b.Property<int>("ArticleId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("WarehouseId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Attr1")
                         .HasColumnType("text");
 
@@ -401,6 +402,8 @@ namespace InventoryAPI.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("ArticleId");
+
+                    b.HasIndex("WarehouseId");
 
                     b.ToTable("ArticleDetails");
                 });
