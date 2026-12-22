@@ -111,12 +111,12 @@ public sealed class InventoryReservationService(
                 return ServiceResult.Conflict($"No se pudo validar el inventario del artículo «{article.Name}».");
 
             int? warehouseId = null;
-            if (isMasterInventory.Value)
-            {
-                if (article.Stock - await GetReservedQuantityAsync(articleId, companyId, cancellationToken) < requestedQuantity)
-                    return ServiceResult.Conflict($"Stock disponible insuficiente para el artículo «{article.Name}».");
-            }
-            else
+            var aggregateAvailable = article.Stock -
+                await GetReservedQuantityAsync(articleId, companyId, cancellationToken);
+            if (aggregateAvailable < requestedQuantity)
+                return ServiceResult.Conflict($"Stock disponible insuficiente para el artículo «{article.Name}».");
+
+            if (!isMasterInventory.Value)
             {
                 warehouseId = await db.Warehouses.AsNoTracking()
                     .Where(x => x.CompanyId == companyId && x.InventoryId == article.InventoryId && x.IsDefault && x.IsActive)

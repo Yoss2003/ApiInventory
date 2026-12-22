@@ -77,6 +77,22 @@ public sealed class InventoryReservationServiceTests
     }
 
     [Fact]
+    public async Task ReserveAsync_never_reserves_more_than_aggregate_stock_when_warehouse_balance_is_higher()
+    {
+        await using var db = CreateDatabase();
+        var service = CreateService(db, stock: 2m);
+        var warehouseStock = await db.WarehouseStocks.SingleAsync();
+        warehouseStock.Quantity = 5m;
+        await db.SaveChangesAsync();
+
+        var result = await service.ReserveAsync(
+            300, 1, 10, false, DateTime.UtcNow.AddMinutes(10));
+
+        Assert.Equal(ServiceStatus.Conflict, result.Status);
+        Assert.Empty(await db.InventoryReservations.ToListAsync());
+    }
+
+    [Fact]
     public async Task ReserveAsync_rejects_a_quantity_greater_than_unreserved_stock()
     {
         await using var db = CreateDatabase();
