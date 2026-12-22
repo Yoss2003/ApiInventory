@@ -401,6 +401,7 @@ public sealed class ArticleImportBatchServiceTests
         Assert.Equal(article.Id, movement.ArticleId);
         Assert.Equal(2m, movement.Amount);
         Assert.Equal(1, movement.ActionId);
+        Assert.Equal(800, movement.WarehouseId);
 
         var batch = await db.ImportBatches.SingleAsync();
         Assert.Equal(ImportBatchStatuses.Committed, batch.Status);
@@ -768,6 +769,19 @@ public sealed class ArticleImportBatchServiceTests
                 IsActive = true,
                 CompanyId = 5
             });
+
+        db.Warehouses.Add(new Warehouse
+        {
+            Id = 800,
+            CompanyId = 5,
+            InventoryId = 10,
+            Code = "MAIN",
+            Name = "Almacén principal",
+            IsDefault = true,
+            IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow,
+            UpdatedAtUtc = DateTime.UtcNow
+        });
 
         db.Categories.AddRange(
             new Category
