@@ -162,13 +162,20 @@ public sealed class WarehouseTransferService(
     public async Task<ServiceResult> CancelAsync(int transferId, int companyId, int userId, bool isDeveloper, CancellationToken ct = default)
     {
         var writable = inventoryScope.GetAccessibleInventoryIds(companyId, userId, isDeveloper, requireWrite: true, excludeMaster: true);
-        var transfer = await db.WarehouseTransfers.FirstOrDefaultAsync(x => x.Id == transferId &&
-            x.CompanyId == companyId && writable.Contains(x.InventoryId), ct);
+        if (!await db.WarehouseTransfers.AnyAsync(x => x.Id == transferId &&
+            x.CompanyId == companyId && writable.Contains(x.InventoryId), ct))
+            return ServiceResult.NotFound("Transferencia no encontrada.");
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var transfer = await db.WarehouseTransfers
+            .FromSqlInterpolated($"SELECT * FROM \"WarehouseTransfers\" WHERE \"Id\" = {transferId} AND \"CompanyId\" = {companyId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
         if (transfer is null) return ServiceResult.NotFound("Transferencia no encontrada.");
         if (transfer.Status == "Cancelled") return ServiceResult.Ok(new { transfer.Id, transfer.Status, alreadyCancelled = true });
         if (transfer.Status != "Draft") return ServiceResult.Conflict("Una transferencia completada no se puede cancelar; requiere un movimiento compensatorio.");
         transfer.Status = "Cancelled";
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return ServiceResult.Ok(new { transfer.Id, transfer.Status });
     }
 }
