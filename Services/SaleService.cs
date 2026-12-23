@@ -835,7 +835,7 @@ public class SaleService(
         if (!await writable.ContainsAsync(article.InventoryId))
             return ServiceResult.Forbid();
 
-        var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(article.Id, companyId);
+        var availableQuantity = await WarehouseSaleStockWriter.GetAvailableQuantityAsync(db, article);
         if (!availableQuantity.HasValue || availableQuantity.Value < request.Quantity)
             return ServiceResult.Conflict("Stock disponible insuficiente; parte del inventario puede estar reservado para un cobro pendiente.");
 
@@ -1213,7 +1213,7 @@ public class SaleService(
                     return (false, $"Artículo #{item.ArticleId} no disponible.");
                 if (article.Tracking.ToString() == "Serialized")
                     return (false, "La venta de artículos serializados debe identificar sus series. Utiliza POS con selección de unidades.");
-                var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(article.Id, sale.CompanyId);
+                var availableQuantity = await WarehouseSaleStockWriter.GetAvailableQuantityAsync(db, article);
                 if (!availableQuantity.HasValue || item.Quantity > availableQuantity.Value)
                     return (false, $"Stock disponible insuficiente de {article.Name}; existen unidades reservadas para pagos pendientes.");
                 locked[article.Id] = article;

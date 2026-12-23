@@ -12,6 +12,49 @@ internal static class WarehouseSaleStockWriter
 {
     internal sealed record StockDeltaResult(bool Success, int? WarehouseId, string? Error);
 
+    public static async Task<decimal?> GetAvailableQuantityAsync(
+        AppDbContext db,
+        Article article,
+        CancellationToken cancellationToken = default)
+    {
+        var isMaster = await db.Inventories.AsNoTracking()
+            .Where(x => x.Id == article.InventoryId && x.CompanyId == article.CompanyId)
+            .Select(x => (bool?)x.IsMaster)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (!isMaster.HasValue)
+            return null;
+
+        if (isMaster.Value)
+        {
+            var masterReserved = await db.InventoryReservations.AsNoTracking()
+                .Where(x => x.CompanyId == article.CompanyId && x.ArticleId == article.Id &&
+                    x.Status == InventoryAPI.Models.Payments.InventoryReservationStatus.Active)
+                .SumAsync(x => (decimal?)x.Quantity, cancellationToken) ?? 0m;
+            return Math.Max(0m, article.Stock - masterReserved);
+        }
+
+        var warehouseId = await db.Warehouses.AsNoTracking()
+            .Where(x => x.CompanyId == article.CompanyId && x.InventoryId == article.InventoryId &&
+                x.IsDefault && x.IsActive)
+            .Select(x => (int?)x.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (!warehouseId.HasValue)
+            return null;
+
+        var stock = await db.WarehouseStocks.AsNoTracking()
+            .Where(x => x.CompanyId == article.CompanyId && x.WarehouseId == warehouseId.Value &&
+                x.ArticleId == article.Id)
+            .Select(x => (decimal?)x.Quantity)
+            .SingleOrDefaultAsync(cancellationToken) ?? 0m;
+        var reserved = await db.InventoryReservations.AsNoTracking()
+            .Where(x => x.CompanyId == article.CompanyId && x.ArticleId == article.Id &&
+                x.WarehouseId == warehouseId.Value &&
+                x.Status == InventoryAPI.Models.Payments.InventoryReservationStatus.Active)
+            .SumAsync(x => (decimal?)x.Quantity, cancellationToken) ?? 0m;
+
+        return Math.Max(0m, stock - reserved);
+    }
+
     public static async Task<StockDeltaResult> ApplyDeltaAsync(
         AppDbContext db,
         Article article,
