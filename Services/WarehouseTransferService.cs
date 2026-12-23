@@ -74,9 +74,21 @@ public sealed class WarehouseTransferService(
         if (warehouses.Count != 2) return ServiceResult.BadRequest("Los dos almacenes deben estar activos y pertenecer al inventario seleccionado.");
 
         var articleIds = request.Lines.Select(x => x.ArticleId).ToArray();
-        var validArticles = await db.Articles.CountAsync(x => articleIds.Contains(x.Id) && x.CompanyId == companyId &&
-            x.InventoryId == request.InventoryId && x.IsActive, ct);
-        if (validArticles != articleIds.Length) return ServiceResult.BadRequest("Uno o más artículos no pertenecen al inventario o están inactivos.");
+        var articles = await db.Articles.AsNoTracking()
+            .Where(x => articleIds.Contains(x.Id) && x.CompanyId == companyId &&
+                x.InventoryId == request.InventoryId && x.IsActive)
+            .Select(x => new { x.Id, x.Tracking })
+            .ToListAsync(ct);
+        if (articles.Count != articleIds.Length)
+            return ServiceResult.BadRequest("Uno o más artículos no pertenecen al inventario o están inactivos.");
+
+        var serializedArticleIds = articles
+            .Where(x => string.Equals(x.Tracking.ToString(), "Serialized", StringComparison.OrdinalIgnoreCase))
+            .Select(x => x.Id)
+            .ToHashSet();
+        if (request.Lines.Any(line => serializedArticleIds.Contains(line.ArticleId) &&
+            (line.Quantity != decimal.Truncate(line.Quantity) || line.Quantity > int.MaxValue)))
+            return ServiceResult.BadRequest("La transferencia de artículos serializados requiere una cantidad entera de unidades.");
 
         await using var createTx = await db.Database.BeginTransactionAsync(ct);
         var transfer = new WarehouseTransfer
@@ -127,14 +139,63 @@ public sealed class WarehouseTransferService(
             .OrderBy(x => x.ArticleId).ToListAsync(ct);
         if (lines.Count == 0) return ServiceResult.Conflict("La transferencia no contiene líneas.");
 
+        var activeWarehouses = await db.Warehouses.CountAsync(x =>
+            x.CompanyId == companyId && x.InventoryId == transfer.InventoryId && x.IsActive &&
+            (x.Id == transfer.SourceWarehouseId || x.Id == transfer.DestinationWarehouseId), ct);
+        if (activeWarehouses != 2)
+            return ServiceResult.Conflict("Los almacenes de origen y destino deben seguir activos y pertenecer al inventario.");
+
         foreach (var line in lines)
         {
             var article = await locks.LockArticleAsync(line.ArticleId, companyId);
             if (article is null || !article.IsActive || article.InventoryId != transfer.InventoryId)
                 return ServiceResult.Conflict($"El artículo {line.ArticleId} ya no pertenece al inventario o está inactivo.");
-            var available = await reservations.GetAvailableQuantityAsync(line.ArticleId, companyId, ct);
-            if (!available.HasValue || line.Quantity > available.Value)
-                return ServiceResult.Conflict($"Stock reservado o insuficiente para el artículo {line.ArticleId}.");
+
+            var isSerialized = string.Equals(article.Tracking.ToString(), "Serialized", StringComparison.OrdinalIgnoreCase);
+            if (isSerialized)
+            {
+                if (line.Quantity != decimal.Truncate(line.Quantity) || line.Quantity > int.MaxValue)
+                    return ServiceResult.Conflict($"La cantidad del artículo serializado {line.ArticleId} debe ser un número entero.");
+
+                var requiredUnits = (int)line.Quantity;
+                var units = await db.Set<ArticleDetails>().FromSqlInterpolated($"""
+                    SELECT detail.*
+                    FROM "ArticleDetails" AS detail
+                    WHERE detail."ArticleId" = {line.ArticleId}
+                      AND detail."IsActive" = TRUE
+                      AND detail."WarehouseId" = {transfer.SourceWarehouseId}
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM "InventoryReservations" AS reservation
+                          WHERE reservation."ArticleDetailId" = detail."Id"
+                            AND reservation."CompanyId" = {companyId}
+                            AND reservation."Status" = 'Active'
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM "ArticleUnitOperations" AS operation
+                          WHERE operation."ArticleDetailId" = detail."Id"
+                            AND operation."CompanyId" = {companyId}
+                            AND operation."IsReversed" = FALSE
+                      )
+                    ORDER BY detail."Id"
+                    LIMIT {requiredUnits}
+                    FOR UPDATE
+                    """).ToListAsync(ct);
+
+                if (units.Count != requiredUnits)
+                    return ServiceResult.Conflict($"No hay suficientes unidades serializadas disponibles en el almacén de origen para el artículo {line.ArticleId}. Verifica series, reservas y asignaciones vigentes.");
+
+                foreach (var unit in units)
+                    unit.WarehouseId = transfer.DestinationWarehouseId;
+            }
+            else
+            {
+                var available = await reservations.GetAvailableQuantityAsync(line.ArticleId, companyId, ct);
+                if (!available.HasValue || line.Quantity > available.Value)
+                    return ServiceResult.Conflict($"Stock reservado o insuficiente para el artículo {line.ArticleId}.");
+            }
+
             var affected = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE "WarehouseStocks"
                 SET "Quantity" = "Quantity" - {line.Quantity}, "UpdatedAtUtc" = NOW()
