@@ -218,7 +218,7 @@ public class MovementService(
         {
             var availableQuantity = await GetAvailableQuantityInWarehouseAsync(article, warehouseId.Value);
             if (!availableQuantity.HasValue || -delta > availableQuantity.Value)
-                return (false, "No se puede anular: la reducción de stock afectaría existencias o reservas del almacén original.");
+                return (false, "No se puede anular: la reducción de stock afectaría existencias o unidades reservadas para pagos pendientes en el almacén original.");
         }
         if (article.Stock + delta < 0)
             return (false, "No se puede anular porque consumiría stock ya utilizado.");
