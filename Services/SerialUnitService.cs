@@ -20,12 +20,35 @@ public sealed class SerialUnitService(
         if (!await inventoryScope.GetAccessibleInventoryIds(companyId, userId, isDeveloper, requireWrite: false, excludeMaster: false).ContainsAsync(article.InventoryId))
             return ServiceResult.Forbid();
 
+        var isMasterInventory = await db.Inventories.AsNoTracking()
+            .Where(x => x.Id == article.InventoryId && x.CompanyId == companyId)
+            .Select(x => (bool?)x.IsMaster)
+            .SingleOrDefaultAsync();
+        if (!isMasterInventory.HasValue) return ServiceResult.NotFound();
+
+        int? warehouseId = null;
+        if (!isMasterInventory.Value)
+        {
+            warehouseId = await db.Warehouses.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.InventoryId == article.InventoryId &&
+                    x.IsDefault && x.IsActive)
+                .Select(x => (int?)x.Id)
+                .SingleOrDefaultAsync();
+            if (!warehouseId.HasValue)
+                return ServiceResult.Conflict("El inventario no tiene un almacén predeterminado activo.");
+        }
+
         var reservedUnitIds = (await inventoryReservations
             .GetActiveReservedUnitIdsAsync(articleId, companyId)).ToArray();
         var units = await db.Set<ArticleDetails>().AsNoTracking()
             .Where(d => d.ArticleId == articleId && d.IsActive &&
+                d.WarehouseId == warehouseId &&
                 !reservedUnitIds.Contains(d.Id) &&
-                !db.ArticleUnitOperations.Any(op => op.ArticleDetailId == d.Id && !op.IsReversed))
+                !db.ArticleUnitOperations.Any(op =>
+                    op.CompanyId == companyId &&
+                    op.ArticleId == articleId &&
+                    op.ArticleDetailId == d.Id &&
+                    !op.IsReversed))
             .OrderBy(d => d.SerialNumber)
             .Select(d => new { d.Id, d.SerialNumber, d.Attr1, d.Attr2, d.Attr3, d.Attr4, d.Attr5, d.Attr6 })
             .ToListAsync();

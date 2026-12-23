@@ -171,6 +171,7 @@ public sealed class PaymentOrderCheckoutTests
         {
             Id = 700,
             ArticleId = 100,
+            WarehouseId = 800,
             SerialNumber = "SER-700",
             IsActive = true,
             RegistrationDate = DateTime.UtcNow
