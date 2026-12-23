@@ -148,10 +148,18 @@ public sealed class InventoryReservationService(
                 var availableUnits = await db.Set<ArticleDetails>().CountAsync(d =>
                     d.ArticleId == articleId &&
                     d.IsActive &&
+                    d.WarehouseId == warehouseId &&
                     detailIds.Contains(d.Id) &&
-                    !db.ArticleUnitOperations.Any(op => op.ArticleDetailId == d.Id && !op.IsReversed) &&
+                    !db.ArticleUnitOperations.Any(op =>
+                        op.CompanyId == companyId &&
+                        op.ArticleId == articleId &&
+                        op.ArticleDetailId == d.Id &&
+                        !op.IsReversed) &&
                     !db.InventoryReservations.Any(r =>
-                        r.ArticleDetailId == d.Id && r.Status == InventoryReservationStatus.Active),
+                        r.CompanyId == companyId &&
+                        r.ArticleId == articleId &&
+                        r.ArticleDetailId == d.Id &&
+                        r.Status == InventoryReservationStatus.Active),
                     cancellationToken);
 
                 if (availableUnits != detailIds.Length)
