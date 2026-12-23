@@ -115,6 +115,7 @@ public sealed class InventoryReservationServiceTests
         {
             Id = 700,
             ArticleId = 100,
+            WarehouseId = 800,
             SerialNumber = "SER-700",
             IsActive = true,
             RegistrationDate = DateTime.UtcNow
@@ -130,6 +131,70 @@ public sealed class InventoryReservationServiceTests
         Assert.Equal(700, reservation.ArticleDetailId);
         Assert.Equal(1m, reservation.Quantity);
         Assert.Contains(700, await service.GetActiveReservedUnitIdsAsync(100, 1));
+    }
+
+    [Fact]
+    public async Task ReserveAsync_rejects_a_serial_unit_from_a_different_warehouse()
+    {
+        await using var db = CreateDatabase();
+        var service = CreateService(db, quantity: 1m, stock: 1m, serialized: true);
+        db.Warehouses.Add(new Warehouse
+        {
+            Id = 801, CompanyId = 1, InventoryId = 20, Code = "SECOND",
+            Name = "Segundo almacén", IsDefault = false, IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        db.WarehouseStocks.Add(new WarehouseStock
+        {
+            CompanyId = 1, WarehouseId = 801, ArticleId = 100,
+            Quantity = 1m, UpdatedAtUtc = DateTime.UtcNow
+        });
+        db.Set<ArticleDetails>().Add(new ArticleDetails
+        {
+            Id = 799, ArticleId = 100, WarehouseId = 801,
+            SerialNumber = "SER-799", IsActive = true, RegistrationDate = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        var result = await service.ReserveAsync(
+            300, 1, 10, false, DateTime.UtcNow.AddMinutes(10),
+            [new SerializedReservationSelection(100, [799])]);
+
+        Assert.Equal(ServiceStatus.Conflict, result.Status);
+        Assert.Empty(await db.InventoryReservations.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Available_serialized_units_only_returns_units_from_the_default_warehouse()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db, quantity: 1m, stock: 2m, serialized: true);
+        db.Warehouses.Add(new Warehouse
+        {
+            Id = 801, CompanyId = 1, InventoryId = 20, Code = "SECOND",
+            Name = "Segundo almacén", IsDefault = false, IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        db.WarehouseStocks.Add(new WarehouseStock
+        {
+            CompanyId = 1, WarehouseId = 801, ArticleId = 100,
+            Quantity = 1m, UpdatedAtUtc = DateTime.UtcNow
+        });
+        db.Set<ArticleDetails>().AddRange(
+            new ArticleDetails { Id = 700, ArticleId = 100, WarehouseId = 800, SerialNumber = "SER-700", IsActive = true, RegistrationDate = DateTime.UtcNow },
+            new ArticleDetails { Id = 701, ArticleId = 100, WarehouseId = 801, SerialNumber = "SER-701", IsActive = true, RegistrationDate = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+
+        var serialUnits = new SerialUnitService(
+            db, new TestPessimisticLocks(db), new TestInventoryScope(db), reservations);
+        var result = await serialUnits.GetAvailableUnitsAsync(100, 1, 10, false);
+
+        Assert.Equal(ServiceStatus.Ok, result.Status);
+        var units = Assert.IsAssignableFrom<System.Collections.IEnumerable>(result.Payload);
+        var ids = units.Cast<object>()
+            .Select(unit => (int)unit.GetType().GetProperty("Id")!.GetValue(unit)!)
+            .ToArray();
+        Assert.Equal([700], ids);
     }
 
     [Fact]
@@ -207,6 +272,7 @@ public sealed class InventoryReservationServiceTests
             {
                 Id = 700,
                 ArticleId = 100,
+                WarehouseId = 800,
                 SerialNumber = "SER-700",
                 IsActive = true,
                 RegistrationDate = DateTime.UtcNow
@@ -215,6 +281,7 @@ public sealed class InventoryReservationServiceTests
             {
                 Id = 701,
                 ArticleId = 100,
+                WarehouseId = 800,
                 SerialNumber = "SER-701",
                 IsActive = true,
                 RegistrationDate = DateTime.UtcNow
@@ -247,6 +314,7 @@ public sealed class InventoryReservationServiceTests
         {
             Id = 700,
             ArticleId = 100,
+            WarehouseId = 800,
             SerialNumber = "SER-700",
             IsActive = true,
             RegistrationDate = DateTime.UtcNow
@@ -277,6 +345,7 @@ public sealed class InventoryReservationServiceTests
         {
             Id = 700,
             ArticleId = 100,
+            WarehouseId = 800,
             SerialNumber = "SER-700",
             IsActive = true,
             RegistrationDate = DateTime.UtcNow
