@@ -94,10 +94,6 @@ public sealed class AssignmentService(
         if (!await db.Inventories.AnyAsync(i => i.Id == article.InventoryId && i.CompanyId == companyId && (i.UserId == userId || isDeveloper)))
             return ServiceResult.Forbid();
 
-        var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(article.Id, companyId);
-        if (!availableQuantity.HasValue || availableQuantity.Value < request.Quantity)
-            return ServiceResult.Conflict("Stock disponible insuficiente; parte del inventario está reservado para un cobro pendiente.");
-
         if (article.Tracking.ToString() == "Serialized" && request.Quantity != decimal.Truncate(request.Quantity))
             return ServiceResult.BadRequest("La cantidad serializada debe ser entera.");
 
@@ -123,10 +119,29 @@ public sealed class AssignmentService(
         var warehouseId = await ResolveWarehouseIdAsync(article, request.WarehouseId);
         if (!warehouseId.HasValue)
             return ServiceResult.BadRequest("El almacén indicado no existe, está inactivo o no pertenece al inventario del artículo.");
+
+        // La disponibilidad debe calcularse en el mismo almacén del que se descontará stock.
+        // GetAvailableQuantityAsync usa el almacén predeterminado y no es válido cuando se elige otro.
+        var warehouseStock = await db.WarehouseStocks.AsNoTracking()
+            .Where(x => x.CompanyId == companyId && x.WarehouseId == warehouseId.Value && x.ArticleId == article.Id)
+            .Select(x => (decimal?)x.Quantity)
+            .SingleOrDefaultAsync() ?? 0m;
+        var reservedInWarehouse = await db.InventoryReservations.AsNoTracking()
+            .Where(x => x.CompanyId == companyId && x.ArticleId == article.Id &&
+                x.WarehouseId == warehouseId.Value && x.Status == InventoryAPI.Models.Payments.InventoryReservationStatus.Active)
+            .SumAsync(x => (decimal?)x.Quantity) ?? 0m;
+        if (warehouseStock - reservedInWarehouse < request.Quantity)
+            return ServiceResult.Conflict("Stock disponible insuficiente en el almacén seleccionado; parte del inventario está reservado para un cobro pendiente.");
+
         if (article.Tracking.ToString() == "Serialized" &&
             await db.Set<ArticleDetails>().CountAsync(d => d.ArticleId == article.Id &&
-                detailIds.Contains(d.Id) && d.WarehouseId == warehouseId.Value) != detailIds.Count)
-            return ServiceResult.Conflict("Una de las series no se encuentra en el almacén seleccionado.");
+                d.IsActive && detailIds.Contains(d.Id) && d.WarehouseId == warehouseId.Value &&
+                !db.ArticleUnitOperations.Any(op => op.CompanyId == companyId &&
+                    op.ArticleId == article.Id && op.ArticleDetailId == d.Id && !op.IsReversed) &&
+                !db.InventoryReservations.Any(r => r.CompanyId == companyId &&
+                    r.ArticleId == article.Id && r.ArticleDetailId == d.Id &&
+                    r.Status == InventoryAPI.Models.Payments.InventoryReservationStatus.Active)) != detailIds.Count)
+            return ServiceResult.Conflict("Una de las series no se encuentra disponible en el almacén seleccionado.");
 
         if (!await ApplyWarehouseDeltaAsync(article, warehouseId.Value, -request.Quantity))
             return ServiceResult.Conflict("Stock insuficiente en el almacén seleccionado.");
