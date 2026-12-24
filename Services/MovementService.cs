@@ -232,6 +232,7 @@ public class MovementService(
                         CreatedAtUtc = movement.MovementDate
                     };
                     db.InventoryLots.Add(lot);
+                    await db.SaveChangesAsync();
                 }
                 else
                 {
@@ -246,7 +247,7 @@ public class MovementService(
                     CompanyId = movement.CompanyId,
                     MovementId = movement.Id,
                     WarehouseId = warehouseId.Value,
-                    InventoryLot = lot,
+                    InventoryLotId = lot.Id,
                     LotCodeSnapshot = lotCode,
                     ManufacturedOnSnapshot = movement.ManufacturedOn,
                     ExpiresOnSnapshot = movement.ExpiresOn,
