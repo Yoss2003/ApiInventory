@@ -9,8 +9,7 @@ namespace InventoryAPI.Services;
 public sealed class WarehouseTransferService(
     AppDbContext db,
     IPessimisticLockRepository locks,
-    IInventoryScopeService inventoryScope,
-    IInventoryReservationService reservations) : IWarehouseTransferService
+    IInventoryScopeService inventoryScope) : IWarehouseTransferService
 {
     public async Task<ServiceResult> GetAsync(int companyId, int userId, bool isDeveloper, int? inventoryId, CancellationToken ct = default)
     {
