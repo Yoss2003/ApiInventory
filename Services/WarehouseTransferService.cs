@@ -85,7 +85,7 @@ public sealed class WarehouseTransferService(
                 x.InventoryId == request.InventoryId && x.IsActive)
             .Select(x => new { x.Id, x.Tracking })
             .ToListAsync(ct);
-        if (articles.Count != articleIds.Length)
+        if (articles.Count != articleIds.Distinct().Count())
             return ServiceResult.BadRequest("Uno o más artículos no pertenecen al inventario o están inactivos.");
 
         var serializedArticleIds = articles
