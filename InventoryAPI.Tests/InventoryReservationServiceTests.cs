@@ -481,6 +481,47 @@ public sealed class InventoryReservationServiceTests
     }
 
     [Fact]
+    public async Task Master_inventory_movements_use_aggregate_stock_without_a_physical_warehouse()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db);
+        var inventory = await db.Inventories.SingleAsync();
+        inventory.IsMaster = true;
+        db.WarehouseStocks.RemoveRange(await db.WarehouseStocks.ToListAsync());
+        db.Warehouses.RemoveRange(await db.Warehouses.ToListAsync());
+        await db.SaveChangesAsync();
+
+        var movements = new MovementService(
+            new InventoryAPI.Repositories.WorkFlow(db),
+            db,
+            new TestPessimisticLocks(db),
+            new TestInventoryScope(db),
+            reservations);
+
+        var movement = new Movement
+        {
+            ArticleId = 100,
+            CompanyId = 1,
+            ActionId = 1,
+            Amount = 2m,
+            Observation = "Entrada al inventario maestro"
+        };
+
+        Assert.True(await movements.CreateAsync(movement));
+        Assert.Null(movement.WarehouseId);
+        Assert.Equal(7m, (await db.Articles.SingleAsync()).Stock);
+
+        var reversal = await movements.CancelStockMovementAsync(
+            movement.Id, 1, 10, "Revertir entrada de inventario maestro");
+
+        Assert.True(reversal.Success);
+        Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
+        var reversalMovement = await db.Movements.SingleAsync(x => x.Id != movement.Id);
+        Assert.Null(reversalMovement.WarehouseId);
+        Assert.Single(await db.MovementCancellations.ToListAsync());
+    }
+
+    [Fact]
     public async Task Reversing_an_entry_cannot_reduce_stock_committed_to_pending_payments()
     {
         await using var db = CreateDatabase();

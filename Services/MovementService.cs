@@ -168,18 +168,22 @@ public class MovementService(
             throw new InvalidOperationException("Para serializados, registra primero cada unidad y usa venta/asignación con su ID; no se permite ajuste por cantidad.");
 
         var delta = movement.ActionId == 1 ? movement.Amount.Value : -movement.Amount.Value;
-        var warehouseId = await ResolveWarehouseIdAsync(article, movement.WarehouseId);
-        if (!warehouseId.HasValue) throw new InvalidOperationException("No existe un almacén activo válido para este artículo.");
+        var isMasterInventory = await IsMasterInventoryAsync(article);
+        var warehouseId = isMasterInventory
+            ? null
+            : await ResolveWarehouseIdAsync(article, movement.WarehouseId);
+        if (!isMasterInventory && !warehouseId.HasValue)
+            throw new InvalidOperationException("No existe un almacén activo válido para este artículo.");
         if (delta < 0)
         {
-            var availableQuantity = await GetAvailableQuantityInWarehouseAsync(article, warehouseId.Value);
+            var availableQuantity = await GetAvailableQuantityInWarehouseAsync(article, warehouseId);
             if (!availableQuantity.HasValue || -delta > availableQuantity.Value)
                 throw new InvalidOperationException("Stock disponible insuficiente en el almacén seleccionado; parte del inventario está reservado para un cobro pendiente.");
         }
         if (article.Stock + delta < 0)
             throw new InvalidOperationException("Stock insuficiente para completar la operación.");
-        await ApplyWarehouseDeltaAsync(article, warehouseId.Value, delta);
-        movement.WarehouseId = warehouseId.Value;
+        await ApplyWarehouseDeltaAsync(article, warehouseId, delta);
+        movement.WarehouseId = warehouseId;
         article.Stock += delta;
         article.ModificationDate = DateTime.UtcNow;
         movement.Id = 0;
@@ -212,24 +216,28 @@ public class MovementService(
         if (article == null) return (false, "Artículo original inexistente.");
 
         var delta = movement.ActionId == 1 ? -(movement.Amount ?? 0m) : (movement.Amount ?? 0m);
-        var warehouseId = await ResolveWarehouseIdAsync(article, movement.WarehouseId);
-        if (!warehouseId.HasValue) return (false, "No existe un almacén activo válido para revertir este movimiento.");
+        var isMasterInventory = await IsMasterInventoryAsync(article);
+        var warehouseId = isMasterInventory
+            ? null
+            : await ResolveWarehouseIdAsync(article, movement.WarehouseId);
+        if (!isMasterInventory && !warehouseId.HasValue)
+            return (false, "No existe un almacén activo válido para revertir este movimiento.");
         if (delta < 0)
         {
-            var availableQuantity = await GetAvailableQuantityInWarehouseAsync(article, warehouseId.Value);
+            var availableQuantity = await GetAvailableQuantityInWarehouseAsync(article, warehouseId);
             if (!availableQuantity.HasValue || -delta > availableQuantity.Value)
                 return (false, "No se puede anular: la reducción de stock afectaría existencias o unidades reservadas para pagos pendientes en el almacén original.");
         }
         if (article.Stock + delta < 0)
             return (false, "No se puede anular porque consumiría stock ya utilizado.");
-        await ApplyWarehouseDeltaAsync(article, warehouseId.Value, delta);
+        await ApplyWarehouseDeltaAsync(article, warehouseId, delta);
         article.Stock += delta;
         article.ModificationDate = DateTime.UtcNow;
         var reversed = new Movement
         {
             ArticleId = movement.ArticleId,
             CompanyId = companyId,
-            WarehouseId = warehouseId.Value,
+            WarehouseId = warehouseId,
             ActionId = movement.ActionId == 1 ? 2 : 1,
             Amount = Math.Abs(delta),
             MovementDate = DateTime.UtcNow,
@@ -252,25 +260,32 @@ public class MovementService(
         await transaction.CommitAsync();
         return (true, string.Empty);
     }
-    private async Task<decimal?> GetAvailableQuantityInWarehouseAsync(Article article, int warehouseId)
+    private async Task<bool> IsMasterInventoryAsync(Article article)
     {
         var isMaster = await db.Inventories.AsNoTracking()
             .Where(x => x.Id == article.InventoryId && x.CompanyId == article.CompanyId)
             .Select(x => (bool?)x.IsMaster)
             .SingleOrDefaultAsync();
         if (!isMaster.HasValue)
+            throw new InvalidOperationException("No se pudo validar el inventario del artículo.");
+        return isMaster.Value;
+    }
+
+    private async Task<decimal?> GetAvailableQuantityInWarehouseAsync(Article article, int? warehouseId)
+    {
+        var isMaster = await IsMasterInventoryAsync(article);
+        if (isMaster)
+            return await inventoryReservations.GetAvailableQuantityAsync(article.Id, article.CompanyId);
+        if (!warehouseId.HasValue)
             return null;
 
-        if (isMaster.Value)
-            return await inventoryReservations.GetAvailableQuantityAsync(article.Id, article.CompanyId);
-
         var stock = await db.WarehouseStocks.AsNoTracking()
-            .Where(x => x.CompanyId == article.CompanyId && x.WarehouseId == warehouseId && x.ArticleId == article.Id)
+            .Where(x => x.CompanyId == article.CompanyId && x.WarehouseId == warehouseId.Value && x.ArticleId == article.Id)
             .Select(x => (decimal?)x.Quantity)
             .SingleOrDefaultAsync() ?? 0m;
         var reserved = await db.InventoryReservations.AsNoTracking()
             .Where(x => x.CompanyId == article.CompanyId && x.ArticleId == article.Id &&
-                x.WarehouseId == warehouseId &&
+                x.WarehouseId == warehouseId.Value &&
                 x.Status == InventoryAPI.Models.Payments.InventoryReservationStatus.Active)
             .SumAsync(x => (decimal?)x.Quantity) ?? 0m;
 
@@ -279,19 +294,25 @@ public class MovementService(
 
     private async Task<int?> ResolveWarehouseIdAsync(Article article, int? requestedWarehouseId)
     {
+        if (await IsMasterInventoryAsync(article))
+            return null;
         var query = db.Warehouses.Where(w => w.CompanyId == article.CompanyId && w.InventoryId == article.InventoryId && w.IsActive);
         query = requestedWarehouseId.HasValue ? query.Where(w => w.Id == requestedWarehouseId.Value) : query.Where(w => w.IsDefault);
         return await query.Select(w => (int?)w.Id).FirstOrDefaultAsync();
     }
 
-    private async Task ApplyWarehouseDeltaAsync(Article article, int warehouseId, decimal delta)
+    private async Task ApplyWarehouseDeltaAsync(Article article, int? warehouseId, decimal delta)
     {
+        if (await IsMasterInventoryAsync(article))
+            return;
+        if (!warehouseId.HasValue)
+            throw new InvalidOperationException("No existe un almacén válido para aplicar el movimiento.");
         await db.Database.ExecuteSqlRawAsync("SELECT set_config('omnistock.warehouse_stock_managed', 'on', TRUE);");
         if (delta < 0)
         {
             var affected = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE "WarehouseStocks" SET "Quantity" = "Quantity" + {delta}, "UpdatedAtUtc" = NOW()
-                WHERE "CompanyId" = {article.CompanyId} AND "WarehouseId" = {warehouseId}
+                WHERE "CompanyId" = {article.CompanyId} AND "WarehouseId" = {warehouseId.Value}
                   AND "ArticleId" = {article.Id} AND "Quantity" >= {-delta};
                 """);
             if (affected != 1) throw new InvalidOperationException("Stock insuficiente en el almacén seleccionado.");
@@ -299,7 +320,7 @@ public class MovementService(
         }
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "WarehouseStocks" ("CompanyId", "WarehouseId", "ArticleId", "Quantity", "UpdatedAtUtc")
-            VALUES ({article.CompanyId}, {warehouseId}, {article.Id}, {delta}, NOW())
+            VALUES ({article.CompanyId}, {warehouseId.Value}, {article.Id}, {delta}, NOW())
             ON CONFLICT ("WarehouseId", "ArticleId")
             DO UPDATE SET "Quantity" = "WarehouseStocks"."Quantity" + EXCLUDED."Quantity", "UpdatedAtUtc" = NOW();
             """);
