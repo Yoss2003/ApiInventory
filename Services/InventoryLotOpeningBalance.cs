@@ -52,7 +52,7 @@ internal static class InventoryLotOpeningBalance
             ActionId = 1,
             Amount = openingQuantity,
             MovementDate = nowUtc,
-            Observation = "Regularización de saldo previo al seguimiento por lotes; vencimiento y lote de origen desconocidos."
+            Observation = "Registro inicial del producto: regularización de saldo previo al seguimiento por lotes; vencimiento y lote de origen desconocidos."
         };
 
         db.InventoryLots.Add(lot);
