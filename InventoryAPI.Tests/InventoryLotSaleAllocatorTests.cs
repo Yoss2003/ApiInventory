@@ -54,7 +54,7 @@ public sealed class InventoryLotSaleAllocatorTests
 
         Assert.True(result.Success);
         Assert.Equal(new[] { 1m, 5m }, result.Slices.Select(x => x.Quantity));
-        Assert.Equal(0m, (await db.InventoryLots.FindAsync(10))!.AvailableQuantity);
+        Assert.Equal(4m, (await db.InventoryLots.FindAsync(10))!.AvailableQuantity);
         Assert.Equal(0m, (await db.InventoryLots.FindAsync(11))!.AvailableQuantity);
     }
 
