@@ -10,8 +10,6 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 namespace InventoryAPI.Migrations
 {
-    [DbContext(typeof(AppDbContext))]
-    [Migration("20261224170000_MovementLotAllocations")]
     partial class MovementLotAllocations
     {
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
