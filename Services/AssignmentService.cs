@@ -143,6 +143,11 @@ public sealed class AssignmentService(
                     r.Status == InventoryAPI.Models.Payments.InventoryReservationStatus.Active)) != detailIds.Count)
             return ServiceResult.Conflict("Una de las series no se encuentra disponible en el almacén seleccionado.");
 
+        var lotAllocation = await InventoryLotSaleAllocator.AllocateAsync(
+            db, article, warehouseId.Value, request.Quantity);
+        if (!lotAllocation.Success)
+            return ServiceResult.Conflict(lotAllocation.Error ?? "No se pudo asignar stock por lote.");
+
         if (!await ApplyWarehouseDeltaAsync(article, warehouseId.Value, -request.Quantity))
             return ServiceResult.Conflict("Stock insuficiente en el almacén seleccionado.");
 
@@ -185,6 +190,25 @@ public sealed class AssignmentService(
         db.ArticleAssignments.Add(assignment);
         db.Movements.Add(movement);
         await db.SaveChangesAsync();
+
+        if (lotAllocation?.IsLotTracked == true)
+        {
+            foreach (var slice in lotAllocation.Slices)
+            {
+                db.MovementLotAllocations.Add(new MovementLotAllocation
+                {
+                    CompanyId = companyId,
+                    MovementId = movement.Id,
+                    WarehouseId = warehouseId.Value,
+                    InventoryLotId = slice.Lot.Id,
+                    LotCodeSnapshot = slice.Lot.LotCode,
+                    ManufacturedOnSnapshot = slice.Lot.ManufacturedOn,
+                    ExpiresOnSnapshot = slice.Lot.ExpiresOn,
+                    Quantity = slice.Quantity,
+                    Effect = "Issue"
+                });
+            }
+        }
 
         foreach (var detailId in detailIds)
         {
@@ -370,6 +394,83 @@ public sealed class AssignmentService(
         }
         if (!warehouseId.HasValue)
             return ServiceResult.Conflict("No existe un almacén activo válido para registrar la devolución.");
+
+        var returnLotAllocations = new List<MovementLotAllocation>();
+        List<MovementLotAllocation> originalLotAllocations = deliveryMovementId.HasValue
+            ? await db.MovementLotAllocations
+                .Where(x => x.CompanyId == companyId && x.MovementId == deliveryMovementId.Value && x.Effect == "Issue")
+                .OrderBy(x => x.ExpiresOnSnapshot.HasValue ? 0 : 1)
+                .ThenBy(x => x.ExpiresOnSnapshot)
+                .ThenBy(x => x.InventoryLotId)
+                .ToListAsync()
+            : [];
+        var hasLotsInWarehouse = await db.InventoryLots.AnyAsync(x =>
+            x.CompanyId == companyId && x.WarehouseId == warehouseId.Value && x.ArticleId == article.Id);
+
+        if (originalLotAllocations.Count == 0 && hasLotsInWarehouse)
+            return ServiceResult.Conflict("La entrega original no tiene trazabilidad de lotes. No se puede registrar la devolución automáticamente; requiere conciliación.");
+
+        if (originalLotAllocations.Count > 0)
+        {
+            var previousReturnMovementIds = await db.ArticleAssignmentEvents.AsNoTracking()
+                .Where(e => e.CompanyId == companyId && e.AssignmentId == assignment.Id && e.Kind == "Devolucion")
+                .Select(e => e.MovementId)
+                .ToListAsync();
+            var restoredByLot = previousReturnMovementIds.Count == 0
+                ? new Dictionary<int, decimal>()
+                : await db.MovementLotAllocations.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && previousReturnMovementIds.Contains(x.MovementId) && x.Effect == "Restore")
+                    .GroupBy(x => x.InventoryLotId)
+                    .Select(g => new { LotId = g.Key, Quantity = g.Sum(x => x.Quantity) })
+                    .ToDictionaryAsync(x => x.LotId, x => x.Quantity);
+
+            var quantityRemaining = request.Quantity;
+            foreach (var originalAllocation in originalLotAllocations)
+            {
+                if (quantityRemaining <= 0m) break;
+                var alreadyRestored = restoredByLot.GetValueOrDefault(originalAllocation.InventoryLotId);
+                var stillReturnable = originalAllocation.Quantity - alreadyRestored;
+                if (stillReturnable <= 0m) continue;
+
+                InventoryLot? lot;
+                if (string.Equals(db.Database.ProviderName, "Npgsql.EntityFrameworkCore.PostgreSQL", StringComparison.Ordinal))
+                {
+                    lot = await db.InventoryLots.FromSqlInterpolated($"""
+                        SELECT * FROM "InventoryLots" WHERE "Id" = {originalAllocation.InventoryLotId} FOR UPDATE
+                        """).SingleOrDefaultAsync();
+                }
+                else
+                {
+                    lot = await db.InventoryLots.SingleOrDefaultAsync(x => x.Id == originalAllocation.InventoryLotId);
+                }
+
+                if (lot is null || lot.CompanyId != companyId ||
+                    lot.WarehouseId != warehouseId.Value || lot.ArticleId != article.Id)
+                    return ServiceResult.Conflict("No se puede devolver: uno de los lotes originales ya no existe o cambió de almacén.");
+
+                var take = Math.Min(stillReturnable, quantityRemaining);
+                if (lot.AvailableQuantity + take > lot.ReceivedQuantity)
+                    return ServiceResult.Conflict("El saldo actual del lote no permite acreditar toda la devolución.");
+
+                lot.AvailableQuantity += take;
+                returnLotAllocations.Add(new MovementLotAllocation
+                {
+                    CompanyId = companyId,
+                    WarehouseId = warehouseId.Value,
+                    InventoryLotId = lot.Id,
+                    LotCodeSnapshot = originalAllocation.LotCodeSnapshot,
+                    ManufacturedOnSnapshot = originalAllocation.ManufacturedOnSnapshot,
+                    ExpiresOnSnapshot = originalAllocation.ExpiresOnSnapshot,
+                    Quantity = take,
+                    Effect = "Restore"
+                });
+                quantityRemaining -= take;
+            }
+
+            if (quantityRemaining > 0m)
+                return ServiceResult.Conflict("La cantidad devuelta supera la cantidad originalmente asignada por lote.");
+        }
+
         if (!await ApplyWarehouseDeltaAsync(article, warehouseId.Value, request.Quantity))
             return ServiceResult.Conflict("No se pudo acreditar el stock devuelto en el almacén original.");
 
@@ -397,6 +498,12 @@ public sealed class AssignmentService(
 
         db.Movements.Add(movement);
         await db.SaveChangesAsync();
+
+        foreach (var allocation in returnLotAllocations)
+        {
+            allocation.MovementId = movement.Id;
+            db.MovementLotAllocations.Add(allocation);
+        }
 
         db.ArticleAssignmentEvents.Add(new ArticleAssignmentEvent
         {
