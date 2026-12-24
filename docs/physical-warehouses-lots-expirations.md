@@ -2,7 +2,7 @@
 
 ## Status
 
-Implementation is staged. The schema foundation, legacy-stock bridge, warehouse transfers, FEFO sales, and warehouse-aware movement lot traceability are merged or under validation in sequence. Remaining assignment/return, reservation, serial-unit, import, and article-creation writers still require a unified stock application path.
+Implementation is staged. The schema foundation, legacy-stock bridge, warehouse transfers, FEFO sales, and warehouse-aware movement lot traceability are merged or under validation in sequence. Assignments now consume lots with FEFO/FIFO and persist Issue allocations; returns restore the exact lots used by the original assignment. Reservation lifecycle, serial-unit-only operations, import, and article-creation writers still require a unified stock application path.
 
 ## Stage A — legacy stock bridge
 
@@ -24,7 +24,7 @@ This first transfer slice deliberately rejects lot-specific lines. FEFO/FIFO is 
 ## Remaining implementation sequence
 
 ### C — warehouse-aware stock application and legacy writer migration
-- Move all remaining assignments/returns, reservation availability/consumption, serial-unit operations, and article creation/import onto one transactional stock application service. Receipts/issues and their reversals, plus sales/cancellations, now have lot-aware transactional handling.
+- Move reservation availability/consumption, serial-unit-only operations, and article creation/import onto one transactional stock application service. Receipts/issues and their reversals, sales/cancellations, and assignment/return flows now have lot-aware transactional handling.
 - Keep `Article.Stock` synchronized as a compatibility aggregate until all readers have moved to warehouse balances.
 - Remove the transitional trigger only after every stock-affecting writer has been migrated.
 
