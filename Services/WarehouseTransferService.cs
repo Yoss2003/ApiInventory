@@ -239,9 +239,14 @@ public sealed class WarehouseTransferService(
             else if (line.InventoryLotId.HasValue)
             {
                 var sourceLot = await db.InventoryLots
-                    .FromSqlInterpolated($"""SELECT * FROM "InventoryLots" WHERE "Id" = {line.InventoryLotId.Value}
-                        AND "CompanyId" = {companyId} AND "WarehouseId" = {transfer.SourceWarehouseId}
-                        AND "ArticleId" = {line.ArticleId} FOR UPDATE""")
+                    .FromSqlInterpolated($"""
+                        SELECT * FROM "InventoryLots"
+                        WHERE "Id" = {line.InventoryLotId.Value}
+                          AND "CompanyId" = {companyId}
+                          AND "WarehouseId" = {transfer.SourceWarehouseId}
+                          AND "ArticleId" = {line.ArticleId}
+                        FOR UPDATE
+                        """)
                     .SingleOrDefaultAsync(ct);
                 if (sourceLot is null)
                     return ServiceResult.Conflict($"El lote {line.InventoryLotId.Value} ya no pertenece al artículo o al almacén de origen.");
