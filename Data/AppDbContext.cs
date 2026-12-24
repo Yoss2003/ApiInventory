@@ -73,6 +73,7 @@ namespace InventoryAPI.Data
         public DbSet<Warehouse> Warehouses { get; set; }
         public DbSet<WarehouseStock> WarehouseStocks { get; set; }
         public DbSet<InventoryLot> InventoryLots { get; set; }
+        public DbSet<SaleDetailLotAllocation> SaleDetailLotAllocations { get; set; }
         public DbSet<WarehouseTransfer> WarehouseTransfers { get; set; }
         public DbSet<WarehouseTransferLine> WarehouseTransferLines { get; set; }
 
@@ -448,6 +449,18 @@ namespace InventoryAPI.Data
             modelBuilder.Entity<WarehouseStock>(e => { e.Property(x => x.Quantity).HasPrecision(18, 2); e.HasIndex(x => new { x.WarehouseId, x.ArticleId }).IsUnique(); e.HasOne<Warehouse>().WithMany().HasForeignKey(x => x.WarehouseId).OnDelete(DeleteBehavior.Restrict); e.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Restrict); e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict); });
             modelBuilder.Entity<InventoryLot>(e => { e.Property(x => x.ReceivedQuantity).HasPrecision(18, 2); e.Property(x => x.AvailableQuantity).HasPrecision(18, 2); e.HasIndex(x => new { x.WarehouseId, x.ArticleId, x.LotCode }).IsUnique(); e.HasIndex(x => new { x.CompanyId, x.ExpiresOn }); e.HasOne<Warehouse>().WithMany().HasForeignKey(x => x.WarehouseId).OnDelete(DeleteBehavior.Restrict); e.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Restrict); e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict); });
             modelBuilder.Entity<WarehouseTransfer>(e => { e.HasIndex(x => new { x.CompanyId, x.IdempotencyKey }).IsUnique(); e.HasIndex(x => new { x.CompanyId, x.CreatedAtUtc }); e.HasOne<Warehouse>().WithMany().HasForeignKey(x => x.SourceWarehouseId).OnDelete(DeleteBehavior.Restrict); e.HasOne<Warehouse>().WithMany().HasForeignKey(x => x.DestinationWarehouseId).OnDelete(DeleteBehavior.Restrict); e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict); e.HasOne<Inventory>().WithMany().HasForeignKey(x => x.InventoryId).OnDelete(DeleteBehavior.Restrict); e.HasOne<User>().WithMany().HasForeignKey(x => x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict); });
+            modelBuilder.Entity<SaleDetailLotAllocation>(e =>
+            {
+                e.Property(x => x.LotCodeSnapshot).HasMaxLength(80).IsRequired();
+                e.Property(x => x.Quantity).HasPrecision(18, 2);
+                e.HasIndex(x => new { x.SaleDetailId, x.InventoryLotId }).IsUnique();
+                e.HasIndex(x => new { x.CompanyId, x.SaleId });
+                e.HasOne<Sale>().WithMany().HasForeignKey(x => x.SaleId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<SaleDetail>().WithMany().HasForeignKey(x => x.SaleDetailId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<InventoryLot>().WithMany().HasForeignKey(x => x.InventoryLotId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Warehouse>().WithMany().HasForeignKey(x => x.WarehouseId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            });
             modelBuilder.Entity<WarehouseTransferLine>(e => { e.Property(x => x.Quantity).HasPrecision(18, 2); e.HasIndex(x => new { x.TransferId, x.ArticleId, x.InventoryLotId }).IsUnique(); e.HasOne<WarehouseTransfer>().WithMany().HasForeignKey(x => x.TransferId).OnDelete(DeleteBehavior.Restrict); e.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Restrict); e.HasOne<InventoryLot>().WithMany().HasForeignKey(x => x.InventoryLotId).OnDelete(DeleteBehavior.Restrict); });
             modelBuilder.Entity<SunatDailySummaryDocument>(e =>
             {
