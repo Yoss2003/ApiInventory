@@ -157,6 +157,11 @@ public class MovementService(
             throw new ArgumentException("Artículo, empresa y cantidad positiva son obligatorios.");
         if (movement.ActionId is not (1 or 2))
             throw new ArgumentException("Para asignaciones usa /api/Assignments; solo entradas (1) y salidas (2) son admitidas aquí.");
+        if (movement.LotCode?.Length > 80)
+            throw new ArgumentException("El código de lote admite hasta 80 caracteres.");
+        if (movement.ManufacturedOn.HasValue && movement.ExpiresOn.HasValue &&
+            movement.ExpiresOn.Value < movement.ManufacturedOn.Value)
+            throw new ArgumentException("El vencimiento del lote no puede ser anterior a su fecha de fabricación.");
 
         await using var transaction = await db.Database.BeginTransactionAsync();
         var article = await locks.LockArticleAsync(movement.ArticleId, movement.CompanyId);
@@ -174,14 +179,25 @@ public class MovementService(
             : await ResolveWarehouseIdAsync(article, movement.WarehouseId);
         if (!isMasterInventory && !warehouseId.HasValue)
             throw new InvalidOperationException("No existe un almacén activo válido para este artículo.");
+
+        InventoryLotSaleAllocator.AllocationResult? lotAllocation = null;
         if (delta < 0)
         {
             var availableQuantity = await GetAvailableQuantityInWarehouseAsync(article, warehouseId);
             if (!availableQuantity.HasValue || -delta > availableQuantity.Value)
                 throw new InvalidOperationException("Stock disponible insuficiente en el almacén seleccionado; parte del inventario está reservado para un cobro pendiente.");
+
+            if (!isMasterInventory)
+            {
+                lotAllocation = await InventoryLotSaleAllocator.AllocateAsync(db, article, warehouseId, -delta);
+                if (!lotAllocation.Success)
+                    throw new InvalidOperationException(lotAllocation.Error ?? "No se pudo asignar stock por lote.");
+            }
         }
+
         if (article.Stock + delta < 0)
             throw new InvalidOperationException("Stock insuficiente para completar la operación.");
+
         await ApplyWarehouseDeltaAsync(article, warehouseId, delta);
         movement.WarehouseId = warehouseId;
         article.Stock += delta;
@@ -189,6 +205,75 @@ public class MovementService(
         movement.Id = 0;
         movement.MovementDate = DateTime.UtcNow;
         db.Movements.Add(movement);
+        await db.SaveChangesAsync();
+
+        if (!isMasterInventory && warehouseId.HasValue)
+        {
+            if (delta > 0)
+            {
+                var lotCode = string.IsNullOrWhiteSpace(movement.LotCode)
+                    ? $"MOV-{movement.Id}"
+                    : movement.LotCode.Trim();
+                var lot = await db.InventoryLots.SingleOrDefaultAsync(x =>
+                    x.CompanyId == movement.CompanyId && x.WarehouseId == warehouseId.Value &&
+                    x.ArticleId == article.Id && x.LotCode == lotCode);
+                if (lot is null)
+                {
+                    lot = new InventoryLot
+                    {
+                        CompanyId = movement.CompanyId,
+                        WarehouseId = warehouseId.Value,
+                        ArticleId = article.Id,
+                        LotCode = lotCode,
+                        ManufacturedOn = movement.ManufacturedOn,
+                        ExpiresOn = movement.ExpiresOn,
+                        ReceivedQuantity = movement.Amount.Value,
+                        AvailableQuantity = movement.Amount.Value,
+                        CreatedAtUtc = movement.MovementDate
+                    };
+                    db.InventoryLots.Add(lot);
+                }
+                else
+                {
+                    if (lot.ManufacturedOn != movement.ManufacturedOn || lot.ExpiresOn != movement.ExpiresOn)
+                        throw new InvalidOperationException("El código de lote ya existe con fechas de fabricación o vencimiento diferentes.");
+                    lot.ReceivedQuantity += movement.Amount.Value;
+                    lot.AvailableQuantity += movement.Amount.Value;
+                }
+
+                db.MovementLotAllocations.Add(new MovementLotAllocation
+                {
+                    CompanyId = movement.CompanyId,
+                    MovementId = movement.Id,
+                    WarehouseId = warehouseId.Value,
+                    InventoryLot = lot,
+                    LotCodeSnapshot = lotCode,
+                    ManufacturedOnSnapshot = movement.ManufacturedOn,
+                    ExpiresOnSnapshot = movement.ExpiresOn,
+                    Quantity = movement.Amount.Value,
+                    Effect = "Receipt"
+                });
+            }
+            else if (lotAllocation?.IsLotTracked == true)
+            {
+                foreach (var slice in lotAllocation.Slices)
+                {
+                    db.MovementLotAllocations.Add(new MovementLotAllocation
+                    {
+                        CompanyId = movement.CompanyId,
+                        MovementId = movement.Id,
+                        WarehouseId = warehouseId.Value,
+                        InventoryLotId = slice.Lot.Id,
+                        LotCodeSnapshot = slice.Lot.LotCode,
+                        ManufacturedOnSnapshot = slice.Lot.ManufacturedOn,
+                        ExpiresOnSnapshot = slice.Lot.ExpiresOn,
+                        Quantity = slice.Quantity,
+                        Effect = "Issue"
+                    });
+                }
+            }
+        }
+
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
         return true;
@@ -222,6 +307,90 @@ public class MovementService(
             : await ResolveWarehouseIdAsync(article, movement.WarehouseId);
         if (!isMasterInventory && !warehouseId.HasValue)
             return (false, "No existe un almacén activo válido para revertir este movimiento.");
+
+        var lotAllocations = await db.MovementLotAllocations
+            .Where(x => x.CompanyId == companyId && x.MovementId == originalId)
+            .OrderBy(x => x.InventoryLotId)
+            .ToListAsync();
+        if (!isMasterInventory && warehouseId.HasValue && lotAllocations.Count == 0 &&
+            await db.InventoryLots.AnyAsync(x => x.CompanyId == companyId &&
+                x.WarehouseId == warehouseId.Value && x.ArticleId == article.Id))
+            return (false, "Este movimiento es anterior al seguimiento por lotes. No se puede anular automáticamente porque no existe trazabilidad del lote original.");
+
+        var reversedAllocations = new List<MovementLotAllocation>();
+        foreach (var allocation in lotAllocations)
+        {
+            InventoryLot? lot;
+            if (string.Equals(db.Database.ProviderName, "Npgsql.EntityFrameworkCore.PostgreSQL", StringComparison.Ordinal))
+            {
+                lot = await db.InventoryLots.FromSqlInterpolated($"""
+                    SELECT * FROM "InventoryLots" WHERE "Id" = {allocation.InventoryLotId} FOR UPDATE
+                    """).SingleOrDefaultAsync();
+            }
+            else
+            {
+                lot = await db.InventoryLots.SingleOrDefaultAsync(x => x.Id == allocation.InventoryLotId);
+            }
+
+            if (lot is null || lot.CompanyId != companyId ||
+                lot.WarehouseId != allocation.WarehouseId || lot.ArticleId != article.Id)
+                return (false, "No se puede revertir: el lote original no existe o ya no pertenece al almacén y artículo de la operación.");
+
+            var inverseEffect = allocation.Effect switch
+            {
+                "Receipt" => "ReceiptReversal",
+                "Issue" => "Restore",
+                "Restore" => "Issue",
+                "ReceiptReversal" => "Receipt",
+                _ => null
+            };
+            if (inverseEffect is null)
+                return (false, "La trazabilidad del movimiento contiene un efecto de lote desconocido.");
+
+            var quantity = allocation.Quantity;
+            switch (allocation.Effect)
+            {
+                case "Receipt":
+                case "Restore":
+                {
+                    var reserved = await db.InventoryReservations.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.ArticleId == article.Id &&
+                            x.WarehouseId == allocation.WarehouseId &&
+                            x.Status == InventoryAPI.Models.Payments.InventoryReservationStatus.Active)
+                        .SumAsync(x => (decimal?)x.Quantity) ?? 0m;
+                    if (lot.AvailableQuantity - reserved < quantity)
+                        return (false, "No se puede anular: parte del lote ya fue utilizada o está reservada.");
+                    if (allocation.Effect == "Receipt" && lot.ReceivedQuantity < quantity)
+                        return (false, "La cantidad recibida del lote ya no permite revertir esta entrada.");
+                    lot.AvailableQuantity -= quantity;
+                    if (allocation.Effect == "Receipt")
+                        lot.ReceivedQuantity -= quantity;
+                    break;
+                }
+                case "Issue":
+                    if (lot.AvailableQuantity + quantity > lot.ReceivedQuantity)
+                        return (false, "No se puede reponer el lote original: su saldo cambió.");
+                    lot.AvailableQuantity += quantity;
+                    break;
+                case "ReceiptReversal":
+                    lot.ReceivedQuantity += quantity;
+                    lot.AvailableQuantity += quantity;
+                    break;
+            }
+
+            reversedAllocations.Add(new MovementLotAllocation
+            {
+                CompanyId = companyId,
+                WarehouseId = allocation.WarehouseId,
+                InventoryLotId = allocation.InventoryLotId,
+                LotCodeSnapshot = allocation.LotCodeSnapshot,
+                ManufacturedOnSnapshot = allocation.ManufacturedOnSnapshot,
+                ExpiresOnSnapshot = allocation.ExpiresOnSnapshot,
+                Quantity = quantity,
+                Effect = inverseEffect
+            });
+        }
+
         if (delta < 0)
         {
             var availableQuantity = await GetAvailableQuantityInWarehouseAsync(article, warehouseId);
@@ -230,6 +399,7 @@ public class MovementService(
         }
         if (article.Stock + delta < 0)
             return (false, "No se puede anular porque consumiría stock ya utilizado.");
+
         await ApplyWarehouseDeltaAsync(article, warehouseId, delta);
         article.Stock += delta;
         article.ModificationDate = DateTime.UtcNow;
@@ -246,6 +416,12 @@ public class MovementService(
         };
         db.Movements.Add(reversed);
         await db.SaveChangesAsync();
+
+        foreach (var allocation in reversedAllocations)
+        {
+            allocation.MovementId = reversed.Id;
+            db.MovementLotAllocations.Add(allocation);
+        }
 
         db.MovementCancellations.Add(new MovementCancellation
         {
