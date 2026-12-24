@@ -35,6 +35,7 @@ public partial class SaleDetailLotAllocations : Migration
                 table.CheckConstraint("CK_SaleDetailLotAllocations_Quantity_Positive", "\"Quantity\" > 0");
             });
 
+        migrationBuilder.CreateIndex("IX_SaleDetailLotAllocations_SaleId", "SaleDetailLotAllocations", "SaleId");
         migrationBuilder.CreateIndex("IX_SaleDetailLotAllocations_CompanyId_SaleId", "SaleDetailLotAllocations", new[] { "CompanyId", "SaleId" });
         migrationBuilder.CreateIndex("IX_SaleDetailLotAllocations_SaleDetailId_InventoryLotId", "SaleDetailLotAllocations", new[] { "SaleDetailId", "InventoryLotId" }, unique: true);
         migrationBuilder.CreateIndex("IX_SaleDetailLotAllocations_InventoryLotId", "SaleDetailLotAllocations", "InventoryLotId");
