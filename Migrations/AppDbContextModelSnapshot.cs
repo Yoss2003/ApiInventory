@@ -3649,6 +3649,28 @@ namespace InventoryAPI.Migrations
                 b.HasIndex("WarehouseId", "ArticleId").IsUnique();
                 b.ToTable("WarehouseStocks");
             });
+            modelBuilder.Entity("InventoryAPI.Models.SaleDetailLotAllocation", b =>
+            {
+                b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer");
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                b.Property<int>("CompanyId").HasColumnType("integer");
+                b.Property<int>("SaleId").HasColumnType("integer");
+                b.Property<int>("SaleDetailId").HasColumnType("integer");
+                b.Property<int>("WarehouseId").HasColumnType("integer");
+                b.Property<int>("InventoryLotId").HasColumnType("integer");
+                b.Property<string>("LotCodeSnapshot").IsRequired().HasMaxLength(80).HasColumnType("character varying(80)");
+                b.Property<DateOnly?>("ManufacturedOnSnapshot").HasColumnType("date");
+                b.Property<DateOnly?>("ExpiresOnSnapshot").HasColumnType("date");
+                b.Property<decimal>("Quantity").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
+                b.HasKey("Id");
+                b.HasIndex("InventoryLotId");
+                b.HasIndex("SaleId");
+                b.HasIndex("SaleDetailId", "InventoryLotId").IsUnique();
+                b.HasIndex("WarehouseId");
+                b.HasIndex("CompanyId", "SaleId");
+                b.ToTable("SaleDetailLotAllocations", t =>
+                    t.HasCheckConstraint("CK_SaleDetailLotAllocations_Quantity_Positive", "\"Quantity\" > 0"));
+            });
             modelBuilder.Entity("InventoryAPI.Models.InventoryLot", b =>
             {
                 b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer");
@@ -3715,6 +3737,14 @@ namespace InventoryAPI.Migrations
                 b.HasOne("InventoryAPI.Models.Company", null).WithMany().HasForeignKey("CompanyId").OnDelete(DeleteBehavior.Restrict).IsRequired();
                 b.HasOne("InventoryAPI.Models.Warehouse", null).WithMany().HasForeignKey("WarehouseId").OnDelete(DeleteBehavior.Restrict).IsRequired();
                 b.HasOne("InventoryAPI.Models.Article", null).WithMany().HasForeignKey("ArticleId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            });
+            modelBuilder.Entity("InventoryAPI.Models.SaleDetailLotAllocation", b =>
+            {
+                b.HasOne("InventoryAPI.Models.Company", null).WithMany().HasForeignKey("CompanyId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.InventoryLot", null).WithMany().HasForeignKey("InventoryLotId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.Sale", null).WithMany().HasForeignKey("SaleId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.SaleDetail", null).WithMany().HasForeignKey("SaleDetailId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("InventoryAPI.Models.Warehouse", null).WithMany().HasForeignKey("WarehouseId").OnDelete(DeleteBehavior.Restrict).IsRequired();
             });
             modelBuilder.Entity("InventoryAPI.Models.InventoryLot", b =>
             {
