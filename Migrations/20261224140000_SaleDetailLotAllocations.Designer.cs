@@ -10,8 +10,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 namespace InventoryAPI.Migrations
 {
-    [DbContext(typeof(AppDbContext))]
-    partial class AppDbContextModelSnapshot : ModelSnapshot
+    public partial class SaleDetailLotAllocations
     {
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
         {
