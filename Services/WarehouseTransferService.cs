@@ -30,7 +30,13 @@ public sealed class WarehouseTransferService(
         var ids = headers.Select(x => x.Id).ToArray();
         var lines = await db.WarehouseTransferLines.AsNoTracking().Where(x => ids.Contains(x.TransferId))
             .Join(db.Articles.AsNoTracking(), line => line.ArticleId, article => article.Id,
-                (line, article) => new { line.TransferId, line.Id, line.ArticleId, ArticleName = article.Name, line.Quantity })
+                (line, article) => new { line.TransferId, line.Id, line.ArticleId, ArticleName = article.Name, line.InventoryLotId, line.Quantity })
+            .GroupJoin(db.InventoryLots.AsNoTracking(), line => line.InventoryLotId, lot => (int?)lot.Id,
+                (line, lots) => new { line, lot = lots.FirstOrDefault() })
+            .Select(x => new { x.line.TransferId, x.line.Id, x.line.ArticleId, x.line.ArticleName, x.line.InventoryLotId, x.line.Quantity,
+                LotCode = x.lot == null ? null : x.lot.LotCode,
+                ManufacturedOn = x.lot == null ? null : x.lot.ManufacturedOn,
+                ExpiresOn = x.lot == null ? null : x.lot.ExpiresOn })
             .ToListAsync(ct);
         var rows = headers.Select(header => new
         {
@@ -50,10 +56,11 @@ public sealed class WarehouseTransferService(
         if (request.Lines is null || request.Lines.Count == 0 || request.Lines.Count > 200)
             return ServiceResult.BadRequest("La transferencia debe incluir entre 1 y 200 líneas.");
         if (request.Notes?.Length > 1000) return ServiceResult.BadRequest("Las notas admiten hasta 1000 caracteres.");
-        if (request.Lines.Any(x => x.ArticleId <= 0 || x.Quantity <= 0 || decimal.Round(x.Quantity, 2) != x.Quantity || x.InventoryLotId.HasValue))
-            return ServiceResult.BadRequest("Cada línea requiere artículo y cantidad positiva de hasta dos decimales. La transferencia por lote se habilitará en la siguiente etapa.");
-        if (request.Lines.GroupBy(x => x.ArticleId).Any(g => g.Count() > 1))
-            return ServiceResult.BadRequest("No repitas un artículo; consolida su cantidad en una sola línea.");
+        if (request.Lines.Any(x => x.ArticleId <= 0 || x.Quantity <= 0 || decimal.Round(x.Quantity, 2) != x.Quantity ||
+            (x.InventoryLotId.HasValue && x.InventoryLotId.Value <= 0)))
+            return ServiceResult.BadRequest("Cada línea requiere artículo, cantidad positiva de hasta dos decimales y un lote válido cuando corresponda.");
+        if (request.Lines.GroupBy(x => new { x.ArticleId, x.InventoryLotId }).Any(g => g.Count() > 1))
+            return ServiceResult.BadRequest("No repitas la misma combinación de artículo y lote en una transferencia.");
 
         var writable = inventoryScope.GetAccessibleInventoryIds(companyId, userId, isDeveloper, requireWrite: true, excludeMaster: true);
         if (!await writable.AnyAsync(x => x == request.InventoryId, ct)) return ServiceResult.Forbid();
@@ -86,8 +93,23 @@ public sealed class WarehouseTransferService(
             .Select(x => x.Id)
             .ToHashSet();
         if (request.Lines.Any(line => serializedArticleIds.Contains(line.ArticleId) &&
-            (line.Quantity != decimal.Truncate(line.Quantity) || line.Quantity > int.MaxValue)))
-            return ServiceResult.BadRequest("La transferencia de artículos serializados requiere una cantidad entera de unidades.");
+            (line.InventoryLotId.HasValue || line.Quantity != decimal.Truncate(line.Quantity) || line.Quantity > int.MaxValue)))
+            return ServiceResult.BadRequest("Los artículos serializados requieren cantidades enteras y no se transfieren mediante lotes.");
+
+        var requestedLotIds = request.Lines.Where(x => x.InventoryLotId.HasValue)
+            .Select(x => x.InventoryLotId!.Value).Distinct().ToArray();
+        if (requestedLotIds.Length > 0)
+        {
+            var sourceLots = await db.InventoryLots.AsNoTracking()
+                .Where(x => requestedLotIds.Contains(x.Id) && x.CompanyId == companyId &&
+                    x.WarehouseId == request.SourceWarehouseId)
+                .Select(x => new { x.Id, x.ArticleId })
+                .ToListAsync(ct);
+            if (sourceLots.Count != requestedLotIds.Length ||
+                request.Lines.Where(x => x.InventoryLotId.HasValue)
+                    .Any(line => !sourceLots.Any(lot => lot.Id == line.InventoryLotId && lot.ArticleId == line.ArticleId)))
+                return ServiceResult.BadRequest("Cada lote debe pertenecer al artículo y al almacén de origen seleccionados.");
+        }
 
         await using var createTx = await db.Database.BeginTransactionAsync(ct);
         var transfer = new WarehouseTransfer
@@ -103,7 +125,7 @@ public sealed class WarehouseTransferService(
         {
             await db.SaveChangesAsync(ct);
             foreach (var line in request.Lines)
-                db.WarehouseTransferLines.Add(new WarehouseTransferLine { TransferId = transfer.Id, ArticleId = line.ArticleId, Quantity = line.Quantity });
+                db.WarehouseTransferLines.Add(new WarehouseTransferLine { TransferId = transfer.Id, ArticleId = line.ArticleId, InventoryLotId = line.InventoryLotId, Quantity = line.Quantity });
             await db.SaveChangesAsync(ct);
             await createTx.CommitAsync(ct);
             return ServiceResult.Created(new { transfer.Id, transfer.Status, transfer.CreatedAtUtc });
@@ -135,7 +157,7 @@ public sealed class WarehouseTransferService(
         if (transfer.Status == "Completed") return ServiceResult.Ok(new { transfer.Id, transfer.Status, alreadyCompleted = true });
         if (transfer.Status != "Draft") return ServiceResult.Conflict("Solo se pueden completar transferencias en borrador.");
         var lines = await db.WarehouseTransferLines.Where(x => x.TransferId == transfer.Id)
-            .OrderBy(x => x.ArticleId).ToListAsync(ct);
+            .OrderBy(x => x.ArticleId).ThenBy(x => x.InventoryLotId).ToListAsync(ct);
         if (lines.Count == 0) return ServiceResult.Conflict("La transferencia no contiene líneas.");
 
         var activeWarehouses = await db.Warehouses.CountAsync(x =>
@@ -143,6 +165,32 @@ public sealed class WarehouseTransferService(
             (x.Id == transfer.SourceWarehouseId || x.Id == transfer.DestinationWarehouseId), ct);
         if (activeWarehouses != 2)
             return ServiceResult.Conflict("Los almacenes de origen y destino deben seguir activos y pertenecer al inventario.");
+
+        // Valida el saldo agregado por artículo una sola vez. Las reservas no están vinculadas
+        // a un lote concreto, por lo que se descuentan del saldo total disponible del almacén.
+        var articleGroups = lines.GroupBy(x => x.ArticleId).ToArray();
+        foreach (var group in articleGroups)
+        {
+            var article = await db.Articles.AsNoTracking()
+                .Where(x => x.Id == group.Key && x.CompanyId == companyId && x.InventoryId == transfer.InventoryId)
+                .Select(x => new { x.Id, x.Tracking })
+                .SingleOrDefaultAsync(ct);
+            if (article is null) return ServiceResult.Conflict($"El artículo {group.Key} ya no pertenece al inventario.");
+            if (string.Equals(article.Tracking.ToString(), "Serialized", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var required = group.Sum(x => x.Quantity);
+            var sourceStock = await db.WarehouseStocks.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.WarehouseId == transfer.SourceWarehouseId && x.ArticleId == group.Key)
+                .Select(x => (decimal?)x.Quantity).SingleOrDefaultAsync(ct) ?? 0m;
+            var reserved = await db.InventoryReservations.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.ArticleId == group.Key &&
+                    x.WarehouseId == transfer.SourceWarehouseId &&
+                    x.Status == InventoryAPI.Models.Payments.InventoryReservationStatus.Active)
+                .SumAsync(x => (decimal?)x.Quantity, ct) ?? 0m;
+            if (required > Math.Max(0m, sourceStock - reserved))
+                return ServiceResult.Conflict($"Stock reservado o insuficiente en el almacén de origen para el artículo {group.Key}.");
+        }
 
         foreach (var line in lines)
         {
@@ -188,27 +236,42 @@ public sealed class WarehouseTransferService(
                 foreach (var unit in units)
                     unit.WarehouseId = transfer.DestinationWarehouseId;
             }
-            else
+            else if (line.InventoryLotId.HasValue)
             {
-                // Una transferencia consume existencias del almacén de origen, no el saldo agregado
-                // ni el saldo del almacén predeterminado. Las reservas también deben pertenecer
-                // al almacén del que se está retirando stock.
-                var sourceStock = await db.WarehouseStocks.AsNoTracking()
-                    .Where(x => x.CompanyId == companyId &&
-                        x.WarehouseId == transfer.SourceWarehouseId &&
-                        x.ArticleId == line.ArticleId)
-                    .Select(x => (decimal?)x.Quantity)
-                    .SingleOrDefaultAsync(ct) ?? 0m;
-                var reservedInSource = await db.InventoryReservations.AsNoTracking()
-                    .Where(x => x.CompanyId == companyId &&
-                        x.ArticleId == line.ArticleId &&
-                        x.WarehouseId == transfer.SourceWarehouseId &&
-                        x.Status == InventoryAPI.Models.Payments.InventoryReservationStatus.Active)
-                    .SumAsync(x => (decimal?)x.Quantity, ct) ?? 0m;
-                var availableInSource = Math.Max(0m, sourceStock - reservedInSource);
+                var sourceLot = await db.InventoryLots
+                    .FromSqlInterpolated($"""SELECT * FROM "InventoryLots" WHERE "Id" = {line.InventoryLotId.Value}
+                        AND "CompanyId" = {companyId} AND "WarehouseId" = {transfer.SourceWarehouseId}
+                        AND "ArticleId" = {line.ArticleId} FOR UPDATE""")
+                    .SingleOrDefaultAsync(ct);
+                if (sourceLot is null)
+                    return ServiceResult.Conflict($"El lote {line.InventoryLotId.Value} ya no pertenece al artículo o al almacén de origen.");
+                if (sourceLot.AvailableQuantity < line.Quantity)
+                    return ServiceResult.Conflict($"Cantidad insuficiente en el lote {sourceLot.LotCode} del artículo {line.ArticleId}.");
 
-                if (line.Quantity > availableInSource)
-                    return ServiceResult.Conflict($"Stock reservado o insuficiente en el almacén de origen para el artículo {line.ArticleId}.");
+                var lotDebited = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE "InventoryLots"
+                    SET "AvailableQuantity" = "AvailableQuantity" - {line.Quantity}
+                    WHERE "Id" = {sourceLot.Id} AND "AvailableQuantity" >= {line.Quantity};
+                    """, ct);
+                if (lotDebited != 1)
+                    return ServiceResult.Conflict($"No se pudo descontar la cantidad solicitada del lote {sourceLot.LotCode}.");
+
+                var lotCredited = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO "InventoryLots"
+                        ("CompanyId", "WarehouseId", "ArticleId", "LotCode", "ManufacturedOn", "ExpiresOn",
+                         "ReceivedQuantity", "AvailableQuantity", "CreatedAtUtc")
+                    VALUES
+                        ({companyId}, {transfer.DestinationWarehouseId}, {line.ArticleId}, {sourceLot.LotCode},
+                         {sourceLot.ManufacturedOn}, {sourceLot.ExpiresOn}, {line.Quantity}, {line.Quantity}, NOW())
+                    ON CONFLICT ("WarehouseId", "ArticleId", "LotCode")
+                    DO UPDATE SET
+                        "ReceivedQuantity" = "InventoryLots"."ReceivedQuantity" + EXCLUDED."ReceivedQuantity",
+                        "AvailableQuantity" = "InventoryLots"."AvailableQuantity" + EXCLUDED."AvailableQuantity"
+                    WHERE "InventoryLots"."ManufacturedOn" IS NOT DISTINCT FROM EXCLUDED."ManufacturedOn"
+                      AND "InventoryLots"."ExpiresOn" IS NOT DISTINCT FROM EXCLUDED."ExpiresOn";
+                    """, ct);
+                if (lotCredited != 1)
+                    return ServiceResult.Conflict($"El almacén destino ya tiene el lote {sourceLot.LotCode} con fechas de trazabilidad diferentes.");
             }
 
             var affected = await db.Database.ExecuteSqlInterpolatedAsync($"""
