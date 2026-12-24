@@ -1,5 +1,6 @@
 using InventoryAPI.Data;
 using InventoryAPI.Models;
+using InventoryAPI.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace InventoryAPI.Tests;
@@ -57,6 +58,7 @@ public sealed class MovementLotAllocationTests
         Assert.Equal(1, openingMovement.ActionId);
         Assert.Equal(7m, openingMovement.Amount);
         Assert.Contains("vencimiento y lote de origen desconocidos", openingMovement.Observation);
+        Assert.Contains("Registro inicial del producto", openingMovement.Observation);
 
         var allocation = await db.MovementLotAllocations.SingleAsync();
         Assert.Equal(openingMovement.Id, allocation.MovementId);
