@@ -242,7 +242,11 @@ namespace InventoryAPI.Data
                 e.HasOne<InventoryLot>().WithMany().HasForeignKey(x => x.InventoryLotId).OnDelete(DeleteBehavior.Restrict);
                 e.HasOne<Warehouse>().WithMany().HasForeignKey(x => x.WarehouseId).OnDelete(DeleteBehavior.Restrict);
                 e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
-                e.ToTable(t => t.HasCheckConstraint("CK_MovementLotAllocations_Quantity_Positive", "\"Quantity\" > 0"));
+                e.ToTable(t =>
+                {
+                    t.HasCheckConstraint("CK_MovementLotAllocations_Quantity_Positive", "\"Quantity\" > 0");
+                    t.HasCheckConstraint("CK_MovementLotAllocations_Effect_Valid", "\"Effect\" IN ('Receipt', 'Issue', 'Restore', 'ReceiptReversal')");
+                });
             });
             modelBuilder.Entity<MovementCancellation>(e =>
             {
