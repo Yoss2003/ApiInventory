@@ -28,6 +28,15 @@ namespace InventoryAPI.Models
 
         public int? WarehouseId { get; set; }
 
+        [NotMapped, StringLength(80)]
+        public string? LotCode { get; set; }
+
+        [NotMapped]
+        public DateOnly? ManufacturedOn { get; set; }
+
+        [NotMapped]
+        public DateOnly? ExpiresOn { get; set; }
+
         public string? PhotoPath { get; set; }
     }
 }
