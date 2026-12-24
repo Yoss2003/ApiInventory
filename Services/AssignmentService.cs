@@ -399,7 +399,9 @@ public sealed class AssignmentService(
         List<MovementLotAllocation> originalLotAllocations = deliveryMovementId.HasValue
             ? await db.MovementLotAllocations
                 .Where(x => x.CompanyId == companyId && x.MovementId == deliveryMovementId.Value && x.Effect == "Issue")
-                .OrderBy(x => x.InventoryLotId)
+                .OrderBy(x => x.ExpiresOnSnapshot.HasValue ? 0 : 1)
+                .ThenBy(x => x.ExpiresOnSnapshot)
+                .ThenBy(x => x.InventoryLotId)
                 .ToListAsync()
             : [];
         var hasLotsInWarehouse = await db.InventoryLots.AnyAsync(x =>
