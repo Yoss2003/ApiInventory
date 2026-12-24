@@ -453,6 +453,7 @@ namespace InventoryAPI.Data
             {
                 e.Property(x => x.LotCodeSnapshot).HasMaxLength(80).IsRequired();
                 e.Property(x => x.Quantity).HasPrecision(18, 2);
+                e.ToTable(t => t.HasCheckConstraint("CK_SaleDetailLotAllocations_Quantity_Positive", "\"Quantity\" > 0"));
                 e.HasIndex(x => new { x.SaleDetailId, x.InventoryLotId }).IsUnique();
                 e.HasIndex(x => new { x.CompanyId, x.SaleId });
                 e.HasOne<Sale>().WithMany().HasForeignKey(x => x.SaleId).OnDelete(DeleteBehavior.Restrict);
