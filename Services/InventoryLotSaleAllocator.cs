@@ -83,30 +83,44 @@ internal static class InventoryLotSaleAllocator
         return new AllocationResult(true, true, null, slices);
     }
 
-    public static IEnumerable<SaleDetailLotAllocation> CreateRecords(
-        int companyId, int saleId, SaleDetail detail, IEnumerable<LotSlice> slices)
+    public static IEnumerable<SaleDetailLotAllocation> CreateRecordsForDetails(
+        int companyId, int saleId, IReadOnlyList<SaleDetail> details, IReadOnlyList<LotSlice> slices)
     {
-        var remaining = detail.Quantity;
-        foreach (var slice in slices)
+        var sliceIndex = 0;
+        var sliceRemaining = slices.Count > 0 ? slices[0].Quantity : 0m;
+        foreach (var detail in details)
         {
-            if (remaining <= 0m) yield break;
-            var take = Math.Min(remaining, slice.Quantity);
-            if (take <= 0m) continue;
-            yield return new SaleDetailLotAllocation
+            var detailRemaining = detail.Quantity;
+            while (detailRemaining > 0m)
             {
-                CompanyId = companyId,
-                SaleId = saleId,
-                SaleDetailId = detail.Id,
-                WarehouseId = slice.Lot.WarehouseId,
-                InventoryLotId = slice.Lot.Id,
-                LotCodeSnapshot = slice.Lot.LotCode,
-                ManufacturedOnSnapshot = slice.Lot.ManufacturedOn,
-                ExpiresOnSnapshot = slice.Lot.ExpiresOn,
-                Quantity = take
-            };
-            remaining -= take;
+                if (sliceIndex >= slices.Count)
+                    throw new InvalidOperationException("La asignación de lotes no cubre la cantidad de los detalles de venta.");
+
+                var slice = slices[sliceIndex];
+                var take = Math.Min(detailRemaining, sliceRemaining);
+                yield return new SaleDetailLotAllocation
+                {
+                    CompanyId = companyId,
+                    SaleId = saleId,
+                    SaleDetailId = detail.Id,
+                    WarehouseId = slice.Lot.WarehouseId,
+                    InventoryLotId = slice.Lot.Id,
+                    LotCodeSnapshot = slice.Lot.LotCode,
+                    ManufacturedOnSnapshot = slice.Lot.ManufacturedOn,
+                    ExpiresOnSnapshot = slice.Lot.ExpiresOn,
+                    Quantity = take
+                };
+                detailRemaining -= take;
+                sliceRemaining -= take;
+                if (sliceRemaining == 0m)
+                {
+                    sliceIndex++;
+                    if (sliceIndex < slices.Count)
+                        sliceRemaining = slices[sliceIndex].Quantity;
+                }
+            }
         }
-        if (remaining > 0m)
-            throw new InvalidOperationException("La asignación de lotes no cubre la cantidad del detalle de venta.");
+        if (sliceIndex < slices.Count && sliceRemaining > 0m)
+            throw new InvalidOperationException("La asignación de lotes excede la cantidad de los detalles de venta.");
     }
 }
