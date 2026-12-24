@@ -74,6 +74,7 @@ namespace InventoryAPI.Data
         public DbSet<WarehouseStock> WarehouseStocks { get; set; }
         public DbSet<InventoryLot> InventoryLots { get; set; }
         public DbSet<SaleDetailLotAllocation> SaleDetailLotAllocations { get; set; }
+        public DbSet<MovementLotAllocation> MovementLotAllocations { get; set; }
         public DbSet<WarehouseTransfer> WarehouseTransfers { get; set; }
         public DbSet<WarehouseTransferLine> WarehouseTransferLines { get; set; }
 
@@ -230,6 +231,23 @@ namespace InventoryAPI.Data
             });
             modelBuilder.Entity<SaleOperation>().HasIndex(x => x.OperationKey).IsUnique();
             modelBuilder.Entity<SaleCancellation>().HasIndex(x => x.SaleId).IsUnique();
+            modelBuilder.Entity<MovementLotAllocation>(e =>
+            {
+                e.Property(x => x.LotCodeSnapshot).HasMaxLength(80).IsRequired();
+                e.Property(x => x.Effect).HasMaxLength(24).IsRequired();
+                e.Property(x => x.Quantity).HasPrecision(18, 2);
+                e.HasIndex(x => new { x.MovementId, x.InventoryLotId, x.Effect }).IsUnique();
+                e.HasIndex(x => new { x.CompanyId, x.MovementId });
+                e.HasOne<Movement>().WithMany().HasForeignKey(x => x.MovementId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<InventoryLot>().WithMany().HasForeignKey(x => x.InventoryLotId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Warehouse>().WithMany().HasForeignKey(x => x.WarehouseId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+                e.ToTable("MovementLotAllocations", t =>
+                {
+                    t.HasCheckConstraint("CK_MovementLotAllocations_Quantity_Positive", "\"Quantity\" > 0");
+                    t.HasCheckConstraint("CK_MovementLotAllocations_Effect_Valid", "\"Effect\" IN ('Receipt', 'Issue', 'Restore', 'ReceiptReversal')");
+                });
+            });
             modelBuilder.Entity<MovementCancellation>(e =>
             {
                 e.HasIndex(x => x.OriginalMovementId).IsUnique();

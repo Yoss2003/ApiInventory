@@ -2,7 +2,7 @@
 
 ## Status
 
-Implementation is staged. The schema foundation and legacy-stock bridge are merged. Warehouse transfer execution is introduced as a controlled first operational workflow; lot allocation and migration of all legacy stock writers remain separate work.
+Implementation is staged. The schema foundation, legacy-stock bridge, warehouse transfers, FEFO sales, and warehouse-aware movement lot traceability are merged or under validation in sequence. Remaining assignment/return, reservation, serial-unit, import, and article-creation writers still require a unified stock application path.
 
 ## Stage A — legacy stock bridge
 
@@ -19,12 +19,12 @@ The API exposes `/api/WarehouseTransfers`:
 - The completion operation rejects insufficient source stock and checks the inventory's currently available quantity so reserved quantities are not transferred.
 - Repeating completion or cancellation is idempotent for an already completed/cancelled transfer.
 
-This first transfer slice deliberately rejects lot-specific lines. Lot traceability, FEFO/FIFO, dispatch/receipt separation, and all legacy sales/reservation/assignment stock writers are not claimed complete. The compatibility aggregate `Article.Stock` remains unchanged by a transfer because a transfer only changes the physical location of stock, not total inventory.
+This first transfer slice deliberately rejects lot-specific lines. FEFO/FIFO is used by sales and movement issues; movement receipts create or increment traceable lots, and movement reversals invert the exact recorded lot effects. Assignment/return, reservation, serial-unit, import, and article-creation writers are not yet fully migrated. The compatibility aggregate `Article.Stock` remains unchanged by a transfer because a transfer only changes the physical location of stock, not total inventory.
 
 ## Remaining implementation sequence
 
 ### C — warehouse-aware stock application and legacy writer migration
-- Move receipts/issues and reversals, sales/cancellations, assignments/returns, reservation availability/consumption, serial-unit operations, and article creation/import onto one transactional stock application service.
+- Move all remaining assignments/returns, reservation availability/consumption, serial-unit operations, and article creation/import onto one transactional stock application service. Receipts/issues and their reversals, plus sales/cancellations, now have lot-aware transactional handling.
 - Keep `Article.Stock` synchronized as a compatibility aggregate until all readers have moved to warehouse balances.
 - Remove the transitional trigger only after every stock-affecting writer has been migrated.
 
