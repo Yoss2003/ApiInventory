@@ -237,7 +237,7 @@ public class MovementService(
         {
             ArticleId = movement.ArticleId,
             CompanyId = companyId,
-            WarehouseId = warehouseId.Value,
+            WarehouseId = warehouseId,
             ActionId = movement.ActionId == 1 ? 2 : 1,
             Amount = Math.Abs(delta),
             MovementDate = DateTime.UtcNow,
@@ -312,7 +312,7 @@ public class MovementService(
         {
             var affected = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE "WarehouseStocks" SET "Quantity" = "Quantity" + {delta}, "UpdatedAtUtc" = NOW()
-                WHERE "CompanyId" = {article.CompanyId} AND "WarehouseId" = {warehouseId}
+                WHERE "CompanyId" = {article.CompanyId} AND "WarehouseId" = {warehouseId.Value}
                   AND "ArticleId" = {article.Id} AND "Quantity" >= {-delta};
                 """);
             if (affected != 1) throw new InvalidOperationException("Stock insuficiente en el almacén seleccionado.");
@@ -320,7 +320,7 @@ public class MovementService(
         }
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "WarehouseStocks" ("CompanyId", "WarehouseId", "ArticleId", "Quantity", "UpdatedAtUtc")
-            VALUES ({article.CompanyId}, {warehouseId}, {article.Id}, {delta}, NOW())
+            VALUES ({article.CompanyId}, {warehouseId.Value}, {article.Id}, {delta}, NOW())
             ON CONFLICT ("WarehouseId", "ArticleId")
             DO UPDATE SET "Quantity" = "WarehouseStocks"."Quantity" + EXCLUDED."Quantity", "UpdatedAtUtc" = NOW();
             """);
