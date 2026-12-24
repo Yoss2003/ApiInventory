@@ -132,6 +132,27 @@ public sealed class InventoryReservationService(
                     .SumAsync(x => (decimal?)x.Quantity, cancellationToken) ?? 0m;
                 if (warehouseStock - reservedInWarehouse < requestedQuantity)
                     return ServiceResult.Conflict($"Stock disponible insuficiente en el almacén predeterminado para el artículo «{article.Name}».");
+
+                // A reservation must be fulfillable by the same non-expired lots that
+                // the sale allocator will consume after payment approval. Keep the
+                // legacy aggregate-stock path only when the warehouse has no lot ledger.
+                var lotCount = await db.InventoryLots.AsNoTracking()
+                    .CountAsync(x => x.CompanyId == companyId &&
+                        x.WarehouseId == warehouseId.Value && x.ArticleId == articleId,
+                        cancellationToken);
+                if (lotCount > 0)
+                {
+                    var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(-5));
+                    var eligibleLotQuantity = await db.InventoryLots.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId &&
+                            x.WarehouseId == warehouseId.Value &&
+                            x.ArticleId == articleId &&
+                            (!x.ExpiresOn.HasValue || x.ExpiresOn.Value >= today))
+                        .SumAsync(x => (decimal?)x.AvailableQuantity, cancellationToken) ?? 0m;
+
+                    if (eligibleLotQuantity - reservedInWarehouse < requestedQuantity)
+                        return ServiceResult.Conflict($"Los lotes vigentes del artículo «{article.Name}» no cubren la cantidad solicitada después de respetar las reservas.");
+                }
             }
 
             warehouseByArticle[articleId] = warehouseId;
