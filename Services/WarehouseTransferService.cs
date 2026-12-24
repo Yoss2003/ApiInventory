@@ -191,9 +191,25 @@ public sealed class WarehouseTransferService(
             }
             else
             {
-                var available = await reservations.GetAvailableQuantityAsync(line.ArticleId, companyId, ct);
-                if (!available.HasValue || line.Quantity > available.Value)
-                    return ServiceResult.Conflict($"Stock reservado o insuficiente para el artículo {line.ArticleId}.");
+                // Una transferencia consume existencias del almacén de origen, no el saldo agregado
+                // ni el saldo del almacén predeterminado. Las reservas también deben pertenecer
+                // al almacén del que se está retirando stock.
+                var sourceStock = await db.WarehouseStocks.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId &&
+                        x.WarehouseId == transfer.SourceWarehouseId &&
+                        x.ArticleId == line.ArticleId)
+                    .Select(x => (decimal?)x.Quantity)
+                    .SingleOrDefaultAsync(ct) ?? 0m;
+                var reservedInSource = await db.InventoryReservations.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId &&
+                        x.ArticleId == line.ArticleId &&
+                        x.WarehouseId == transfer.SourceWarehouseId &&
+                        x.Status == InventoryAPI.Models.Payments.InventoryReservationStatus.Active)
+                    .SumAsync(x => (decimal?)x.Quantity, ct) ?? 0m;
+                var availableInSource = Math.Max(0m, sourceStock - reservedInSource);
+
+                if (line.Quantity > availableInSource)
+                    return ServiceResult.Conflict($"Stock reservado o insuficiente en el almacén de origen para el artículo {line.ArticleId}.");
             }
 
             var affected = await db.Database.ExecuteSqlInterpolatedAsync($"""
