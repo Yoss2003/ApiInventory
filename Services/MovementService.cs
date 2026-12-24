@@ -198,6 +198,14 @@ public class MovementService(
         if (article.Stock + delta < 0)
             throw new InvalidOperationException("Stock insuficiente para completar la operación.");
 
+        if (delta > 0 && !isMasterInventory && warehouseId.HasValue)
+        {
+            // If this is the first lot-tracked receipt, preserve any pre-existing
+            // warehouse balance as an explicit opening lot before adding the receipt.
+            await InventoryLotOpeningBalance.EnsureAsync(
+                db, movement.CompanyId, warehouseId.Value, article.Id, DateTime.UtcNow);
+        }
+
         await ApplyWarehouseDeltaAsync(article, warehouseId, delta);
         movement.WarehouseId = warehouseId;
         article.Stock += delta;
