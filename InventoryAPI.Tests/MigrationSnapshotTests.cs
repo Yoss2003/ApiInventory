@@ -20,7 +20,7 @@ public sealed class MigrationSnapshotTests
         var modelDiffer = context.GetService<IMigrationsModelDiffer>();
         var latestMigration = migrationsAssembly.Migrations.Last();
 
-        Assert.Equal("20261222160000_SerializedUnitsBoundToWarehouses", latestMigration.Key);
+        Assert.Equal("20261224140000_SaleDetailLotAllocations", latestMigration.Key);
 
         var migration = migrationsAssembly.CreateMigration(
             latestMigration.Value,

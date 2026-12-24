@@ -861,6 +861,16 @@ public class SaleService(
             return ServiceResult.BadRequest("La selección de series solo aplica a artículos serializados.");
         }
 
+        var saleWarehouseId = await db.Warehouses.AsNoTracking()
+            .Where(x => x.CompanyId == companyId && x.InventoryId == article.InventoryId &&
+                x.IsDefault && x.IsActive)
+            .Select(x => (int?)x.Id)
+            .SingleOrDefaultAsync();
+        var lotAllocation = await InventoryLotSaleAllocator.AllocateAsync(
+            db, article, saleWarehouseId, request.Quantity);
+        if (!lotAllocation.Success)
+            return ServiceResult.Conflict(lotAllocation.Error ?? "No se pudo asignar stock por lote.");
+
         var modeId = credit
             ? await db.SalesModes.Where(x => x.SalesModeName == schedule[0].Frequency)
                 .Select(x => x.Id).FirstOrDefaultAsync()
@@ -937,6 +947,8 @@ public class SaleService(
         var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(db, article, -request.Quantity);
         if (!stockResult.Success)
             return ServiceResult.Conflict(stockResult.Error ?? "No se pudo descontar el stock del almacén.");
+        if (lotAllocation.IsLotTracked && stockResult.WarehouseId != saleWarehouseId)
+            return ServiceResult.Conflict("El almacén cambió durante la venta; no se confirmó la asignación de lotes.");
 
         if (article.Tracking.ToString() == "Serialized" &&
             await db.Set<ArticleDetails>().CountAsync(d => d.ArticleId == article.Id &&
@@ -944,6 +956,9 @@ public class SaleService(
             return ServiceResult.Conflict("Una de las series no se encuentra en el almacén del que se está descontando stock.");
 
         await db.SaveChangesAsync();
+        if (lotAllocation.IsLotTracked)
+            db.SaleDetailLotAllocations.AddRange(InventoryLotSaleAllocator.CreateRecordsForDetails(
+                companyId, sale.Id, sale.SaleDetails, lotAllocation.Slices));
 
         await QueueSunatDocumentAsync(sale, schedule);
 
@@ -1083,6 +1098,33 @@ public class SaleService(
                 return ServiceResult.Conflict("La venta a cuotas tiene cobros registrados. Gestiona los reembolsos antes de anularla.");
         }
 
+        var lotAllocations = await db.SaleDetailLotAllocations
+            .Where(x => x.CompanyId == companyId && x.SaleId == id)
+            .ToListAsync();
+        foreach (var group in lotAllocations.GroupBy(x => x.InventoryLotId).OrderBy(x => x.Key))
+        {
+            InventoryLot? lot;
+            if (string.Equals(db.Database.ProviderName, "Npgsql.EntityFrameworkCore.PostgreSQL", StringComparison.Ordinal))
+            {
+                lot = await db.InventoryLots.FromSqlInterpolated($"""
+                    SELECT * FROM "InventoryLots"
+                    WHERE "Id" = {group.Key} AND "CompanyId" = {companyId}
+                    FOR UPDATE
+                    """).SingleOrDefaultAsync();
+            }
+            else
+            {
+                lot = await db.InventoryLots.SingleOrDefaultAsync(x =>
+                    x.Id == group.Key && x.CompanyId == companyId);
+            }
+
+            if (lot is null || lot.WarehouseId != group.First().WarehouseId ||
+                lot.AvailableQuantity + group.Sum(x => x.Quantity) > lot.ReceivedQuantity)
+                return ServiceResult.Conflict("No se puede reponer un lote original: falta el lote o su saldo cambió. La anulación no se aplicó.");
+
+            lot.AvailableQuantity += group.Sum(x => x.Quantity);
+        }
+
         var keys = sale.SaleDetails.Select(d => d.ArticleId).Distinct().OrderBy(x => x).ToArray();
         foreach (var articleId in keys)
         {
@@ -1206,6 +1248,7 @@ public class SaleService(
                 .Select(g => new { ArticleId = g.Key, Quantity = g.Sum(d => d.Quantity) }).ToArray();
             var locked = new Dictionary<int, Article>();
             var warehouseIds = new Dictionary<int, int?>();
+            var lotAllocations = new Dictionary<int, InventoryLotSaleAllocator.AllocationResult>();
             foreach (var item in summary)
             {
                 var article = await locks.LockArticleAsync(item.ArticleId, sale.CompanyId);
@@ -1216,6 +1259,17 @@ public class SaleService(
                 var availableQuantity = await WarehouseSaleStockWriter.GetAvailableQuantityAsync(db, article);
                 if (!availableQuantity.HasValue || item.Quantity > availableQuantity.Value)
                     return (false, $"Stock disponible insuficiente de {article.Name}; existen unidades reservadas para pagos pendientes.");
+
+                var warehouseId = await db.Warehouses.AsNoTracking()
+                    .Where(x => x.CompanyId == sale.CompanyId && x.InventoryId == article.InventoryId &&
+                        x.IsDefault && x.IsActive)
+                    .Select(x => (int?)x.Id)
+                    .SingleOrDefaultAsync();
+                var allocation = await InventoryLotSaleAllocator.AllocateAsync(
+                    db, article, warehouseId, item.Quantity);
+                if (!allocation.Success)
+                    return (false, allocation.Error ?? $"No se pudo asignar stock por lote de {article.Name}.");
+                lotAllocations[article.Id] = allocation;
                 locked[article.Id] = article;
             }
 
@@ -1226,6 +1280,9 @@ public class SaleService(
                 if (!stockResult.Success)
                     return (false, stockResult.Error ?? $"No se pudo descontar el stock de {locked[item.ArticleId].Name}.");
                 warehouseIds[item.ArticleId] = stockResult.WarehouseId;
+                if (lotAllocations[item.ArticleId].IsLotTracked &&
+                    stockResult.WarehouseId != lotAllocations[item.ArticleId].Slices.FirstOrDefault()?.Lot.WarehouseId)
+                    return (false, "El almacén cambió durante la venta; no se confirmó la asignación de lotes.");
             }
 
             sale.Id = 0;
@@ -1239,6 +1296,13 @@ public class SaleService(
             }
             db.Sales.Add(sale);
             await db.SaveChangesAsync();
+            foreach (var detailGroup in sale.SaleDetails.GroupBy(x => x.ArticleId))
+            {
+                var allocation = lotAllocations[detailGroup.Key];
+                if (allocation.IsLotTracked)
+                    db.SaleDetailLotAllocations.AddRange(InventoryLotSaleAllocator.CreateRecordsForDetails(
+                        sale.CompanyId, sale.Id, detailGroup.ToArray(), allocation.Slices).ToArray());
+            }
             await QueueSunatDocumentAsync(sale, schedule);
 
             foreach (var item in schedule)
