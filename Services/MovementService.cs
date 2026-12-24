@@ -168,17 +168,16 @@ public class MovementService(
             throw new InvalidOperationException("Para serializados, registra primero cada unidad y usa venta/asignación con su ID; no se permite ajuste por cantidad.");
 
         var delta = movement.ActionId == 1 ? movement.Amount.Value : -movement.Amount.Value;
+        var warehouseId = await ResolveWarehouseIdAsync(article, movement.WarehouseId);
+        if (!warehouseId.HasValue) throw new InvalidOperationException("No existe un almacén activo válido para este artículo.");
         if (delta < 0)
         {
-            var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(article.Id, movement.CompanyId);
+            var availableQuantity = await GetAvailableQuantityInWarehouseAsync(article, warehouseId.Value);
             if (!availableQuantity.HasValue || -delta > availableQuantity.Value)
-                throw new InvalidOperationException("Stock disponible insuficiente; parte del inventario está reservado para un cobro pendiente.");
+                throw new InvalidOperationException("Stock disponible insuficiente en el almacén seleccionado; parte del inventario está reservado para un cobro pendiente.");
         }
         if (article.Stock + delta < 0)
             throw new InvalidOperationException("Stock insuficiente para completar la operación.");
-
-        var warehouseId = await ResolveWarehouseIdAsync(article, movement.WarehouseId);
-        if (!warehouseId.HasValue) throw new InvalidOperationException("No existe un almacén activo válido para este artículo.");
         await ApplyWarehouseDeltaAsync(article, warehouseId.Value, delta);
         movement.WarehouseId = warehouseId.Value;
         article.Stock += delta;
@@ -213,17 +212,16 @@ public class MovementService(
         if (article == null) return (false, "Artículo original inexistente.");
 
         var delta = movement.ActionId == 1 ? -(movement.Amount ?? 0m) : (movement.Amount ?? 0m);
+        var warehouseId = await ResolveWarehouseIdAsync(article, movement.WarehouseId);
+        if (!warehouseId.HasValue) return (false, "No existe un almacén activo válido para revertir este movimiento.");
         if (delta < 0)
         {
-            var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(article.Id, companyId);
+            var availableQuantity = await GetAvailableQuantityInWarehouseAsync(article, warehouseId.Value);
             if (!availableQuantity.HasValue || -delta > availableQuantity.Value)
-                return (false, "No se puede anular: la reducción de stock afectaría unidades reservadas para pagos pendientes.");
+                return (false, "No se puede anular: la reducción de stock afectaría existencias o unidades reservadas para pagos pendientes en el almacén original.");
         }
         if (article.Stock + delta < 0)
             return (false, "No se puede anular porque consumiría stock ya utilizado.");
-
-        var warehouseId = await ResolveWarehouseIdAsync(article, movement.WarehouseId);
-        if (!warehouseId.HasValue) return (false, "No existe un almacén activo válido para revertir este movimiento.");
         await ApplyWarehouseDeltaAsync(article, warehouseId.Value, delta);
         article.Stock += delta;
         article.ModificationDate = DateTime.UtcNow;
@@ -254,6 +252,31 @@ public class MovementService(
         await transaction.CommitAsync();
         return (true, string.Empty);
     }
+    private async Task<decimal?> GetAvailableQuantityInWarehouseAsync(Article article, int warehouseId)
+    {
+        var isMaster = await db.Inventories.AsNoTracking()
+            .Where(x => x.Id == article.InventoryId && x.CompanyId == article.CompanyId)
+            .Select(x => (bool?)x.IsMaster)
+            .SingleOrDefaultAsync();
+        if (!isMaster.HasValue)
+            return null;
+
+        if (isMaster.Value)
+            return await inventoryReservations.GetAvailableQuantityAsync(article.Id, article.CompanyId);
+
+        var stock = await db.WarehouseStocks.AsNoTracking()
+            .Where(x => x.CompanyId == article.CompanyId && x.WarehouseId == warehouseId && x.ArticleId == article.Id)
+            .Select(x => (decimal?)x.Quantity)
+            .SingleOrDefaultAsync() ?? 0m;
+        var reserved = await db.InventoryReservations.AsNoTracking()
+            .Where(x => x.CompanyId == article.CompanyId && x.ArticleId == article.Id &&
+                x.WarehouseId == warehouseId &&
+                x.Status == InventoryAPI.Models.Payments.InventoryReservationStatus.Active)
+            .SumAsync(x => (decimal?)x.Quantity) ?? 0m;
+
+        return Math.Max(0m, stock - reserved);
+    }
+
     private async Task<int?> ResolveWarehouseIdAsync(Article article, int? requestedWarehouseId)
     {
         var query = db.Warehouses.Where(w => w.CompanyId == article.CompanyId && w.InventoryId == article.InventoryId && w.IsActive);
