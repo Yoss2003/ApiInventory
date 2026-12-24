@@ -63,6 +63,65 @@ public sealed class InventoryReservationServiceTests
     }
 
     [Fact]
+    public async Task ReserveAsync_rejects_when_only_expired_lots_cover_the_requested_quantity()
+    {
+        await using var db = CreateDatabase();
+        var service = CreateService(db, quantity: 3m, stock: 5m);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(-5));
+        db.InventoryLots.AddRange(
+            new InventoryLot
+            {
+                CompanyId = 1, WarehouseId = 800, ArticleId = 100,
+                LotCode = "VALID", ExpiresOn = today.AddDays(5),
+                ReceivedQuantity = 2m, AvailableQuantity = 2m, CreatedAtUtc = DateTime.UtcNow
+            },
+            new InventoryLot
+            {
+                CompanyId = 1, WarehouseId = 800, ArticleId = 100,
+                LotCode = "EXPIRED", ExpiresOn = today.AddDays(-1),
+                ReceivedQuantity = 3m, AvailableQuantity = 3m, CreatedAtUtc = DateTime.UtcNow
+            });
+        await db.SaveChangesAsync();
+
+        var result = await service.ReserveAsync(
+            300, 1, 10, false, DateTime.UtcNow.AddMinutes(10));
+
+        Assert.Equal(ServiceStatus.Conflict, result.Status);
+        Assert.Empty(await db.InventoryReservations.ToListAsync());
+        Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
+    }
+
+    [Fact]
+    public async Task ReserveAsync_uses_only_non_expired_lot_quantity_when_lots_exist()
+    {
+        await using var db = CreateDatabase();
+        var service = CreateService(db, quantity: 2m, stock: 5m);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(-5));
+        db.InventoryLots.AddRange(
+            new InventoryLot
+            {
+                CompanyId = 1, WarehouseId = 800, ArticleId = 100,
+                LotCode = "VALID", ExpiresOn = today.AddDays(5),
+                ReceivedQuantity = 2m, AvailableQuantity = 2m, CreatedAtUtc = DateTime.UtcNow
+            },
+            new InventoryLot
+            {
+                CompanyId = 1, WarehouseId = 800, ArticleId = 100,
+                LotCode = "EXPIRED", ExpiresOn = today.AddDays(-1),
+                ReceivedQuantity = 3m, AvailableQuantity = 3m, CreatedAtUtc = DateTime.UtcNow
+            });
+        await db.SaveChangesAsync();
+
+        var result = await service.ReserveAsync(
+            300, 1, 10, false, DateTime.UtcNow.AddMinutes(10));
+
+        Assert.Equal(ServiceStatus.Created, result.Status);
+        Assert.Equal(2m, (await db.InventoryReservations.SingleAsync()).Quantity);
+        Assert.Equal(2m, (await db.InventoryLots.SingleAsync(x => x.LotCode == "VALID")).AvailableQuantity);
+        Assert.Equal(3m, (await db.InventoryLots.SingleAsync(x => x.LotCode == "EXPIRED")).AvailableQuantity);
+    }
+
+    [Fact]
     public async Task ReserveAsync_rejects_when_default_warehouse_stock_is_insufficient_even_if_aggregate_stock_is_higher()
     {
         await using var db = CreateDatabase();
