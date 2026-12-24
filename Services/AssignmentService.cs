@@ -143,14 +143,10 @@ public sealed class AssignmentService(
                     r.Status == InventoryAPI.Models.Payments.InventoryReservationStatus.Active)) != detailIds.Count)
             return ServiceResult.Conflict("Una de las series no se encuentra disponible en el almacén seleccionado.");
 
-        InventoryLotSaleAllocator.AllocationResult? lotAllocation = null;
-        if (article.Tracking.ToString() != "Serialized")
-        {
-            lotAllocation = await InventoryLotSaleAllocator.AllocateAsync(
-                db, article, warehouseId.Value, request.Quantity);
-            if (!lotAllocation.Success)
-                return ServiceResult.Conflict(lotAllocation.Error ?? "No se pudo asignar stock por lote.");
-        }
+        var lotAllocation = await InventoryLotSaleAllocator.AllocateAsync(
+            db, article, warehouseId.Value, request.Quantity);
+        if (!lotAllocation.Success)
+            return ServiceResult.Conflict(lotAllocation.Error ?? "No se pudo asignar stock por lote.");
 
         if (!await ApplyWarehouseDeltaAsync(article, warehouseId.Value, -request.Quantity))
             return ServiceResult.Conflict("Stock insuficiente en el almacén seleccionado.");
@@ -400,7 +396,7 @@ public sealed class AssignmentService(
             return ServiceResult.Conflict("No existe un almacén activo válido para registrar la devolución.");
 
         var returnLotAllocations = new List<MovementLotAllocation>();
-        var originalLotAllocations = deliveryMovementId.HasValue
+        List<MovementLotAllocation> originalLotAllocations = deliveryMovementId.HasValue
             ? await db.MovementLotAllocations
                 .Where(x => x.CompanyId == companyId && x.MovementId == deliveryMovementId.Value && x.Effect == "Issue")
                 .OrderBy(x => x.InventoryLotId)
