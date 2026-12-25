@@ -780,16 +780,17 @@ public sealed class InventoryReservationServiceTests
         var movements = new MovementService(
             new InventoryAPI.Repositories.WorkFlow(db), db,
             new TestPessimisticLocks(db), new TestInventoryScope(db), reservations);
-        var created = await movements.CreateAsync(new Movement
+        var manualEntry = new Movement
         {
             ArticleId = 100, CompanyId = 1, ActionId = 1,
             Amount = 2m, Observation = "Entrada manual"
-        });
+        };
+        var created = await movements.CreateAsync(manualEntry);
         Assert.True(created);
         Assert.Equal(7m, (await db.WarehouseStocks.SingleAsync()).Quantity);
 
         var reversal = await movements.CancelStockMovementAsync(
-            (await db.Movements.OrderBy(x => x.Id).FirstAsync()).Id,
+            manualEntry.Id,
             1, 10, "Revertir entrada manual");
 
         Assert.True(reversal.Success, reversal.Error);
