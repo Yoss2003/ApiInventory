@@ -792,7 +792,7 @@ public sealed class InventoryReservationServiceTests
             (await db.Movements.OrderBy(x => x.Id).FirstAsync()).Id,
             1, 10, "Revertir entrada manual");
 
-        Assert.True(reversal.Success);
+        Assert.True(reversal.Success, reversal.Error);
         Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
         Assert.Equal(5m, (await db.WarehouseStocks.SingleAsync()).Quantity);
         var reversedMovement = await db.Movements.OrderBy(x => x.Id).LastAsync();
