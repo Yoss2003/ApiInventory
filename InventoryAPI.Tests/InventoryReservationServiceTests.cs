@@ -648,6 +648,36 @@ public sealed class InventoryReservationServiceTests
     }
 
     [Fact]
+    public async Task Assignment_return_restores_the_original_warehouse_and_aggregate_stock()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db);
+        var assignments = new AssignmentService(
+            db, null!, null!, new TestPessimisticLocks(db),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AssignmentService>.Instance,
+            reservations);
+
+        var assigned = await assignments.AssignAsync(
+            new AssignRequest(100, 2m, "Responsable", null, null, Guid.NewGuid(), null),
+            1, 10, false);
+        var created = Assert.IsType<CreatedAssignmentResponse>(assigned.Payload);
+
+        var returned = await assignments.ReturnAsync(
+            created.Id,
+            new ReturnRequest(1m, "Devolución parcial", Guid.NewGuid(), null),
+            1, 10, false);
+
+        Assert.Equal(ServiceStatus.Ok, returned.Status);
+        Assert.Equal(4m, (await db.Articles.SingleAsync()).Stock);
+        Assert.Equal(4m, (await db.WarehouseStocks.SingleAsync()).Quantity);
+        Assert.Equal(1m, (await db.ArticleAssignments.SingleAsync()).ReturnedQuantity);
+        var returnMovement = await db.Movements.OrderBy(x => x.Id).LastAsync();
+        Assert.Equal(800, returnMovement.WarehouseId);
+        Assert.Equal(1, returnMovement.ActionId);
+        Assert.Equal(1m, returnMovement.Amount);
+    }
+
+    [Fact]
     public async Task Manual_stock_exit_does_not_consume_stock_reserved_for_a_pending_payment()
     {
         await using var db = CreateDatabase();
@@ -740,6 +770,35 @@ public sealed class InventoryReservationServiceTests
         var reversalMovement = await db.Movements.SingleAsync(x => x.Id != movement.Id);
         Assert.Null(reversalMovement.WarehouseId);
         Assert.Single(await db.MovementCancellations.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Reversing_a_manual_entry_restores_the_default_warehouse_and_aggregate_stock()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db);
+        var movements = new MovementService(
+            new InventoryAPI.Repositories.WorkFlow(db), db,
+            new TestPessimisticLocks(db), new TestInventoryScope(db), reservations);
+        var created = await movements.CreateAsync(new Movement
+        {
+            ArticleId = 100, CompanyId = 1, ActionId = 1,
+            Amount = 2m, Observation = "Entrada manual"
+        });
+        Assert.True(created);
+        Assert.Equal(7m, (await db.WarehouseStocks.SingleAsync()).Quantity);
+
+        var reversal = await movements.CancelStockMovementAsync(
+            (await db.Movements.OrderBy(x => x.Id).FirstAsync()).Id,
+            1, 10, "Revertir entrada manual");
+
+        Assert.True(reversal.Success);
+        Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
+        Assert.Equal(5m, (await db.WarehouseStocks.SingleAsync()).Quantity);
+        var reversedMovement = await db.Movements.OrderBy(x => x.Id).LastAsync();
+        Assert.Equal(800, reversedMovement.WarehouseId);
+        Assert.Equal(2, reversedMovement.ActionId);
+        Assert.Equal(2m, reversedMovement.Amount);
     }
 
     [Fact]
