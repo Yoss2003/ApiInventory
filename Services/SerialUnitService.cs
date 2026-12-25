@@ -164,8 +164,11 @@ public sealed class SerialUnitService(
             IsActive = true
         };
 
+        var stockDelta = await WarehouseSaleStockWriter.ApplyDeltaAsync(db, article, 1m, warehouseId);
+        if (!stockDelta.Success)
+            return ServiceResult.Conflict(stockDelta.Error ?? "No se pudo actualizar el saldo del almacén.");
+
         db.Set<ArticleDetails>().Add(detail);
-        article.Stock += 1;
         article.ModificationDate = now;
         db.Movements.Add(new Movement
         {
@@ -288,8 +291,11 @@ public sealed class SerialUnitService(
             IsActive = true
         }).ToList();
 
+        var stockDelta = await WarehouseSaleStockWriter.ApplyDeltaAsync(db, article, details.Count, warehouseId);
+        if (!stockDelta.Success)
+            return ServiceResult.Conflict(stockDelta.Error ?? "No se pudo actualizar el saldo del almacén.");
+
         db.Set<ArticleDetails>().AddRange(details);
-        article.Stock += details.Count;
         article.ModificationDate = now;
 
         db.Movements.Add(new Movement
@@ -365,9 +371,12 @@ public sealed class SerialUnitService(
             return ServiceResult.Conflict("El stock del artículo no permite retirar otra unidad.");
 
         var now = DateTime.UtcNow;
+        var stockDelta = await WarehouseSaleStockWriter.ApplyDeltaAsync(db, article, -1m, warehouseId);
+        if (!stockDelta.Success)
+            return ServiceResult.Conflict(stockDelta.Error ?? "No se pudo actualizar el saldo del almacén.");
+
         detail.IsActive = false;
         detail.WarehouseId = null;
-        article.Stock -= 1;
         article.ModificationDate = now;
 
         db.Movements.Add(new Movement
