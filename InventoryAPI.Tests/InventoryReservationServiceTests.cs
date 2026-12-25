@@ -27,7 +27,7 @@ public sealed class InventoryReservationServiceTests
             CreatedAtUtc = DateTime.UtcNow,
             UpdatedAtUtc = DateTime.UtcNow
         });
-        db.ActionItems.Add(new ActionItem { Id = 1, Name = "Entrada" });
+        db.Actions.Add(new ActionItem { Id = 1, Name = "Entrada" });
         db.Categories.Add(new Category
         {
             Id = 1,
