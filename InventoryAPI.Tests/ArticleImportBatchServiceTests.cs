@@ -393,7 +393,13 @@ public sealed class ArticleImportBatchServiceTests
         Assert.Equal(2m, article.Stock);
         Assert.Equal(101, article.CategoryId);
         Assert.Equal(200, article.BrandId);
-        Assert.Equal(2, await db.Set<ArticleDetails>().CountAsync());
+        var importedUnits = await db.Set<ArticleDetails>().ToListAsync();
+        Assert.Equal(2, importedUnits.Count);
+        Assert.All(importedUnits, unit =>
+        {
+            Assert.Equal(800, unit.WarehouseId);
+            Assert.True(unit.IsActive);
+        });
         Assert.Equal(1, await db.Movements.CountAsync());
         Assert.Equal(1, await db.HistoryLogs.CountAsync());
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Implementation is staged. The schema foundation, legacy-stock bridge, warehouse transfers, FEFO sales, and warehouse-aware movement lot traceability are merged or under validation in sequence. Assignments now consume lots with FEFO/FIFO and persist Issue allocations; returns restore the exact lots used by the original assignment. Reservation lifecycle, serial-unit-only operations, import, and article-creation writers still require a unified stock application path.
+Implementation is staged. The schema foundation, legacy-stock bridge, warehouse transfers, FEFO sales, and warehouse-aware movement lot traceability are merged or under validation in sequence. Assignments now consume lots with FEFO/FIFO and persist Issue allocations; returns restore the exact lots used by the original assignment. Reservation lifecycle, serial-unit-only operations, and article-creation writers still require a unified stock application path. The article import commit now assigns imported serialized units to the same active default warehouse used for their opening stock movement.
 
 ## Stage A — legacy stock bridge
 
