@@ -474,6 +474,40 @@ public sealed class InventoryReservationServiceTests
     }
 
     [Fact]
+    public async Task Decommissioning_serial_unit_applies_one_warehouse_stock_delta_and_records_movement()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db, quantity: 1m, stock: 1m, serialized: true);
+        db.Set<ArticleDetails>().Add(new ArticleDetails
+        {
+            Id = 700,
+            ArticleId = 100,
+            WarehouseId = 800,
+            SerialNumber = "SER-700",
+            IsActive = true,
+            RegistrationDate = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        var serialUnits = new SerialUnitService(
+            db, new TestPessimisticLocks(db), new TestInventoryScope(db), reservations);
+        var result = await serialUnits.DecommissionUnitAsync(
+            100,
+            new DecommissionUnitRequest(700, "Unidad dañada"),
+            1, 10, false, null, "operator");
+
+        Assert.Equal(ServiceStatus.Ok, result.Status);
+        Assert.Equal(0m, (await db.Articles.SingleAsync()).Stock);
+        var unit = await db.Set<ArticleDetails>().SingleAsync();
+        Assert.False(unit.IsActive);
+        Assert.Null(unit.WarehouseId);
+        var movement = await db.Movements.SingleAsync();
+        Assert.Equal(800, movement.WarehouseId);
+        Assert.Equal(2, movement.ActionId);
+        Assert.Equal(1m, movement.Amount);
+    }
+
+    [Fact]
     public async Task Reserved_serial_unit_cannot_be_edited_or_deleted()
     {
         await using var db = CreateDatabase();
