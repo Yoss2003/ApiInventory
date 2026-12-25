@@ -2,6 +2,7 @@ using System.Text.Json;
 using InventoryAPI.Data;
 using InventoryAPI.Models;
 using InventoryAPI.Repositories.IRepositories;
+using InventoryAPI.Services;
 using InventoryAPI.Services.IServices;
 using Microsoft.EntityFrameworkCore;
 
@@ -358,6 +359,7 @@ public sealed class ArticleImportCommitService(
                 await db.SaveChangesAsync(cancellationToken);
 
             var importedArticles = new List<Article>(data.Articles.Count);
+            var openingStocks = new Dictionary<Article, decimal>();
             foreach (var row in data.Articles)
             {
                 var previewRow = FindPreviewRow(snapshot, row.RowNumber);
@@ -441,6 +443,8 @@ public sealed class ArticleImportCommitService(
                         : []
                 };
 
+                openingStocks.Add(article, article.Stock);
+                article.Stock = 0m;
                 importedArticles.Add(article);
                 db.Articles.Add(article);
             }
@@ -450,6 +454,13 @@ public sealed class ArticleImportCommitService(
             var committedArticles = new List<ArticleImportCommittedArticle>(importedArticles.Count);
             foreach (var article in importedArticles)
             {
+                var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(
+                    db, article, openingStocks[article], defaultWarehouseId.Value, cancellationToken);
+                if (!stockResult.Success)
+                    throw new ArticleImportValidationException(
+                        "opening_stock_failed",
+                        stockResult.Error ?? $"No se pudo registrar el stock inicial de «{article.Name}».");
+
                 committedArticles.Add(new ArticleImportCommittedArticle(
                     article.Id, article.Code, article.Name));
 
@@ -462,7 +473,7 @@ public sealed class ArticleImportCommitService(
                     ActionId = 1,
                     MovementDate = now,
                     Observation = "Registro inicial del producto en almacén",
-                    Amount = article.Stock,
+                    Amount = openingStocks[article],
                     SalePrice = article.SalePrice ?? 0m
                 });
 

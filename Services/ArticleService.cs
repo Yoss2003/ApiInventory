@@ -219,7 +219,6 @@ namespace InventoryAPI.Services
             current.WarrantyEndDate = update.WarrantyEndDate;
             current.Observation = update.Observation;
             current.Characteristics = update.Characteristics;
-            current.Stock = update.Stock;
             current.ModificationDate = DateTime.UtcNow;
 
             if (current.Tracking.ToString() == "Serialized" && update.Details.Count > 0 && current.Details.Count == 1)
@@ -249,6 +248,14 @@ namespace InventoryAPI.Services
                     Observation = "Ajuste de stock desde edición de artículo"
                 };
                 db.Movements.Add(stockMovement);
+            }
+
+            if (stockDelta != 0)
+            {
+                var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(
+                    db, current, stockDelta, movementWarehouseId);
+                if (!stockResult.Success)
+                    return ServiceResult.Conflict(stockResult.Error ?? "No se pudo aplicar el ajuste de stock.");
             }
 
             await db.SaveChangesAsync();
@@ -416,14 +423,18 @@ namespace InventoryAPI.Services
             if (movementWarehouseId == -1)
                 throw new InvalidOperationException("El inventario no tiene un almacén principal activo para registrar el stock inicial.");
 
-            // Initial serialized units must start in the same warehouse as the opening
-            // stock movement. Otherwise the aggregate stock exists but no warehouse can
-            // locate the individual units.
+            var openingStock = article.Stock;
+
+            // Initial serialized units and their opening balance must point to the same warehouse.
             if (article.Tracking == TrackingMode.Serialized)
             {
                 foreach (var detail in article.Details)
                     detail.WarehouseId = movementWarehouseId;
             }
+
+            // Insert with zero stock so the legacy bridge trigger cannot double-apply
+            // the opening balance. The managed writer applies it after the article has an ID.
+            article.Stock = 0m;
 
             await _workFlow.BeginTransactionAsync();
 
@@ -431,6 +442,11 @@ namespace InventoryAPI.Services
             {
                 await _workFlow.Repository<Article>().AddAsync(article);
                 await _workFlow.CompleteAsync();
+
+                var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(
+                    db, article, openingStock, movementWarehouseId);
+                if (!stockResult.Success)
+                    throw new InvalidOperationException(stockResult.Error ?? "No se pudo registrar el stock inicial.");
 
                 var nuevoMovimiento = new Movement
                 {
@@ -440,7 +456,7 @@ namespace InventoryAPI.Services
                     ActionId = 1,
                     MovementDate = DateTime.UtcNow,
                     Observation = "Registro inicial del producto en almacén",
-                    Amount = article.Stock,
+                    Amount = openingStock,
                     SalePrice = article.SalePrice ?? 0m,
                     CompanyId = article.CompanyId
                 };
@@ -493,11 +509,8 @@ namespace InventoryAPI.Services
                 await _workFlow.Repository<ArticleDetails>().AddAsync(detail);
 
                 var padre = await _workFlow.Repository<Article>().GetByIdAsync(detail.ArticleId);
-                if (padre != null && padre.Tracking.ToString() == "Serialized")
-                {
-                    padre.Stock += 1;
-                    _workFlow.Repository<Article>().Update(padre);
-                }
+                if (padre?.Tracking == TrackingMode.Serialized)
+                    throw new InvalidOperationException("Las unidades serializadas deben registrarse mediante el servicio de series.");
 
                 await _workFlow.CompleteAsync();
                 await _workFlow.CommitTransactionAsync();
@@ -581,105 +594,97 @@ namespace InventoryAPI.Services
                 .FirstOrDefaultAsync(x => x.Id == id && x.ArticleId == article.Id);
             if (tracked is null) return ServiceResult.NotFound();
 
+            Movement? decommissionMovement = null;
+            InventoryLotSaleAllocator.AllocationResult? lotAllocation = null;
             if (article.Tracking == TrackingMode.Serialized)
             {
-                var availableQuantity = await inventoryReservations
-                    .GetAvailableQuantityAsync(article.Id, articleInfo.CompanyId);
-                if (!availableQuantity.HasValue || availableQuantity.Value < 1m || article.Stock < 1m)
-                    return ServiceResult.Conflict("No se puede retirar la unidad porque el stock disponible está comprometido.");
-                article.Stock -= 1m;
+                var inventoryIsMaster = await db.Inventories.AsNoTracking()
+                    .Where(x => x.Id == article.InventoryId && x.CompanyId == articleInfo.CompanyId)
+                    .Select(x => (bool?)x.IsMaster)
+                    .SingleOrDefaultAsync();
+                if (!inventoryIsMaster.HasValue)
+                    return ServiceResult.NotFound();
+
+                int? warehouseId = null;
+                if (!inventoryIsMaster.Value)
+                {
+                    warehouseId = tracked.WarehouseId;
+                    if (!warehouseId.HasValue || !await db.Warehouses.AnyAsync(x =>
+                        x.Id == warehouseId.Value && x.CompanyId == articleInfo.CompanyId &&
+                        x.InventoryId == article.InventoryId && x.IsActive))
+                        return ServiceResult.Conflict("La unidad no está ubicada en un almacén activo.");
+
+                    var warehouseStock = await db.WarehouseStocks.AsNoTracking()
+                        .Where(x => x.CompanyId == articleInfo.CompanyId &&
+                            x.WarehouseId == warehouseId.Value && x.ArticleId == article.Id)
+                        .Select(x => (decimal?)x.Quantity).SingleOrDefaultAsync() ?? 0m;
+                    var reserved = await db.InventoryReservations.AsNoTracking()
+                        .Where(x => x.CompanyId == articleInfo.CompanyId &&
+                            x.ArticleId == article.Id && x.WarehouseId == warehouseId.Value &&
+                            x.Status == InventoryAPI.Models.Payments.InventoryReservationStatus.Active)
+                        .SumAsync(x => (decimal?)x.Quantity) ?? 0m;
+                    if (warehouseStock - reserved < 1m)
+                        return ServiceResult.Conflict("No se puede retirar la unidad porque el stock del almacén está comprometido.");
+
+                    lotAllocation = await InventoryLotSaleAllocator.AllocateAsync(
+                        db, article, warehouseId.Value, 1m);
+                    if (!lotAllocation.Success)
+                        return ServiceResult.Conflict(lotAllocation.Error ?? "No se pudo descontar la unidad de sus lotes.");
+                }
+                else
+                {
+                    var availableQuantity = await WarehouseSaleStockWriter.GetAvailableQuantityAsync(
+                        db, article);
+                    if (!availableQuantity.HasValue || availableQuantity.Value < 1m)
+                        return ServiceResult.Conflict("No se puede retirar la unidad porque el stock disponible está comprometido.");
+                }
+
+                var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(
+                    db, article, -1m, warehouseId);
+                if (!stockResult.Success)
+                    return ServiceResult.Conflict(stockResult.Error ?? "No se pudo retirar la unidad del inventario.");
+
+                decommissionMovement = new Movement
+                {
+                    ArticleId = article.Id,
+                    CompanyId = articleInfo.CompanyId,
+                    WarehouseId = warehouseId,
+                    ActionId = 2,
+                    Amount = 1m,
+                    MovementDate = DateTime.UtcNow,
+                    Observation = "Baja de unidad serializada: " + tracked.SerialNumber
+                };
+                db.Movements.Add(decommissionMovement);
             }
 
             tracked.IsActive = false;
+            if (article.Tracking == TrackingMode.Serialized)
+                tracked.WarehouseId = null;
             article.ModificationDate = DateTime.UtcNow;
             await db.SaveChangesAsync();
+
+            if (decommissionMovement is not null && lotAllocation?.IsLotTracked == true)
+            {
+                foreach (var slice in lotAllocation.Slices)
+                {
+                    db.MovementLotAllocations.Add(new MovementLotAllocation
+                    {
+                        CompanyId = articleInfo.CompanyId,
+                        MovementId = decommissionMovement.Id,
+                        WarehouseId = decommissionMovement.WarehouseId!.Value,
+                        InventoryLotId = slice.Lot.Id,
+                        LotCodeSnapshot = slice.Lot.LotCode,
+                        ManufacturedOnSnapshot = slice.Lot.ManufacturedOn,
+                        ExpiresOnSnapshot = slice.Lot.ExpiresOn,
+                        Quantity = slice.Quantity,
+                        Effect = "Issue"
+                    });
+                }
+                await db.SaveChangesAsync();
+            }
             await transaction.CommitAsync();
             return ServiceResult.NoContent();
         }
 
-        public async Task<bool> UpdateArticleWithAuditAsync(int id, Article updatedArticle, int companyId)
-        {
-            await _workFlow.BeginTransactionAsync();
-            try
-            {
-                var existingArticle = await locks.LockArticleAsync(id, companyId);
-                if (existingArticle == null)
-                {
-                    await _workFlow.RollbackTransactionAsync();
-                    return false;
-                }
-
-                decimal stockOriginal = existingArticle.Stock;
-                decimal diferenciaStock = updatedArticle.Stock - stockOriginal;
-                if (diferenciaStock < 0)
-                {
-                    var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(id, companyId);
-                    if (!availableQuantity.HasValue || -diferenciaStock > availableQuantity.Value)
-                    {
-                        await _workFlow.RollbackTransactionAsync();
-                        return false;
-                    }
-                }
-
-                foreach (var property in typeof(Article).GetProperties())
-                {
-                    if (property.Name != "Id" &&
-                        property.Name != "CompanyId" &&
-                        property.Name != "RegistrationDate" &&
-                        property.Name != "IsActive" &&
-                        property.CanWrite)
-                    {
-                        var newValue = property.GetValue(updatedArticle);
-                        property.SetValue(existingArticle, newValue);
-                    }
-                }
-
-                _workFlow.Repository<Article>().Update(existingArticle);
-                await _workFlow.CompleteAsync();
-
-                string nombreEmpleado = string.IsNullOrWhiteSpace(updatedArticle.LoggedUserFullName)
-                    ? "Usuario Sistema" : updatedArticle.LoggedUserFullName;
-                int empleadoId = updatedArticle.CurrentEmployeeId ?? 1;
-
-                if (diferenciaStock != 0)
-                {
-                    var movimientoKardex = new Movement
-                    {
-                        ArticleId = existingArticle.Id,
-                        EmployeeId = empleadoId,
-                        ActionId = diferenciaStock > 0 ? 1 : 2,
-                        MovementDate = DateTime.UtcNow,
-                        Observation = $"Ajuste de stock automatizado ({(diferenciaStock > 0 ? "+" : "")}{diferenciaStock:0.##})",
-                        Amount = Math.Abs(diferenciaStock),
-                        SalePrice = 0,
-                        PaymentMethod = "N/A",
-                        Recipient = "Almacén Local",
-                        CompanyId = companyId
-                    };
-                    await _workFlow.Repository<Movement>().AddAsync(movimientoKardex);
-                }
-
-                var nuevoLog = new HistoryLog
-                {
-                    LogDate = DateTime.UtcNow,
-                    Username = nombreEmpleado,
-                    ModuleName = "Inventario",
-                    ActionName = "Modificación",
-                    Detail = $"Producto \"{existingArticle.Name}\" modificado. Variación de stock: {diferenciaStock:0.##}.",
-                    CompanyId = companyId
-                };
-                await _workFlow.Repository<HistoryLog>().AddAsync(nuevoLog);
-
-                await _workFlow.CompleteAsync();
-                await _workFlow.CommitTransactionAsync();
-
-                return true;
-            }
-            catch
-            {
-                await _workFlow.RollbackTransactionAsync();
-                return false;
-            }
-        }
     }
 }

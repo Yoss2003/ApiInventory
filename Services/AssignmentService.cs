@@ -148,11 +148,10 @@ public sealed class AssignmentService(
         if (!lotAllocation.Success)
             return ServiceResult.Conflict(lotAllocation.Error ?? "No se pudo asignar stock por lote.");
 
-        if (!await ApplyWarehouseDeltaAsync(article, warehouseId.Value, -request.Quantity))
-            return ServiceResult.Conflict("Stock insuficiente en el almacén seleccionado.");
-
-        article.Stock -= request.Quantity;
-        article.ModificationDate = DateTime.UtcNow;
+        var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(
+            db, article, -request.Quantity, warehouseId.Value);
+        if (!stockResult.Success)
+            return ServiceResult.Conflict(stockResult.Error ?? "Stock insuficiente en el almacén seleccionado.");
 
         var assignment = new ArticleAssignment
         {
@@ -471,11 +470,10 @@ public sealed class AssignmentService(
                 return ServiceResult.Conflict("La cantidad devuelta supera la cantidad originalmente asignada por lote.");
         }
 
-        if (!await ApplyWarehouseDeltaAsync(article, warehouseId.Value, request.Quantity))
-            return ServiceResult.Conflict("No se pudo acreditar el stock devuelto en el almacén original.");
-
-        article.Stock += request.Quantity;
-        article.ModificationDate = DateTime.UtcNow;
+        var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(
+            db, article, request.Quantity, warehouseId.Value);
+        if (!stockResult.Success)
+            return ServiceResult.Conflict(stockResult.Error ?? "No se pudo acreditar el stock devuelto en el almacén original.");
         assignment.ReturnedQuantity += request.Quantity;
 
         var employeeId = await db.Employees
@@ -539,32 +537,6 @@ public sealed class AssignmentService(
         return await query.Select(w => (int?)w.Id).FirstOrDefaultAsync();
     }
 
-    private async Task<bool> ApplyWarehouseDeltaAsync(Article article, int warehouseId, decimal delta)
-    {
-        // Prevent the legacy Article.Stock trigger from applying this same delta to the default warehouse.
-        await db.Database.ExecuteSqlRawAsync("SELECT set_config('omnistock.warehouse_stock_managed', 'on', TRUE);");
-        if (delta < 0)
-        {
-            var affected = await db.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE "WarehouseStocks"
-                SET "Quantity" = "Quantity" + {delta}, "UpdatedAtUtc" = NOW()
-                WHERE "CompanyId" = {article.CompanyId}
-                  AND "WarehouseId" = {warehouseId}
-                  AND "ArticleId" = {article.Id}
-                  AND "Quantity" >= {-delta};
-                """);
-            return affected == 1;
-        }
-
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO "WarehouseStocks" ("CompanyId", "WarehouseId", "ArticleId", "Quantity", "UpdatedAtUtc")
-            VALUES ({article.CompanyId}, {warehouseId}, {article.Id}, {delta}, NOW())
-            ON CONFLICT ("WarehouseId", "ArticleId")
-            DO UPDATE SET "Quantity" = "WarehouseStocks"."Quantity" + EXCLUDED."Quantity",
-                          "UpdatedAtUtc" = NOW();
-            """);
-        return true;
-    }
 
     private static async Task<bool> IsValidEvidenceAsync(IFormFile file, string ext, CancellationToken ct)
     {
