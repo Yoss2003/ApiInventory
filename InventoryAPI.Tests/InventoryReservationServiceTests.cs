@@ -736,6 +736,179 @@ public sealed class InventoryReservationServiceTests
         Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
     }
 
+    [Fact]
+    public async Task Article_stock_adjustment_cannot_use_stock_from_another_warehouse()
+    {
+        await using var db = CreateDatabase();
+        db.Categories.Add(new Category
+        {
+            Id = 1, InventoryId = 20, CompanyId = 1,
+            Name = "General", NameKey = "GENERAL", IsActive = true
+        });
+        db.Articles.Add(new Article
+        {
+            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1,
+            Code = "ART-100", Name = "Test article", Model = "Model",
+            Tracking = TrackingMode.Standard, Stock = 10m,
+            MeasurementUnit = "Unidad", RegistrationDate = DateTime.UtcNow,
+            ActionId = 1, IsActive = true
+        });
+        db.Warehouses.AddRange(
+            new Warehouse { Id = 800, CompanyId = 1, InventoryId = 20, Code = "MAIN", Name = "Principal", IsDefault = true, IsActive = true, CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow },
+            new Warehouse { Id = 801, CompanyId = 1, InventoryId = 20, Code = "AUX", Name = "Auxiliar", IsDefault = false, IsActive = true, CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow });
+        db.WarehouseStocks.AddRange(
+            new WarehouseStock { CompanyId = 1, WarehouseId = 800, ArticleId = 100, Quantity = 2m, UpdatedAtUtc = DateTime.UtcNow },
+            new WarehouseStock { CompanyId = 1, WarehouseId = 801, ArticleId = 100, Quantity = 8m, UpdatedAtUtc = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+
+        var reservations = new InventoryReservationService(db, new TestPessimisticLocks(db), new TestInventoryScope(db));
+        var articles = new ArticleService(
+            new InventoryAPI.Repositories.WorkFlow(db), db,
+            new TestPessimisticLocks(db), new TestInventoryScope(db), reservations);
+
+        var result = await articles.UpdateArticleAsync(100, new Article
+        {
+            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1,
+            Code = "ART-100", Name = "Test article", Model = "Model",
+            Tracking = TrackingMode.Standard, Stock = 5m,
+            MeasurementUnit = "Unidad", ActionId = 1, IsActive = true
+        }, 1, 10, false);
+
+        Assert.Equal(ServiceStatus.Conflict, result.Status);
+        Assert.Equal(10m, (await db.Articles.SingleAsync()).Stock);
+        Assert.Empty(await db.Movements.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Article_stock_reduction_consumes_FEFO_lots_and_records_issue_allocations()
+    {
+        await using var db = CreateDatabase();
+        db.Categories.Add(new Category
+        {
+            Id = 1, InventoryId = 20, CompanyId = 1,
+            Name = "General", NameKey = "GENERAL", IsActive = true
+        });
+        db.Articles.Add(new Article
+        {
+            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1,
+            Code = "ART-100", Name = "Test article", Model = "Model",
+            Tracking = TrackingMode.Standard, Stock = 5m,
+            MeasurementUnit = "Unidad", RegistrationDate = DateTime.UtcNow,
+            ActionId = 1, IsActive = true
+        });
+        db.Warehouses.Add(new Warehouse
+        {
+            Id = 800, CompanyId = 1, InventoryId = 20, Code = "MAIN",
+            Name = "Principal", IsDefault = true, IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        db.WarehouseStocks.Add(new WarehouseStock
+        {
+            CompanyId = 1, WarehouseId = 800, ArticleId = 100,
+            Quantity = 5m, UpdatedAtUtc = DateTime.UtcNow
+        });
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(-5));
+        db.InventoryLots.AddRange(
+            new InventoryLot
+            {
+                Id = 901, CompanyId = 1, WarehouseId = 800, ArticleId = 100,
+                LotCode = "FEFO-1", ExpiresOn = today.AddDays(1),
+                ReceivedQuantity = 2m, AvailableQuantity = 2m, CreatedAtUtc = DateTime.UtcNow.AddDays(-2)
+            },
+            new InventoryLot
+            {
+                Id = 902, CompanyId = 1, WarehouseId = 800, ArticleId = 100,
+                LotCode = "FEFO-2", ExpiresOn = today.AddDays(2),
+                ReceivedQuantity = 3m, AvailableQuantity = 3m, CreatedAtUtc = DateTime.UtcNow.AddDays(-1)
+            });
+        await db.SaveChangesAsync();
+
+        var reservations = new InventoryReservationService(db, new TestPessimisticLocks(db), new TestInventoryScope(db));
+        var articles = new ArticleService(
+            new InventoryAPI.Repositories.WorkFlow(db), db,
+            new TestPessimisticLocks(db), new TestInventoryScope(db), reservations);
+
+        var result = await articles.UpdateArticleAsync(100, new Article
+        {
+            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1,
+            Code = "ART-100", Name = "Test article", Model = "Model",
+            Tracking = TrackingMode.Standard, Stock = 2m,
+            MeasurementUnit = "Unidad", ActionId = 1, IsActive = true
+        }, 1, 10, false);
+
+        Assert.Equal(ServiceStatus.NoContent, result.Status);
+        Assert.Equal(0m, (await db.InventoryLots.SingleAsync(x => x.Id == 901)).AvailableQuantity);
+        Assert.Equal(2m, (await db.InventoryLots.SingleAsync(x => x.Id == 902)).AvailableQuantity);
+        var movement = await db.Movements.SingleAsync();
+        var allocations = await db.MovementLotAllocations.OrderBy(x => x.InventoryLotId).ToListAsync();
+        Assert.Equal(2, allocations.Count);
+        Assert.All(allocations, x => Assert.Equal("Issue", x.Effect));
+        Assert.Equal(new[] { 2m, 1m }, allocations.Select(x => x.Quantity));
+        Assert.All(allocations, x => Assert.Equal(movement.Id, x.MovementId));
+    }
+
+    [Fact]
+    public async Task Article_stock_increase_adds_a_traceable_receipt_lot_when_lot_tracking_is_active()
+    {
+        await using var db = CreateDatabase();
+        db.Categories.Add(new Category
+        {
+            Id = 1, InventoryId = 20, CompanyId = 1,
+            Name = "General", NameKey = "GENERAL", IsActive = true
+        });
+        db.Articles.Add(new Article
+        {
+            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1,
+            Code = "ART-100", Name = "Test article", Model = "Model",
+            Tracking = TrackingMode.Standard, Stock = 5m,
+            MeasurementUnit = "Unidad", RegistrationDate = DateTime.UtcNow,
+            ActionId = 1, IsActive = true
+        });
+        db.Warehouses.Add(new Warehouse
+        {
+            Id = 800, CompanyId = 1, InventoryId = 20, Code = "MAIN",
+            Name = "Principal", IsDefault = true, IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        db.WarehouseStocks.Add(new WarehouseStock
+        {
+            CompanyId = 1, WarehouseId = 800, ArticleId = 100,
+            Quantity = 5m, UpdatedAtUtc = DateTime.UtcNow
+        });
+        db.InventoryLots.Add(new InventoryLot
+        {
+            Id = 903, CompanyId = 1, WarehouseId = 800, ArticleId = 100,
+            LotCode = "EXISTING", ReceivedQuantity = 5m, AvailableQuantity = 5m,
+            CreatedAtUtc = DateTime.UtcNow.AddDays(-1)
+        });
+        await db.SaveChangesAsync();
+
+        var reservations = new InventoryReservationService(db, new TestPessimisticLocks(db), new TestInventoryScope(db));
+        var articles = new ArticleService(
+            new InventoryAPI.Repositories.WorkFlow(db), db,
+            new TestPessimisticLocks(db), new TestInventoryScope(db), reservations);
+
+        var result = await articles.UpdateArticleAsync(100, new Article
+        {
+            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1,
+            Code = "ART-100", Name = "Test article", Model = "Model",
+            Tracking = TrackingMode.Standard, Stock = 7m,
+            MeasurementUnit = "Unidad", ActionId = 1, IsActive = true
+        }, 1, 10, false);
+
+        Assert.Equal(ServiceStatus.NoContent, result.Status);
+        var movement = await db.Movements.SingleAsync();
+        var adjustmentLot = await db.InventoryLots.SingleAsync(x => x.Id != 903);
+        Assert.Equal($"ADJ-{movement.Id}", adjustmentLot.LotCode);
+        Assert.Equal(2m, adjustmentLot.ReceivedQuantity);
+        Assert.Equal(2m, adjustmentLot.AvailableQuantity);
+        var allocation = await db.MovementLotAllocations.SingleAsync();
+        Assert.Equal(movement.Id, allocation.MovementId);
+        Assert.Equal(adjustmentLot.Id, allocation.InventoryLotId);
+        Assert.Equal("Receipt", allocation.Effect);
+        Assert.Equal(2m, allocation.Quantity);
+    }
+
     private static AppDbContext CreateDatabase()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
