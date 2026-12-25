@@ -420,6 +420,9 @@ public sealed class ArticleImportCommitService(
                     Details = tracking == TrackingMode.Serialized
                         ? series.Select(unit => new ArticleDetails
                         {
+                            // Imported serialized units enter the same default warehouse
+                            // that receives the article's opening stock movement.
+                            WarehouseId = defaultWarehouseId.Value,
                             SerialNumber = unit.SerialNumber!.Trim(),
                             Attr1 = unit.Attributes.ElementAtOrDefault(0),
                             Attr2 = unit.Attributes.ElementAtOrDefault(1),
