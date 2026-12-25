@@ -27,6 +27,7 @@ public sealed class InventoryReservationServiceTests
             CreatedAtUtc = DateTime.UtcNow,
             UpdatedAtUtc = DateTime.UtcNow
         });
+        db.ActionItems.Add(new ActionItem { Id = 1, Name = "Entrada" });
         db.Categories.Add(new Category
         {
             Id = 1,
@@ -52,6 +53,7 @@ public sealed class InventoryReservationServiceTests
             Code = "SER-001",
             Name = "Equipo serializado",
             Tracking = TrackingMode.Serialized,
+            ActionId = 1,
             Stock = 2m,
             MeasurementUnit = "Unidad",
             IsActive = true,
