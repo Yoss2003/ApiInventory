@@ -745,9 +745,14 @@ public sealed class InventoryReservationServiceTests
             Id = 1, InventoryId = 20, CompanyId = 1,
             Name = "General", NameKey = "GENERAL", IsActive = true
         });
+        db.Brands.Add(new Brand
+        {
+            Id = 1, InventoryId = 20, CategoryId = 1, CompanyId = 1,
+            Name = "Marca de prueba", NameKey = "MARCA DE PRUEBA", IsActive = true
+        });
         db.Articles.Add(new Article
         {
-            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1,
+            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1, BrandId = 1,
             Code = "ART-100", Name = "Test article", Model = "Model",
             Tracking = TrackingMode.Standard, Stock = 10m,
             MeasurementUnit = "Unidad", RegistrationDate = DateTime.UtcNow,
@@ -768,7 +773,7 @@ public sealed class InventoryReservationServiceTests
 
         var result = await articles.UpdateArticleAsync(100, new Article
         {
-            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1,
+            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1, BrandId = 1,
             Code = "ART-100", Name = "Test article", Model = "Model",
             Tracking = TrackingMode.Standard, Stock = 5m,
             MeasurementUnit = "Unidad", ActionId = 1, IsActive = true
@@ -788,9 +793,14 @@ public sealed class InventoryReservationServiceTests
             Id = 1, InventoryId = 20, CompanyId = 1,
             Name = "General", NameKey = "GENERAL", IsActive = true
         });
+        db.Brands.Add(new Brand
+        {
+            Id = 1, InventoryId = 20, CategoryId = 1, CompanyId = 1,
+            Name = "Marca de prueba", NameKey = "MARCA DE PRUEBA", IsActive = true
+        });
         db.Articles.Add(new Article
         {
-            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1,
+            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1, BrandId = 1,
             Code = "ART-100", Name = "Test article", Model = "Model",
             Tracking = TrackingMode.Standard, Stock = 5m,
             MeasurementUnit = "Unidad", RegistrationDate = DateTime.UtcNow,
@@ -830,7 +840,7 @@ public sealed class InventoryReservationServiceTests
 
         var result = await articles.UpdateArticleAsync(100, new Article
         {
-            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1,
+            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1, BrandId = 1,
             Code = "ART-100", Name = "Test article", Model = "Model",
             Tracking = TrackingMode.Standard, Stock = 2m,
             MeasurementUnit = "Unidad", ActionId = 1, IsActive = true
@@ -856,9 +866,14 @@ public sealed class InventoryReservationServiceTests
             Id = 1, InventoryId = 20, CompanyId = 1,
             Name = "General", NameKey = "GENERAL", IsActive = true
         });
+        db.Brands.Add(new Brand
+        {
+            Id = 1, InventoryId = 20, CategoryId = 1, CompanyId = 1,
+            Name = "Marca de prueba", NameKey = "MARCA DE PRUEBA", IsActive = true
+        });
         db.Articles.Add(new Article
         {
-            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1,
+            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1, BrandId = 1,
             Code = "ART-100", Name = "Test article", Model = "Model",
             Tracking = TrackingMode.Standard, Stock = 5m,
             MeasurementUnit = "Unidad", RegistrationDate = DateTime.UtcNow,
@@ -890,7 +905,7 @@ public sealed class InventoryReservationServiceTests
 
         var result = await articles.UpdateArticleAsync(100, new Article
         {
-            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1,
+            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1, BrandId = 1,
             Code = "ART-100", Name = "Test article", Model = "Model",
             Tracking = TrackingMode.Standard, Stock = 7m,
             MeasurementUnit = "Unidad", ActionId = 1, IsActive = true
