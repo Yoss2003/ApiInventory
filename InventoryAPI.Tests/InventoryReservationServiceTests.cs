@@ -84,6 +84,7 @@ public sealed class InventoryReservationServiceTests
             Assert.Equal(800, unit.WarehouseId);
             Assert.True(unit.IsActive);
         });
+        Assert.Equal(2m, (await db.WarehouseStocks.SingleAsync()).Quantity);
         var openingMovement = await db.Movements.SingleAsync();
         Assert.Equal(800, openingMovement.WarehouseId);
         Assert.Equal(2m, openingMovement.Amount);
@@ -624,6 +625,29 @@ public sealed class InventoryReservationServiceTests
     }
 
     [Fact]
+    public async Task Assignment_success_updates_the_selected_warehouse_and_aggregate_stock()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db);
+        var assignments = new AssignmentService(
+            db, null!, null!, new TestPessimisticLocks(db),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AssignmentService>.Instance,
+            reservations);
+
+        var result = await assignments.AssignAsync(
+            new AssignRequest(100, 2m, "Responsable", null, null, Guid.NewGuid(), null),
+            1, 10, false);
+
+        Assert.Equal(ServiceStatus.Created, result.Status);
+        Assert.Equal(3m, (await db.Articles.SingleAsync()).Stock);
+        Assert.Equal(3m, (await db.WarehouseStocks.SingleAsync()).Quantity);
+        var movement = await db.Movements.SingleAsync();
+        Assert.Equal(800, movement.WarehouseId);
+        Assert.Equal(3, movement.ActionId);
+        Assert.Equal(2m, movement.Amount);
+    }
+
+    [Fact]
     public async Task Manual_stock_exit_does_not_consume_stock_reserved_for_a_pending_payment()
     {
         await using var db = CreateDatabase();
@@ -649,6 +673,32 @@ public sealed class InventoryReservationServiceTests
         Assert.Contains("reservado", error.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Empty(await db.Movements.ToListAsync());
         Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
+    }
+
+    [Fact]
+    public async Task Manual_stock_issue_updates_the_default_warehouse_and_aggregate_stock()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db);
+        var movements = new MovementService(
+            new InventoryAPI.Repositories.WorkFlow(db), db,
+            new TestPessimisticLocks(db), new TestInventoryScope(db), reservations);
+
+        var created = await movements.CreateAsync(new Movement
+        {
+            ArticleId = 100,
+            CompanyId = 1,
+            ActionId = 2,
+            Amount = 2m,
+            Observation = "Salida manual"
+        });
+
+        Assert.True(created);
+        Assert.Equal(3m, (await db.Articles.SingleAsync()).Stock);
+        Assert.Equal(3m, (await db.WarehouseStocks.SingleAsync()).Quantity);
+        var movement = await db.Movements.SingleAsync();
+        Assert.Equal(800, movement.WarehouseId);
+        Assert.Equal(2m, movement.Amount);
     }
 
     [Fact]
@@ -726,6 +776,36 @@ public sealed class InventoryReservationServiceTests
     }
 
     [Fact]
+    public async Task Deleting_an_unassigned_serial_unit_updates_its_warehouse_and_records_an_issue()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db, quantity: 1m, stock: 1m, serialized: true);
+        db.Set<ArticleDetails>().Add(new ArticleDetails
+        {
+            Id = 700, ArticleId = 100, WarehouseId = 800,
+            SerialNumber = "SER-700", IsActive = true,
+            RegistrationDate = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        var articles = new ArticleService(
+            new InventoryAPI.Repositories.WorkFlow(db), db,
+            new TestPessimisticLocks(db), new TestInventoryScope(db), reservations);
+        var result = await articles.DeleteDetailAuthorizedAsync(700, 1, 10, false);
+
+        Assert.Equal(ServiceStatus.NoContent, result.Status);
+        Assert.Equal(0m, (await db.Articles.SingleAsync()).Stock);
+        Assert.Equal(0m, (await db.WarehouseStocks.SingleAsync()).Quantity);
+        var detail = await db.Set<ArticleDetails>().SingleAsync();
+        Assert.False(detail.IsActive);
+        Assert.Null(detail.WarehouseId);
+        var movement = await db.Movements.SingleAsync();
+        Assert.Equal(800, movement.WarehouseId);
+        Assert.Equal(2, movement.ActionId);
+        Assert.Equal(1m, movement.Amount);
+    }
+
+    [Fact]
     public async Task Article_stock_adjustment_cannot_reduce_below_active_reservations()
     {
         await using var db = CreateDatabase();
@@ -768,6 +848,42 @@ public sealed class InventoryReservationServiceTests
 
         Assert.Equal(ServiceStatus.Conflict, result.Status);
         Assert.Equal(5m, (await db.Articles.SingleAsync()).Stock);
+    }
+
+    [Fact]
+    public async Task Article_stock_adjustment_updates_warehouse_and_aggregate_through_managed_writer()
+    {
+        await using var db = CreateDatabase();
+        var reservations = CreateService(db);
+        db.Categories.Add(new Category
+        {
+            Id = 1, InventoryId = 20, CompanyId = 1,
+            Name = "General", NameKey = "GENERAL", IsActive = true
+        });
+        db.Brands.Add(new Brand
+        {
+            Id = 1, InventoryId = 20, CategoryId = 1, CompanyId = 1,
+            Name = "Marca de prueba", NameKey = "MARCA DE PRUEBA", IsActive = true
+        });
+        await db.SaveChangesAsync();
+
+        var articles = new ArticleService(
+            new InventoryAPI.Repositories.WorkFlow(db), db,
+            new TestPessimisticLocks(db), new TestInventoryScope(db), reservations);
+        var result = await articles.UpdateArticleAsync(100, new Article
+        {
+            Id = 100, CompanyId = 1, InventoryId = 20, CategoryId = 1, BrandId = 1,
+            Code = "ART-100", Name = "Test article", Model = "Model",
+            Tracking = TrackingMode.Standard, Stock = 7m,
+            MeasurementUnit = "Unidad", ActionId = 1, IsActive = true
+        }, 1, 10, false);
+
+        Assert.Equal(ServiceStatus.NoContent, result.Status);
+        Assert.Equal(7m, (await db.Articles.SingleAsync()).Stock);
+        Assert.Equal(7m, (await db.WarehouseStocks.SingleAsync()).Quantity);
+        var movement = await db.Movements.SingleAsync();
+        Assert.Equal(2m, movement.Amount);
+        Assert.Equal(800, movement.WarehouseId);
     }
 
     [Fact]
@@ -1096,7 +1212,7 @@ public sealed class InventoryReservationServiceTests
         public Task<Movement?> LockMovementAsync(int movementId, int companyId) =>
             db.Movements.SingleOrDefaultAsync(x => x.Id == movementId && x.CompanyId == companyId);
         public Task<ArticleAssignment?> LockAssignmentAsync(int assignmentId, int companyId) =>
-            Task.FromResult<ArticleAssignment?>(null);
+            db.ArticleAssignments.SingleOrDefaultAsync(x => x.Id == assignmentId && x.CompanyId == companyId);
         public Task<PasswordRecoveryRequest?> LockPasswordRecoveryByHashAsync(string tokenHash) =>
             Task.FromResult<PasswordRecoveryRequest?>(null);
         public Task<InventoryAPI.Models.RefreshSession?> LockRefreshSessionByHashAsync(string tokenHash) => Task.FromResult<InventoryAPI.Models.RefreshSession?>(null);
