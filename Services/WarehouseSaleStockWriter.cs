@@ -5,8 +5,8 @@ using Microsoft.EntityFrameworkCore;
 namespace InventoryAPI.Services;
 
 /// <summary>
-/// Applies a sale delta to the default warehouse and aggregate Article.Stock atomically.
-/// The PostgreSQL bridge trigger is bypassed only for this managed write.
+/// Applies a physical stock delta to the selected warehouse and aggregate Article.Stock atomically.
+/// Every operational stock writer uses this path; the PostgreSQL compatibility trigger is bypassed.
 /// </summary>
 internal static class WarehouseSaleStockWriter
 {
