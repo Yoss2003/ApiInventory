@@ -12,6 +12,84 @@ namespace InventoryAPI.Tests;
 public sealed class InventoryReservationServiceTests
 {
     [Fact]
+    public async Task CreateArticleAsync_assigns_initial_serialized_units_to_the_default_warehouse()
+    {
+        await using var db = CreateDatabase();
+        db.Warehouses.Add(new Warehouse
+        {
+            Id = 800,
+            CompanyId = 1,
+            InventoryId = 20,
+            Code = "MAIN",
+            Name = "Almacén principal",
+            IsDefault = true,
+            IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow,
+            UpdatedAtUtc = DateTime.UtcNow
+        });
+        db.Actions.Add(new ActionItem { Id = 1, Name = "Entrada" });
+        db.Categories.Add(new Category
+        {
+            Id = 1,
+            InventoryId = 20,
+            CompanyId = 1,
+            Name = "Equipos",
+            NameKey = "EQUIPOS",
+            IsActive = true
+        });
+        db.Brands.Add(new Brand
+        {
+            Id = 1,
+            InventoryId = 20,
+            CategoryId = 1,
+            CompanyId = 1,
+            Name = "Marca de prueba",
+            NameKey = "MARCA DE PRUEBA",
+            IsActive = true
+        });
+        await db.SaveChangesAsync();
+
+        var service = new ArticleService(
+            new InventoryAPI.Repositories.WorkFlow(db),
+            db,
+            new TestPessimisticLocks(db),
+            new TestInventoryScope(db),
+            null!);
+
+        var result = await service.CreateArticleAsync(new Article
+        {
+            InventoryId = 20,
+            CategoryId = 1,
+            BrandId = 1,
+            Code = "SER-001",
+            Name = "Equipo serializado",
+            Tracking = TrackingMode.Serialized,
+            ActionId = 1,
+            Stock = 2m,
+            MeasurementUnit = "Unidad",
+            IsActive = true,
+            Details =
+            [
+                new ArticleDetails { SerialNumber = "SERIAL-001" },
+                new ArticleDetails { SerialNumber = "SERIAL-002" }
+            ]
+        }, companyId: 1, userId: 10, isDeveloper: false);
+
+        Assert.Equal(ServiceStatus.Created, result.Status);
+        var created = await db.Articles.Include(x => x.Details).SingleAsync();
+        Assert.Equal(2m, created.Stock);
+        Assert.Equal(2, created.Details.Count);
+        Assert.All(created.Details, unit =>
+        {
+            Assert.Equal(800, unit.WarehouseId);
+            Assert.True(unit.IsActive);
+        });
+        var openingMovement = await db.Movements.SingleAsync();
+        Assert.Equal(800, openingMovement.WarehouseId);
+        Assert.Equal(2m, openingMovement.Amount);
+    }
+
+    [Fact]
     public async Task ReserveAsync_keeps_physical_stock_and_reduces_available_quantity()
     {
         await using var db = CreateDatabase();
