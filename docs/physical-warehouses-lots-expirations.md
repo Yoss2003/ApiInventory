@@ -24,7 +24,7 @@ This first transfer slice deliberately rejects lot-specific lines. FEFO/FIFO is 
 ## Remaining implementation sequence
 
 ### C — warehouse-aware stock application and legacy writer migration
-- Move reservation availability/consumption, serial-unit-only operations, and article creation/import onto one transactional stock application service. Receipts/issues and their reversals, sales/cancellations, and assignment/return flows now have lot-aware transactional handling.
+- Move reservation availability/consumption, serial-unit-only operations, and article creation/import onto one transactional stock application service. Receipts/issues and their reversals, sales/cancellations, and assignment/return flows now have lot-aware transactional handling. On the first lot receipt for a legacy warehouse balance, the API now records that pre-existing quantity as a non-expiring `LEGACY-OPENING` lot with an auditable adjustment movement; its original expiry and supplier lot are explicitly unknown.
 - Keep `Article.Stock` synchronized as a compatibility aggregate until all readers have moved to warehouse balances.
 - Remove the transitional trigger only after every stock-affecting writer has been migrated.
 
