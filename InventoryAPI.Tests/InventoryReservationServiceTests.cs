@@ -37,6 +37,16 @@ public sealed class InventoryReservationServiceTests
             NameKey = "EQUIPOS",
             IsActive = true
         });
+        db.Brands.Add(new Brand
+        {
+            Id = 1,
+            InventoryId = 20,
+            CategoryId = 1,
+            CompanyId = 1,
+            Name = "Marca de prueba",
+            NameKey = "MARCA DE PRUEBA",
+            IsActive = true
+        });
         await db.SaveChangesAsync();
 
         var service = new ArticleService(
@@ -50,6 +60,7 @@ public sealed class InventoryReservationServiceTests
         {
             InventoryId = 20,
             CategoryId = 1,
+            BrandId = 1,
             Code = "SER-001",
             Name = "Equipo serializado",
             Tracking = TrackingMode.Serialized,
