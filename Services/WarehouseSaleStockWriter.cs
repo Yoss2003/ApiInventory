@@ -65,19 +65,16 @@ internal static class WarehouseSaleStockWriter
         if (delta == 0m)
             return new StockDeltaResult(true, preferredWarehouseId, null);
 
-        if (!string.Equals(db.Database.ProviderName, "Npgsql.EntityFrameworkCore.PostgreSQL", StringComparison.Ordinal))
-        {
-            article.Stock += delta;
-            article.ModificationDate = DateTime.UtcNow;
-            return new StockDeltaResult(true, null, null);
-        }
-
         var isMaster = await db.Inventories.AsNoTracking()
             .Where(x => x.Id == article.InventoryId && x.CompanyId == article.CompanyId)
             .Select(x => (bool?)x.IsMaster)
             .SingleOrDefaultAsync(cancellationToken);
         if (!isMaster.HasValue)
             return new StockDeltaResult(false, null, "No se pudo validar el inventario del artículo.");
+
+        if (article.Stock + delta < 0m)
+            return new StockDeltaResult(false, preferredWarehouseId,
+                "La operación dejaría el stock agregado del artículo en negativo.");
 
         if (isMaster.Value)
         {
@@ -96,12 +93,42 @@ internal static class WarehouseSaleStockWriter
 
         if (!warehouseId.HasValue)
             return new StockDeltaResult(false, null,
-                "El artículo no tiene un almacén válido. Configura un almacén predeterminado antes de registrar la venta.");
+                "El artículo no tiene un almacén válido. Configura un almacén predeterminado antes de registrar la operación.");
+
+        var now = DateTime.UtcNow;
+        if (!string.Equals(db.Database.ProviderName, "Npgsql.EntityFrameworkCore.PostgreSQL", StringComparison.Ordinal))
+        {
+            var balance = await db.WarehouseStocks.SingleOrDefaultAsync(
+                x => x.CompanyId == article.CompanyId &&
+                    x.WarehouseId == warehouseId.Value && x.ArticleId == article.Id,
+                cancellationToken);
+            if (delta < 0m && (balance is null || balance.Quantity < -delta))
+                return new StockDeltaResult(false, warehouseId,
+                    $"El almacén no dispone de stock suficiente de «{article.Name}».");
+            if (balance is null)
+            {
+                db.WarehouseStocks.Add(new WarehouseStock
+                {
+                    CompanyId = article.CompanyId,
+                    WarehouseId = warehouseId.Value,
+                    ArticleId = article.Id,
+                    Quantity = delta,
+                    UpdatedAtUtc = now
+                });
+            }
+            else
+            {
+                balance.Quantity += delta;
+                balance.UpdatedAtUtc = now;
+            }
+
+            article.Stock += delta;
+            article.ModificationDate = now;
+            return new StockDeltaResult(true, warehouseId, null);
+        }
 
         await db.Database.ExecuteSqlRawAsync(
             "SET LOCAL omnistock.warehouse_stock_managed = 'on';", cancellationToken);
-
-        var now = DateTime.UtcNow;
         if (delta < 0m)
         {
             var affected = await db.Database.ExecuteSqlInterpolatedAsync($$"""
