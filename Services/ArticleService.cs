@@ -324,6 +324,15 @@ namespace InventoryAPI.Services
             if (movementWarehouseId == -1)
                 throw new InvalidOperationException("El inventario no tiene un almacén principal activo para registrar el stock inicial.");
 
+            // Initial serialized units must start in the same warehouse as the opening
+            // stock movement. Otherwise the aggregate stock exists but no warehouse can
+            // locate the individual units.
+            if (article.Tracking == TrackingMode.Serialized)
+            {
+                foreach (var detail in article.Details)
+                    detail.WarehouseId = movementWarehouseId;
+            }
+
             await _workFlow.BeginTransactionAsync();
 
             try
