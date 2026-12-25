@@ -2,7 +2,7 @@
 
 ## Status
 
-Implementation is staged. The schema foundation, legacy-stock bridge, warehouse transfers, FEFO sales, and warehouse-aware movement lot traceability are merged or under validation in sequence. Assignments now consume lots with FEFO/FIFO and persist Issue allocations; returns restore the exact lots used by the original assignment. Reservation lifecycle, serial-unit-only operations, and article-creation writers still require a unified stock application path. The article import commit and direct article creation now assign serialized units to the same active default warehouse used for their opening stock movement.
+Implementation is staged. The schema foundation, legacy-stock bridge, warehouse transfers, FEFO sales, and warehouse-aware movement lot traceability are merged or under validation in sequence. Assignments now consume lots with FEFO/FIFO and persist Issue allocations; returns restore the exact lots used by the original assignment. Reservation lifecycle, serial-unit-only operations, and article-creation writers still require a unified stock application path. The article import commit and direct article creation now assign serialized units to the same active default warehouse used for their opening stock movement. Manual stock changes from article editing now validate the default warehouse balance, respect its active reservations, and update lot balances with auditable receipt/issue allocations when lot tracking is already active.
 
 ## Stage A — legacy stock bridge
 
@@ -26,6 +26,7 @@ This first transfer slice deliberately rejects lot-specific lines. FEFO/FIFO is 
 ### C — warehouse-aware stock application and legacy writer migration
 - Move reservation availability/consumption, serial-unit-only operations, and article creation/import onto one transactional stock application service. Receipts/issues and their reversals, sales/cancellations, and assignment/return flows now have lot-aware transactional handling. On the first lot receipt for a legacy warehouse balance, the API now records that pre-existing quantity as a non-expiring `LEGACY-OPENING` lot with an auditable adjustment movement; its original expiry and supplier lot are explicitly unknown.
 - Keep `Article.Stock` synchronized as a compatibility aggregate until all readers have moved to warehouse balances.
+- Article-edit stock adjustments now use default-warehouse availability rather than the aggregate balance. When lot tracking exists, reductions allocate FEFO/FIFO lots and increases create a synthetic `ADJ-{movementId}` receipt lot with unknown dates, both linked to the adjustment movement. Remaining writers still need auditing before replacing the transitional trigger.
 - Remove the transitional trigger only after every stock-affecting writer has been migrated.
 
 ### D — lots and expirations

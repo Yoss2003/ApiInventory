@@ -154,11 +154,45 @@ namespace InventoryAPI.Services
             var movementWarehouseId = stockDelta == 0 ? (int?)null : await ResolveMovementWarehouseIdAsync(current);
             if (stockDelta != 0 && movementWarehouseId == -1)
                 return ServiceResult.Conflict("El inventario no tiene un almacén principal activo para registrar el ajuste.");
+            InventoryLotSaleAllocator.AllocationResult? lotAllocation = null;
+            var hasLotLedger = movementWarehouseId.HasValue &&
+                await db.InventoryLots.AnyAsync(x => x.CompanyId == companyId &&
+                    x.WarehouseId == movementWarehouseId.Value && x.ArticleId == id);
+
             if (stockDelta < 0)
             {
-                var availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(id, companyId);
+                decimal? availableQuantity;
+                if (movementWarehouseId.HasValue)
+                {
+                    var warehouseStock = await db.WarehouseStocks.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId &&
+                            x.WarehouseId == movementWarehouseId.Value && x.ArticleId == id)
+                        .Select(x => (decimal?)x.Quantity)
+                        .SingleOrDefaultAsync() ?? 0m;
+                    var reservedInWarehouse = await db.InventoryReservations.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.ArticleId == id &&
+                            x.WarehouseId == movementWarehouseId.Value &&
+                            x.Status == InventoryAPI.Models.Payments.InventoryReservationStatus.Active)
+                        .SumAsync(x => (decimal?)x.Quantity) ?? 0m;
+                    availableQuantity = Math.Max(0m, warehouseStock - reservedInWarehouse);
+                }
+                else
+                {
+                    availableQuantity = await inventoryReservations.GetAvailableQuantityAsync(id, companyId);
+                }
+
                 if (!availableQuantity.HasValue || -stockDelta > availableQuantity.Value)
-                    return ServiceResult.Conflict("No se puede reducir el stock por debajo de las cantidades comprometidas en cobros pendientes.");
+                    return ServiceResult.Conflict("No se puede reducir el stock por debajo de las existencias disponibles del almacén predeterminado ni de las cantidades reservadas.");
+
+                if (movementWarehouseId.HasValue)
+                {
+                    lotAllocation = await InventoryLotSaleAllocator.AllocateAsync(
+                        db, current, movementWarehouseId.Value, -stockDelta);
+                    if (!lotAllocation.Success)
+                        return ServiceResult.Conflict(lotAllocation.Error ??
+                            "Los lotes vigentes no cubren la reducción solicitada.");
+                    hasLotLedger = lotAllocation.IsLotTracked;
+                }
             }
             current.Name = update.Name.Trim();
             current.Code = update.Code.Trim();
@@ -201,9 +235,10 @@ namespace InventoryAPI.Services
                 to.Attr6 = from.Attr6;
             }
 
+            Movement? stockMovement = null;
             if (stockDelta != 0)
             {
-                db.Movements.Add(new Movement
+                stockMovement = new Movement
                 {
                     ArticleId = id,
                     CompanyId = companyId,
@@ -212,10 +247,67 @@ namespace InventoryAPI.Services
                     ActionId = stockDelta > 0 ? 1 : 2,
                     Amount = Math.Abs(stockDelta),
                     Observation = "Ajuste de stock desde edición de artículo"
-                });
+                };
+                db.Movements.Add(stockMovement);
             }
 
             await db.SaveChangesAsync();
+
+            // Cuando el artículo ya utiliza lotes, el ajuste manual también debe
+            // modificar el libro de lotes y dejar la asignación enlazada al movimiento.
+            // Los ajustes positivos sin datos de proveedor/fechas generan un lote
+            // identificable y explícitamente sin fechas conocidas.
+            if (stockMovement is not null && movementWarehouseId.HasValue && hasLotLedger)
+            {
+                if (stockDelta > 0)
+                {
+                    var lotCode = $"ADJ-{stockMovement.Id}";
+                    var lot = new InventoryLot
+                    {
+                        CompanyId = companyId,
+                        WarehouseId = movementWarehouseId.Value,
+                        ArticleId = id,
+                        LotCode = lotCode,
+                        ReceivedQuantity = stockDelta,
+                        AvailableQuantity = stockDelta,
+                        CreatedAtUtc = stockMovement.MovementDate
+                    };
+                    db.InventoryLots.Add(lot);
+                    await db.SaveChangesAsync();
+
+                    db.MovementLotAllocations.Add(new MovementLotAllocation
+                    {
+                        CompanyId = companyId,
+                        MovementId = stockMovement.Id,
+                        WarehouseId = movementWarehouseId.Value,
+                        InventoryLotId = lot.Id,
+                        LotCodeSnapshot = lot.LotCode,
+                        Quantity = stockDelta,
+                        Effect = "Receipt"
+                    });
+                }
+                else if (lotAllocation?.IsLotTracked == true)
+                {
+                    foreach (var slice in lotAllocation.Slices)
+                    {
+                        db.MovementLotAllocations.Add(new MovementLotAllocation
+                        {
+                            CompanyId = companyId,
+                            MovementId = stockMovement.Id,
+                            WarehouseId = movementWarehouseId.Value,
+                            InventoryLotId = slice.Lot.Id,
+                            LotCodeSnapshot = slice.Lot.LotCode,
+                            ManufacturedOnSnapshot = slice.Lot.ManufacturedOn,
+                            ExpiresOnSnapshot = slice.Lot.ExpiresOn,
+                            Quantity = slice.Quantity,
+                            Effect = "Issue"
+                        });
+                    }
+                }
+
+                await db.SaveChangesAsync();
+            }
+
             await tx.CommitAsync();
             return ServiceResult.NoContent();
         }
