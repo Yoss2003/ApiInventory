@@ -423,14 +423,18 @@ namespace InventoryAPI.Services
             if (movementWarehouseId == -1)
                 throw new InvalidOperationException("El inventario no tiene un almacén principal activo para registrar el stock inicial.");
 
-            // Initial serialized units must start in the same warehouse as the opening
-            // stock movement. Otherwise the aggregate stock exists but no warehouse can
-            // locate the individual units.
+            var openingStock = article.Stock;
+
+            // Initial serialized units and their opening balance must point to the same warehouse.
             if (article.Tracking == TrackingMode.Serialized)
             {
                 foreach (var detail in article.Details)
                     detail.WarehouseId = movementWarehouseId;
             }
+
+            // Insert with zero stock so the legacy bridge trigger cannot double-apply
+            // the opening balance. The managed writer applies it after the article has an ID.
+            article.Stock = 0m;
 
             await _workFlow.BeginTransactionAsync();
 
@@ -438,6 +442,11 @@ namespace InventoryAPI.Services
             {
                 await _workFlow.Repository<Article>().AddAsync(article);
                 await _workFlow.CompleteAsync();
+
+                var stockResult = await WarehouseSaleStockWriter.ApplyDeltaAsync(
+                    db, article, openingStock, movementWarehouseId);
+                if (!stockResult.Success)
+                    throw new InvalidOperationException(stockResult.Error ?? "No se pudo registrar el stock inicial.");
 
                 var nuevoMovimiento = new Movement
                 {
@@ -447,7 +456,7 @@ namespace InventoryAPI.Services
                     ActionId = 1,
                     MovementDate = DateTime.UtcNow,
                     Observation = "Registro inicial del producto en almacén",
-                    Amount = article.Stock,
+                    Amount = openingStock,
                     SalePrice = article.SalePrice ?? 0m,
                     CompanyId = article.CompanyId
                 };
@@ -649,7 +658,8 @@ namespace InventoryAPI.Services
             }
 
             tracked.IsActive = false;
-            tracked.WarehouseId = null;
+            if (article.Tracking == TrackingMode.Serialized)
+                tracked.WarehouseId = null;
             article.ModificationDate = DateTime.UtcNow;
             await db.SaveChangesAsync();
 
